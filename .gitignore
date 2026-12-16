@@ -1,18 +1,31 @@
-# Default deny. Only portable source, product art and synthetic tests are distributed.
+# WTM: only vetted source files, tests and the application icon belong in Git.
+# Never add user profiles, workspace data, photos, test output or local binaries.
 *
-!/.gitignore
-!/README.md
-!/AGENTS.md
-!/*.py
-!/build.ps1
 !/desktop/
-!/desktop/*.cs
-!/desktop/*.html
-!/desktop/*.css
-!/desktop/*.js
-!/desktop/app.ico
-!/desktop/brand.png
 !/tests/
-!/tests/test_*.py
+!/.gitignore
+!/AGENTS.md
+!/README.md
+!/build.ps1
+!/desktop/App.cs
+!/desktop/SceneEncoder.cs
+!/desktop/app.ico
+!/desktop/app.js
+!/desktop/brand.png
+!/desktop/index.html
+!/desktop/mode.css
+!/desktop/mode.js
+!/desktop/preferences.js
+!/desktop/style.css
+!/desktop/works.css
+!/desktop/works.js
+!/examples.py
+!/manager.py
+!/sample_windows.py
 !/tests/UiTest.cs
 !/tests/gui_backend.py
+!/tests/test_library.py
+!/tests/test_works.py
+!/typography.py
+!/wind.py
+!/works.py

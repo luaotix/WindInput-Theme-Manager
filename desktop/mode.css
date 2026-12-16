@@ -16,9 +16,20 @@
 #stepper{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-block:1px solid var(--line);color:var(--muted);font-size:0.857rem;font-variant-numeric:tabular-nums}
 #stepper button{color:var(--accent);padding:5px 7px;font-size:0.929rem}
 #stepper svg{height:15px;width:15px}
-aside{position:relative}
+aside{position:relative;container-type:inline-size}
+.shortBrand{display:none}
+@container (max-width:219px){
+  .brand .fullBrand{display:none}
+  .brand .shortBrand{display:inline;font-size:17px;letter-spacing:1.1px}
+}
+#wtmInfo{margin:8px 0 15px;user-select:text}
+.wtmTitle{display:flex;align-items:center;gap:11px}
+.wtmTitle img{width:44px;height:44px}
+.wtmTitle strong{font-size:1.14rem;font-weight:650;color:var(--ink)}
+.wtmTitle [lang=en]{font-size:.88rem;color:var(--accent);letter-spacing:.2px}
+#modal.options #wtmInfo p{font-size:.93rem;color:#536760;line-height:1.65;margin:8px 0 0}
 aside .brand>div{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-aside .brand{font-size:min(1.14rem,16px)}
+aside .brand{font-size:min(1.07rem,15px)}
 aside .brand small{font-size:min(0.786rem,12px);white-space:nowrap;letter-spacing:0}
 aside.tight .brand{font-size:min(0.929rem,13px);gap:6px;padding-inline:9px}
 aside.tight .brand img{width:29px;height:29px}

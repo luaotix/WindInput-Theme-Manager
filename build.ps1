@@ -32,7 +32,7 @@ try {
         '/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll')
     if (Test-Path -LiteralPath 'desktop\app.ico') {$options+='/win32icon:desktop\app.ico'}
     if ($UiTest) {$options+=@('/define:UITEST','/out:ManagerUITest.exe','tests\UiTest.cs')}
-    else {$options+='/out:清风主题管理器 Preview.exe'}
+    else {$options+='/out:清风输入法主题管理器 Preview.exe'}
     & $compiler @options 'desktop\App.cs'
     if ($LASTEXITCODE) {throw 'Desktop compilation failed'}
 } finally { Pop-Location }

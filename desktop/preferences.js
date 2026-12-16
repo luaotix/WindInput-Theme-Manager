@@ -62,6 +62,12 @@ function showSettings(){
   <div class="settingsTabs"><button id="generalTab" class="selected">常规</button><button id="fontTab">字体与字号</button></div>
   <div id="prefScroll">
     <div id="generalPrefs">
+      <div id="wtmInfo">
+        <div class="wtmTitle"><img alt="" src="${$('.brand img').src}">
+          <div><strong>{{WTM_NAME}}</strong><div lang="en">{{WTM_EN}} · {{WTM_SHORT}}</div></div>
+        </div>
+        <p>{{WTM_SUMMARY}}</p>
+      </div>
       <div class="modeChoice">
         <button id="reader"><span>${icon('grid')}浏览模式</span><small>查看、收藏和使用主题</small></button>
         <button id="creator"><span>${icon('work')}制作模式</span><small>管理作品、工程和素材</small></button>
@@ -97,7 +103,7 @@ function showSettings(){
       </section>
     </div>
   </div>
-  <div class="actions"><small>0.4.1-preview</small><div class="space"></div><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`,false);
+  <div class="actions"><small>{{WTM_SHORT}} · {{WTM_VERSION}}</small><div class="space"></div><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`,false);
   modal.className='options';
   const root=$('#workspacePath'), exe=$('#programPath'), opener=$('#opener'), fontBox=$('#fontPrefs');
   function mode(value){

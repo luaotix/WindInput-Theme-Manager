@@ -521,7 +521,7 @@ def _protocol(library):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="清风主题管理器")
+    parser = argparse.ArgumentParser(description="清风输入法主题管理器 · WindInput Theme Manager (WTM)")
     parser.add_argument("action", choices=("list", "current", "serve"))
     parser.add_argument("theme", nargs="?")
     parser.add_argument("--json", action="store_true")

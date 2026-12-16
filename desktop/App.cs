@@ -14,8 +14,18 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.4.1-preview")]
-[assembly: System.Reflection.AssemblyTitle("清风主题管理器 Preview")]
+[assembly: System.Reflection.AssemblyInformationalVersion(Wtm.Version)]
+[assembly: System.Reflection.AssemblyTitle(Wtm.Name)]
+[assembly: System.Reflection.AssemblyProduct(Wtm.EnglishName)]
+[assembly: System.Reflection.AssemblyDescription(Wtm.Summary)]
+
+static class Wtm {
+    public const string Name = "清风输入法主题管理器";
+    public const string EnglishName = "WindInput Theme Manager";
+    public const string ShortName = "WTM";
+    public const string Version = "0.4.1-preview";
+    public const string Summary = "清风输入法的辅助工具，帮你更高效地浏览和管理主题。适合拥有大量主题的用户和主题制作者。";
+}
 
 static class Program {
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
@@ -29,7 +39,7 @@ static class Program {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
-        using (var gate = new Mutex(true, @"Local\WindThemeManager-" + Process.GetCurrentProcess().ProcessName, out first)) {
+        using (var gate = new Mutex(true, @"Local\" + Wtm.ShortName + "-" + Process.GetCurrentProcess().ProcessName, out first)) {
             if (!first) {
                 var me = Process.GetCurrentProcess();
                 foreach (var other in Process.GetProcessesByName(me.ProcessName)) {
@@ -78,7 +88,7 @@ partial class MainWindow : Form {
     bool navigating;
     bool fitted, ready, allowClose;
     TaskCompletionSource<string> shutdown;
-    const string caption = "清风主题管理器  0.4.1-preview";
+    const string caption = Wtm.Name + " · " + Wtm.ShortName + "  " + Wtm.Version;
 
     public MainWindow() {
         Text = caption;
@@ -189,6 +199,9 @@ partial class MainWindow : Form {
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
         var page = Read("index.html").Replace("APP_LOGO",logo)
             .Replace("/*APP_JS*/",Read("app.js").Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
+        page = page.Replace("{{WTM_NAME}}", Wtm.Name).Replace("{{WTM_EN}}", Wtm.EnglishName)
+            .Replace("{{WTM_SHORT}}", Wtm.ShortName).Replace("{{WTM_VERSION}}", Wtm.Version)
+            .Replace("{{WTM_SUMMARY}}", Wtm.Summary);
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
         navigating=false;
         web.CoreWebView2.NavigateToString(page.Replace("/*APP_CSS*/",Styles()).Replace("RESTORE_STATE",encoded));
@@ -216,7 +229,7 @@ partial class MainWindow : Form {
             string python = Environment.GetEnvironmentVariable("WTM_PYTHON");
             string command = "-B -X utf8 -u manager.py serve";
             string browser = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                          "WindThemeManager", "Preview", "WebView2");
+                                          Wtm.ShortName, "Preview", "WebView2");
 #if UITEST
             ConfigureTest(ref command, ref browser);
 #endif

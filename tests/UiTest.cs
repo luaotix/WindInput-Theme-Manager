@@ -75,6 +75,7 @@ partial class MainWindow {
             await CaptureUI("big");
             await Script("big.close();$('#settings').click()");
             await Wait("modal.open && $('#sourcePanel').hidden");
+            await Wait("$('#wtmInfo').innerText.includes('清风输入法主题管理器') && $('#wtmInfo').innerText.includes('WindInput Theme Manager') && $('#wtmInfo').innerText.includes('WTM') && $('#wtmInfo img').naturalWidth>0 && !document.body.innerText.includes('{{WTM_')");
             await CaptureUI("settings");
             await Script("$('#creator').click()");
             await Wait("!$('#sourcePanel').hidden");
