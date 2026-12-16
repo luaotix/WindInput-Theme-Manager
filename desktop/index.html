@@ -10,19 +10,21 @@
   <div class="brand" title="{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}})"><img alt="" src="data:image/png;base64,APP_LOGO"><div><span class="fullBrand">{{WTM_NAME}}</span><span class="shortBrand">{{WTM_SHORT}}</span><small>{{WTM_VERSION}}</small></div></div>
   <nav id="nav"></nav>
   <div class="connection"><i></i><span id="status">正在连接清风…</span>
-    <button class="icon" id="settings" title="设置 (Ctrl+,)" aria-label="设置" data-icon="settings"></button>
+    <button class="icon" id="settings" title="设置" aria-label="设置" aria-controls="settingsPane" aria-expanded="false" data-icon="settings"></button>
     <button class="icon" id="collapseNav" title="收起侧栏" data-icon="left"></button>
   </div>
   <div id="split" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
 </aside>
+<section class="options" id="settingsPane" role="main" aria-label="设置" hidden></section>
 <main>
   <header>
-    <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd>Ctrl K</kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
+    <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
+    <button id="refresh" class="secondary" title="重新读取清风主题列表" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
     <div class="topActions">
-      <button id="market" class="secondary"><span data-icon="market"></span>主题市场</button>
+      <button id="editor" class="secondary" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
+      <button id="market" class="secondary" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
       <button id="try" class="secondary" disabled><span data-icon="keyboard"></span><span id="tryText">临时试打</span></button>
-      <button id="refresh" class="secondary" title="重新读取清风主题列表 (F5)"><span data-icon="refresh"></span><b>刷新</b></button>
-      <button id="import" class="primary" disabled><span data-icon="upload"></span>导入主题</button>
+      <button id="import" class="primary" title="选择文件或将 .wtheme 主题包拖入窗口" disabled><span data-icon="upload"></span>导入主题</button>
     </div>
   </header>
   <section class="now" hidden>
@@ -36,7 +38,7 @@
   <section class="library">
   <div class="toolbar">
     <h1 id="heading">全部主题</h1><span id="count"></span>
-    <div id="manage" hidden><button class="icon" data-icon="edit" id="rename" title="重命名分组"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
+    <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="edit" id="rename" title="重命名分组"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
     <div class="space"></div>
     <button class="icon" id="random" title="从筛选结果中随机查看一款" data-icon="shuffle"></button>
     <select id="stage" aria-label="定稿状态" title="按个人作品安装版号筛选">
@@ -47,17 +49,28 @@
       <option value="other">内置与其他</option>
     </select>
     <select id="sort" aria-label="主题排序">
-      <option value="updated">最近更新</option>
+      <option value="custom" hidden disabled>自定义</option>
+      <option value="updated" selected>最近更新</option>
       <option value="name">名称顺序</option>
       <option value="series">系列顺序</option>
       <option value="version">版本从高到低</option>
       <option value="recent">最近使用</option>
       <option value="used">使用次数</option>
     </select>
-    <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button></div>
+    <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button><button class="icon" id="names" data-icon="checks" aria-label="极简视图" title="极简视图 · 仅显示名称，可批量管理"></button></div>
     <button class="icon" id="togglePane" data-icon="panel" title="展开或收起右侧预览"></button>
   </div>
   <div class="filters" id="filters"></div>
+  <div id="batchBar" hidden>
+    <label><input type="checkbox" id="allNames">全选</label>
+    <select id="installFilter" aria-label="按安装状态筛选">
+      <option value="all">安装状态</option><option value="installed">已安装</option>
+      <option value="removable">可卸载</option><option value="local">未安装</option>
+    </select>
+    <span id="batchCount" aria-live="polite"></span>
+    <button id="uncheck">清空</button><div class="space"></div>
+    <button data-batch="install">安装</button><button data-batch="backup">备份到…</button><button data-batch="remove">卸载</button>
+  </div>
   <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
   </section>
   <section id="pane" aria-label="右侧预览" hidden>
@@ -107,34 +120,105 @@
   </section>
   </div>
 </main>
+<section id="room" aria-label="试打室" hidden>
+  <div class="roomSide" id="roomSide">
+    <div class="roomTools"><span data-icon="keyboard"></span><strong>试打室</strong><button id="roomReset" title="还原进入时的主题和参数"><span data-icon="undo"></span>还原设置</button></div>
+    <div class="roomFilter">
+      <input type="search" id="roomQuery" placeholder="搜索主题或作者" aria-label="搜索已安装主题" autocomplete="off">
+      <select id="roomGroup" aria-label="筛选试打主题"></select>
+    </div>
+    <div id="roomList" aria-label="已安装的主题"></div>
+    <div id="roomControls">
+      <div class="roomLine"><span>编码</span><div data-room-field="preedit">
+        <button data-value="candidate_top" title="编码显示在候选上方">候选上方</button>
+        <button data-value="candidate_inline" title="编码与候选同一行">候选同行</button>
+        <button data-value="app_inline" title="编码显示在输入框中">应用内</button>
+      </div></div>
+      <div class="roomLine"><span>排列</span><div data-room-field="layout">
+        <button data-value="horizontal"><span data-icon="rowView"></span>横排</button>
+        <button data-value="vertical"><span data-icon="colView"></span>竖排</button>
+      </div></div>
+      <div class="roomLine"><span>明暗</span><div data-room-field="style">
+        <button data-value="system">随系统</button><button data-value="light">浅色</button><button data-value="dark">深色</button>
+      </div></div>
+      <div class="roomNumbers">
+        <label>候选数<select id="roomCount" data-room-field="count"></select></label>
+        <label>字号<select id="roomSize" data-room-field="size"></select></label>
+      </div>
+    </div>
+  </div>
+  <div id="roomSplit" role="separator" aria-orientation="vertical" aria-controls="roomSide" aria-label="试打室左栏宽度" title="拖动调整宽度，双击恢复默认" tabindex="0"></div>
+  <div class="roomDesk">
+    <div class="roomTools">
+      <div id="roomName" class="truncate"></div>
+      <div id="paperTone" role="group" aria-label="稿纸背景">
+        <button data-icon="sun" data-tone="light" title="浅色稿纸" aria-label="浅色稿纸" aria-pressed="true"></button>
+        <button data-icon="moon" data-tone="dark" title="深色稿纸" aria-label="深色稿纸" aria-pressed="false"></button>
+      </div>
+      <button id="roomClear" class="secondary">清空文字</button>
+      <button id="roomExit" class="primary">退出试打 <kbd>Esc</kbd></button>
+    </div>
+    <div id="roomMessage" role="alert" hidden></div>
+    <div id="roomPaper">
+      <div id="roomRules" aria-hidden="true"></div>
+      <textarea id="roomText" aria-label="试打区" autocomplete="off" spellcheck="false" placeholder="在这里试打…"></textarea>
+    </div>
+    <div class="roomFoot"><span id="roomStatus" role="status"></span><span class="truncate" id="roomReturn"></span></div>
+  </div>
+</section>
 <section id="album" hidden aria-label="制作图集">
   <div class="albumHeader"><button class="secondary" id="leaveAlbum">‹ 返回作品库</button>
     <h2 id="albumTitle"></h2><div class="space"></div>
-    <button class="secondary" id="openSaved">打开素材目录</button>
-    <button class="primary" id="addPhotos">＋ 收录图片</button>
+    <button class="secondary" id="openSaved">打开预览目录</button>
+    <button class="primary" id="addPhotos">＋ 添加预览图</button>
   </div>
   <div class="albumHeader"><div id="photoFilters"></div><div class="space"></div><input id="photoQuery" type="search" placeholder="搜索图名、路径或版本" aria-label="搜索图集"></div>
   <div id="photoWall"></div>
   <div id="pageBar" hidden><button id="pagePrev">‹ 上一页</button><span></span><button id="pageNext">下一页 ›</button></div>
   <div id="viewer" hidden>
     <div class="albumHeader"><button id="toWall">‹ 全部图片</button><strong id="photoTitle"></strong><div class="space"></div>
-      <button id="goWork" hidden>查看作品</button><button id="keepPhoto">收入作品库</button><button id="zoom">实际尺寸</button><button id="prevPhoto">←</button><span id="counter"></span><button id="nextPhoto">→</button></div>
+      <button id="goWork" hidden>查看作品</button><button id="keepPhoto">保存至主题工程</button><button id="zoom">实际尺寸</button><button id="prevPhoto">←</button><span id="counter"></span><button id="nextPhoto">→</button></div>
     <div id="canvas"><img alt="制作图原图"></div><div id="imagePath"></div>
   </div>
 </section>
 <dialog id="stageView" aria-label="大图浏览">
-  <div class="stageTop"><strong id="stageTitle"></strong><span id="stageCount"></span><div class="space"></div>
+  <svg class="stageArt" aria-hidden="true" viewBox="0 0 1200 760" preserveAspectRatio="none">
+    <defs>
+      <path id="stageArc" d="M-140 645C240 665 172 365 480 309S810 64 823 -140"/>
+      <g id="stageLines">
+        <use href="#stageArc"/><use href="#stageArc" x="8" y="11"/><use href="#stageArc" x="16" y="22"/>
+        <use href="#stageArc" x="24" y="33"/><use href="#stageArc" x="32" y="44"/><use href="#stageArc" x="40" y="55"/>
+      </g>
+    </defs>
+    <use href="#stageLines" transform="translate(-255 -158)"/>
+    <use href="#stageLines" transform="translate(1430 915) rotate(180)"/>
+  </svg>
+  <div class="stageTop">
+    <div class="stageIdentity"><strong id="stageTitle"></strong><div id="stageByline"></div></div>
+    <div class="stageIndex"><span id="stageCount"></span><div class="stageTrack"></div></div>
     <button class="icon" id="stageLike" title="收藏" data-icon="star"></button>
+    <button class="icon" id="stageFocus" title="纯图模式 (F)" aria-pressed="false" data-icon="expand"></button>
     <button class="icon" id="stageClose" title="关闭大图 (Esc)" data-icon="close"></button></div>
   <div class="stageCenter"><button class="icon" id="stagePrev" data-icon="left" title="上一款"></button>
-    <div class="preview" id="large"><img alt="主题大图"></div>
+    <div class="preview" id="large"><img alt="主题大图" draggable="false"></div>
     <button class="icon" id="stageNext" data-icon="right" title="下一款"></button></div>
   <div id="stageInfo"><p id="stageDesc"></p><div id="stageTags" class="tags"></div></div>
-  <div class="stageControls"><button id="stageLayout"></button><button id="stageStyle"></button>
-    <select id="stageQuantity" aria-label="每页候选数"></select><button id="stageReload" data-icon="refresh" title="重新绘制"></button></div>
+  <div class="stageControls">
+    <div class="stageSwitch" role="group" aria-label="候选排列">
+      <button data-stage-layout="horizontal" title="横排"><span data-icon="rowView"></span>横排</button>
+      <button data-stage-layout="vertical" title="竖排"><span data-icon="colView"></span>竖排</button>
+    </div>
+    <div class="stageSwitch" role="group" aria-label="明暗模式">
+      <button data-stage-style="light" title="浅色"><span data-icon="sun"></span>浅色</button>
+      <button data-stage-style="dark" title="深色"><span data-icon="moon"></span>深色</button>
+    </div>
+    <select id="stageQuantity" aria-label="每页候选数"></select>
+    <button id="stageReload" data-icon="refresh" title="重新绘制"></button>
+  </div>
 </dialog>
 <dialog id="modal"><div id="content"></div></dialog>
 <div id="toast" role="status" hidden></div>
+<div id="dropHint" hidden><span data-icon="upload"></span>松开以导入 .wtheme 主题包</div>
 <script>/*APP_JS*/</script>
 </body>
 </html>

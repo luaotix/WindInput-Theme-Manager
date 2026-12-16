@@ -1,4 +1,4 @@
-"""作品库只索引工作资料。显式收录的图片独立保存，不参与清风安装和打包。"""
+"""图集从主题工程读取。精选图片写入本款 previews，不参与主题打包。"""
 import argparse
 import base64
 import hashlib
@@ -13,17 +13,15 @@ from zipfile import ZipFile, BadZipFile
 
 from wind import LOCAL, PROJECT, installed_path, project_index, describe, stage_of
 
-STORE = PROJECT / "Product/theme-manager/作品素材"
 IMAGES = {".png", ".webp", ".jpg", ".jpeg", ".gif", ".avif"}
-CATEGORIES = ("预览", "原稿", "参考", "过程")
+CATEGORIES = ("预览", "过程")
 HISTORIC = LOCAL.get("aliases", {})
 
 
 def configure(project):
     # One local source per backend process. No code is run from a selected folder.
-    global PROJECT, STORE
+    global PROJECT
     PROJECT = project
-    STORE = PROJECT / "Product/theme-manager/作品素材"
 
 MEDIA_URL = "https://photos.invalid/"
 
@@ -48,13 +46,21 @@ def discover():
     packages = list((PROJECT / "dist").glob("*.wtheme"))
     for pattern in ("*/*.wtheme", "*/*/*.wtheme"):
         packages.extend((PROJECT / "shelved").glob(pattern))
-    for path in packages:
+    for path in sorted(packages):
         try:
             shelf = path.parent != PROJECT / "dist"
-            if not safe_file(path, PROJECT / ("shelved" if shelf else "dist")):
+            if path.resolve() != path or not safe_file(path, PROJECT / ("shelved" if shelf else "dist")):
                 continue
             meta = package_meta(path)
             key, version = meta["name"], str(meta["version"])
+            if not isinstance(key, str) or not key.strip():
+                continue
+            if not shelf:
+                # dist 中没有对应源工程的旧作也可单独浏览，按数字版号选取成品。
+                entry = projects.setdefault(key, dict(packageOnly=True))
+                if entry.get("packageOnly") and ("version" not in entry or
+                        version_number(version) > version_number(entry["version"])):
+                    entry.update(path=path.relative_to(PROJECT).as_posix(), version=version, meta=meta)
             if shelf and key not in projects:
                 projects[key] = dict(path=path.parent.relative_to(PROJECT).as_posix(),
                                      version=version, shelved=True, meta=meta)
@@ -84,18 +90,6 @@ def merge(items, wind, author=""):
             work["updated"] = (PROJECT / pr["packages"][0]["path"]).stat().st_mtime_ns // 1000000
         work.update(installed=False, project=pr)
         result.append(work)
-    # 即使工程已经移走、主题已卸载，也能找到主动收录过的资料。
-    known = {item["id"] for item in result}
-    if STORE.is_dir() and STORE.resolve() == STORE:
-        for folder in STORE.iterdir():
-            if folder.name in known or not folder.is_dir() or folder.resolve() != folder:
-                continue
-            if not next(photos(folder), None):
-                continue
-            work = describe(dict(name=folder.name, version="", builtin=False), STORE, wind.pinyin,
-                            wind.engine, folder=folder)
-            work.update(installed=False, project=None, savedOnly=True)
-            result.append(work)
     identify(result, author)
     return result
 
@@ -112,11 +106,11 @@ def identify(items, author):
 
 
 def photos(folder, recursive=True):
-    if not folder.is_dir() or not folder.resolve().is_relative_to(PROJECT):
+    if not folder.is_dir() or folder.resolve() != folder or not folder.is_relative_to(PROJECT):
         return
     for base, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if recursive and d not in ("node_modules", "assets", "tools")
-                         and not d.startswith(".") and not (Path(base)/d).is_symlink())
+                         and not d.startswith(".") and (Path(base)/d).resolve() == Path(base)/d)
         for name in sorted(names):
             file = Path(base) / name
             if file.suffix.lower() in IMAGES and not name.startswith("."):
@@ -130,20 +124,43 @@ def safe_part(text):
     return text
 
 
-def album_root(key):
-    dest = STORE / safe_part(key)
-    if STORE.resolve() != STORE or dest.resolve() != dest:
-        raise ValueError("作品素材目录不可重定向")
-    return dest
+VERSION = re.compile(r"^[vV]?(\d+\.\d+\.\d+)(?:[-_ ]|$)")
 
 
-def preserve(key, version, category, source):
+def preview_info(path):
+    """既有展示图保持原名，同时支持按版本分目录的图组。"""
+    match = VERSION.match(path.stem)
+    title = path.stem[match.end():] if match else path.stem
+    version = match or next((m for part in path.parts[:-1] if (m := VERSION.match(part))), None)
+    process = title.startswith("过程-")
+    return ("过程" if process else "预览", version[1] if version else "",
+            title.removeprefix("过程-") or path.stem)
+
+
+def preview_folder(key, project):
+    if not project or project.get("shelved") or project.get("packageOnly"):
+        raise ValueError("请先选择有本地工程的主题。")
+    folder = PROJECT / project["path"]
+    target = folder / "previews"
+    config = folder / "theme.toml"
+    if (not folder.is_relative_to(PROJECT / "themes") or target.resolve() != target
+            or config.resolve() != config or not config.is_file()
+            or tomllib.loads(config.read_text("utf-8-sig")).get("meta", {}).get("name") != key):
+        raise ValueError("主题工程已变化或目录被重定向，请刷新后重试。")
+    return target
+
+
+def preserve(key, version, category, source, project=None):
     if category not in CATEGORIES or source.suffix.lower() not in IMAGES or not source.is_file():
-        raise ValueError("请选择 PNG、WebP、JPEG、GIF 或 AVIF 图片。")
-    folder = album_root(key) / safe_part(version or "未标版号") / category
-    if folder.resolve() != folder:
-        raise ValueError("素材目录不可重定向")
-    folder.mkdir(parents=True, exist_ok=True)
+        raise ValueError("请选择 PNG、WebP、JPEG、GIF 或 AVIF 预览图或过程图。")
+    if version and not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("版本号请填写三段数字或留空。")
+    if project is None:
+        project = discover().get(key)
+    folder = preview_folder(key, project)
+    title = preview_info(Path(source.name))[2]
+    prefix = (version + "-" if version else "") + ("过程-" if category == "过程" else "")
+    name = safe_part(prefix + title + source.suffix)
     with source.open("rb") as stream:
         data = stream.read(16)
         if not (data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
@@ -151,14 +168,15 @@ def preserve(key, version, category, source):
             raise ValueError("无法识别图片格式")
         stream.seek(0)
         digest = hashlib.file_digest(stream, "sha256").digest()
-        for other in photos(folder, False):
+        folder.mkdir(exist_ok=True)
+        for other in photos(folder):
             if safe_file(other, folder) and source.stat().st_size == other.stat().st_size:
                 with other.open("rb") as saved:
                     if hashlib.file_digest(saved, "sha256").digest() == digest:
                         return other
-        dest = folder / source.name
+        dest = folder / name
         if dest.exists():
-            dest = folder / (source.stem + "-" + digest.hex()[:10] + source.suffix)
+            dest = folder / (dest.stem + "-" + digest.hex()[:10] + dest.suffix)
         stream.seek(0)
         # 临时文件与目标同盘，在 Windows 上 rename 遇到已有目标会报错。
         with tempfile.NamedTemporaryFile(dir=folder, delete=False, suffix=".part") as output:
@@ -207,17 +225,7 @@ def album(item):
         entries.append(dict(id=token, url=MEDIA_URL + token, path=rel, name=label or path.stem,
                             category=category, saved=saved, version=version, bytes=info.st_size))
 
-    try:
-        store = album_root(key)
-        if store.is_dir():
-            roots["馆藏"] = store
-            for v in sorted(store.iterdir(), key=lambda f: version_number(f.name), reverse=True):
-                for group in CATEGORIES:
-                    for file in photos(v / group):
-                        add(file, group, store, version="" if v.name=="未标版号" else v.name, saved=True)
-    except (ValueError, OSError):
-        pass
-    if pr:
+    if pr and not pr.get("packageOnly"):
         folder = PROJECT / pr["path"]
         if folder.resolve() != folder or folder.relative_to(PROJECT).parts[0] not in ("themes", "shelved"):
             raise ValueError("作品目录已变化，请刷新。")
@@ -225,15 +233,19 @@ def album(item):
             path = folder / name
             if safe_file(path, folder):
                 docs[name] = path
-        if pr["packages"]:
-            roots["包目录"] = (PROJECT / pr["packages"][0]["path"]).parent
         paths = sources(pr)
         for group, root in paths.items():
             if root.is_dir() and root.resolve() == root:
                 roots[group] = root
-        for file in [*photos(folder, False), *photos(folder / "previews")]:
+        previews = folder / "previews"
+        if previews.is_dir() and previews.resolve() == previews:
+            roots["预览目录"] = previews
+            for file in photos(previews):
+                category, version, label = preview_info(file.relative_to(previews))
+                add(file, category, previews, label, version, saved=True)
+        for file in photos(folder, False):
             add(file, "预览", folder, "市场封面" if file.name == "preview.png" else "")
-        # 只收录该款 README 明确选用的试作图，跳过批量测试帧和其他作品。
+        # 试作图只读 README 指定的文件，避免扫描临时测试帧。
         if "README.md" in docs:
             text = docs["README.md"].read_text("utf-8-sig", errors="replace")
             for label, href in re.findall(r"\[([^\]\n]*)\]\(([^)\n]+)\)", text):
@@ -268,7 +280,7 @@ def album(item):
             unique.append(entry)
     unique.sort(key=lambda e: (("预览","过程","原稿","参考").index(e["category"]), not e["saved"],
                               0 if "横排预览" in e["name"] else 1 if "市场封面" in e["name"] else 2))
-    if pr and pr["packages"] and not (folder / "preview.png").exists():
+    if pr and pr["packages"] and (pr.get("packageOnly") or not (folder / "preview.png").exists()):
         package = pr["packages"][0]
         path = PROJECT / package["path"]
         try:
@@ -287,12 +299,13 @@ def album(item):
                                            bytes=size, saved=False))
         except (OSError, KeyError, ValueError, BadZipFile, RuntimeError):
             pass
-    return dict(images=unique, folders=list(roots), docs=list(docs)), files, roots, docs
+    writable = bool(pr and not pr.get("shelved") and pr["path"].startswith("themes/"))
+    return dict(images=unique, folders=list(roots), docs=list(docs), canSave=writable), files, roots, docs
 
 
 def compare(item, user_root):
     pr = item.get("project")
-    if not pr or pr.get("shelved") or not item["installed"] or item["builtin"]:
+    if not pr or pr.get("shelved") or pr.get("packageOnly") or not item["installed"] or item["builtin"]:
         return None
     a = PROJECT / pr["path"]
     b = installed_path(user_root, item["id"])
@@ -324,7 +337,7 @@ def compare(item, user_root):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="将制作中选定的图片收入作品库，保留原件。")
+    parser = argparse.ArgumentParser(description="将选定图片保存到本款工程的 previews，保留原件。")
     parser.add_argument("key")
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--category", choices=CATEGORIES, default="预览")
@@ -334,4 +347,5 @@ if __name__ == "__main__":
     if not project:
         parser.error("请指定已有工程的完整主题 ID")
     for file in args.files:
-        print(preserve(args.key, args.version or project["version"], args.category, file))
+        version = args.version if args.version is not None else project["version"]
+        print(preserve(args.key, version, args.category, file, project))

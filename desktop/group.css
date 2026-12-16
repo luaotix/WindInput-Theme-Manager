@@ -1,0 +1,32 @@
+#gallery.sortable :is(article,.nameRow){cursor:grab}
+body.reordering,body.reordering *{cursor:grabbing!important}
+.reordering #scroll{overflow-anchor:none}
+#gallery.sortable .groupSlot{background:#e6f3ec;outline:1.5px dashed #74ac99;outline-offset:-2px;border-color:transparent;box-shadow:none;transition:none}
+.groupSlot>*{visibility:hidden}
+.themeLift{position:fixed;top:0;left:0;z-index:900;pointer-events:none;container-type:inline-size;will-change:transform}
+.themeLift>:is(article,.nameRow){
+  background:white;outline:1px solid #3e9375;outline-offset:-1px;
+  box-shadow:0 12px 28px #173f3433,0 3px 8px #173f3421;
+  transform:scale(1.025) rotate(-.65deg);animation:liftTheme 120ms ease-out
+}
+.themeLift:is(.list,.names)>*{transform:scale(1.012) rotate(-.3deg)}
+@keyframes liftTheme{from{transform:none;box-shadow:0 2px 4px #173f341a}}
+@media(prefers-reduced-motion:reduce){.themeLift>:is(article,.nameRow){animation:none;transform:none}}
+#phrase{color:var(--accent)}
+.phraseFields{display:grid;grid-template-columns:2fr 1.3fr 1fr 1fr;gap:10px}
+.phraseFields label{min-width:0;display:grid;gap:5px;font-size:.93rem}
+.phraseFields input,#phText{width:100%;padding:6px 9px;border-radius:8px;border:1px solid var(--line);background:white}
+.phraseFields input:focus{border-color:var(--accent)}
+#content .phraseHint{margin:7px 0 14px;font-size:.88rem;color:#64766e}
+.phraseSequence{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#phList{display:flex;gap:6px;flex-wrap:wrap;overflow:auto;max-height:19vh;margin-top:10px}
+#phList span{background:var(--pale);border-radius:7px;color:var(--accent);padding:4px 8px;overflow-wrap:anywhere;font-size:.93rem}
+#phList small{margin-right:7px;font-variant-numeric:tabular-nums}
+.phraseDetails{color:var(--accent);font-size:.93rem}
+.phraseDetails summary{cursor:pointer}
+#phText{font: .9rem/1.5 Consolas,monospace;height:7em;resize:vertical;margin-top:6px;background:var(--paper);color:var(--ink);overflow-wrap:anywhere}
+.phRemember{display:flex;align-items:center;gap:7px;margin:15px 0 8px;font-size:.93rem;cursor:pointer}
+.phRemember input{margin:0;width:1em;height:1em;accent-color:var(--accent);flex:none}
+#phStatus{color:var(--accent);font-size:.9rem;overflow-wrap:anywhere}
+#phStatus.error{color:#b1332b}
+@media(max-width:720px){.phraseFields{grid-template-columns:1fr 1fr}}

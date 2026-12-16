@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -17,11 +18,32 @@ from wind import Wind, PROJECT, PIPE, LOCAL, PROGRAM
 import works
 import typography
 from examples import Examples
+from wtm_data import PROFILE, open_library
+from theme_actions import Batch
+from trial_room import TrialRoom, JOURNAL
+from group_phrase import GroupPhrase, SORTS, DEFAULTS
 
-ROOT = Path(__file__).resolve().parent
-PROFILE = ROOT / "Profile"
 ONE_COMMANDER = Path(LOCAL.get("fileManager") or "OneCommander.exe")
 ERRORS = (OSError, ValueError, RuntimeError, BadZipFile, subprocess.TimeoutExpired)
+SHORTCUTS = dict(search="Ctrl+F", refresh="F5", rename="F2", room="Ctrl+T", settings="Ctrl+,")
+RESERVED_KEYS = ("Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Y", "Ctrl+Z", "Ctrl+Shift+Z",
+                 "Ctrl+Shift+V", "Alt+F4", "Ctrl+W")
+
+
+def validate_shortcuts(keys):
+    if not isinstance(keys, dict) or keys.keys() != SHORTCUTS.keys():
+        raise ValueError("快捷键设置不完整。")
+    used = set()
+    for combo in keys.values():
+        if combo == "":
+            continue
+        if (not isinstance(combo, str) or combo in RESERVED_KEYS or
+                not re.fullmatch(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9,.]|F(?:[1-9]|1[0-2]))", combo)):
+            raise ValueError("不支持这个快捷键。")
+        if combo in used:
+            raise ValueError("多个操作不能使用同一快捷键。")
+        used.add(combo)
+    return keys
 
 
 def dumps(value):
@@ -32,18 +54,11 @@ class Library:
     def __init__(self, profile, wind, *, preview=False):
         self.wind = wind
         self.profile = profile
-        profile.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(profile / "library.sqlite3", timeout=4)
-        self.db.executescript("""
-            PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY,value TEXT);
-            CREATE TABLE IF NOT EXISTS favorites(theme TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL COLLATE NOCASE);
-            CREATE TABLE IF NOT EXISTS members(gid INTEGER REFERENCES groups(id) ON DELETE CASCADE,
-                theme TEXT, PRIMARY KEY(gid,theme));
-            CREATE TABLE IF NOT EXISTS recent(theme TEXT PRIMARY KEY, seen INTEGER NOT NULL, uses INTEGER NOT NULL);
-        """)
+        self.db = open_library(profile)
+        # 兼容旧版调用。此标志启用新版面板和试打室，正式版与开发版均启用。
         self.preview_mode = preview
+        self.batch = Batch(self)
+        self.phrase = GroupPhrase(self)
         self.creator = self.get("creator", False) is True
         self.project = Path(self.get("workspace", str(PROJECT)) or PROJECT)
         self.author = self.get("author", LOCAL.get("author",""))
@@ -59,6 +74,7 @@ class Library:
         self.media = {}
         self.trial = None if preview else self.get("trial")
         self.trial_notice = ""
+        self.room = TrialRoom(self)
 
     def get(self, key, default=None):
         result = self.db.execute("SELECT value FROM prefs WHERE key=?", (key,)).fetchone()
@@ -84,7 +100,12 @@ class Library:
 
     def settings(self):
         opener = self.opener()
-        return dict(creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
+        return dict(dataDir=str(self.profile), creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
+                    shortcuts=self.get("shortcuts", SHORTCUTS.copy()), shortcutDefaults=SHORTCUTS.copy(),
+                    reservedKeys=RESERVED_KEYS,
+                    phrase=self.get("phraseDefaults", DEFAULTS),
+                    navigation={kind: self.get("nav."+kind, dict(sort="most", order=[], folded=False))
+                                for kind in ("authors", "series")},
                     sidebar=self.get("sidebar",dict(width=0,collapsed=False)),opener=opener,
                     program=self.get("program") or "", detected=str(getattr(self.wind,"program",PROGRAM)),
                     tools=bool(self.creator and self.workspace() and LOCAL.get("tools") and self.project==PROJECT and
@@ -102,6 +123,7 @@ class Library:
         if len(author)>128:
             raise ValueError("制作者名字过长。")
         font = typography.validate(args.get("font",self.font))
+        shortcuts = validate_shortcuts(args["shortcuts"]) if "shortcuts" in args else None
         opener = args.get("opener",self.opener()).strip().strip('"')
         if opener and opener!=self.opener():
             exe = Path(opener)
@@ -130,11 +152,20 @@ class Library:
             self.put("author",author)
             self.put("opener",opener)
             self.put("font",font)
+            if shortcuts is not None:
+                self.put("shortcuts",shortcuts)
         self.creator, self.project, self.wind = creator, project, replacement
         self.author, self.font, self.wind.font = author, font, font
         return self.refresh()
 
     def refresh(self):
+        if self.preview_mode and (self.room.original or self.get(JOURNAL)):
+            try:
+                self.trial_notice = self.room.close() or "已恢复上次试打前的清风设置。"
+            except Exception as exc:
+                self.current = None
+                self.error = f"试打设置尚未恢复，请连接清风后刷新重试。{exc}"
+                return self.snapshot()
         try:
             items, current = self.wind.scan()
         except ERRORS as exc:
@@ -144,12 +175,16 @@ class Library:
         else:
             self.error = ""
             with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
                 if self.trial:
                     if current in (self.trial["active"], self.trial.get("pending")):
                         self.current = current
                         self._save_trial(self.trial["original"], current)
                     else:
                         self._external(current)
+                elif self.preview_mode and self.get("trial"):
+                    # 旧版的临时试打不进入日用记录，也不由新版还原。
+                    self.current = current
                 else:
                     self.observed(current)
         self.media.clear()
@@ -162,14 +197,35 @@ class Library:
         self.items = {item["id"]: item for item in items}
         return self.snapshot()
 
+    def group(self, gid, name):
+        prefs = self.get(f"group.{gid}", {})
+        members = [row[0] for row in self.db.execute(
+            "SELECT theme FROM members WHERE gid=? ORDER BY rowid", (gid,))]
+        rank = {key: i for i, key in enumerate(prefs.get("order", []))}
+        members.sort(key=lambda key: rank.get(key, len(rank)))
+        return dict(id=gid, name=name, members=members, sort=prefs.get("sort"))
+
+    def sort_group(self, gid, sort, order=None):
+        row = self.db.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+        if not row or sort not in SORTS:
+            raise ValueError("分组或排序方式无效。")
+        members = self.group(gid, row[0])["members"]
+        if order is not None:
+            if (sort != "custom" or not isinstance(order, list) or len(order) != len(members)
+                    or set(order) != set(members)):
+                raise ValueError("分组成员已变化，请刷新后重试。")
+            members = order
+        with self.db:
+            self.put(f"group.{gid}", dict(sort=sort, order=members))
+        return True
+
     def snapshot(self):
         previous = self.get("previous") if self.current == self.get("last") else None
-        groups = [{"id": gid, "name": name, "members": [r[0] for r in self.db.execute(
-            "SELECT theme FROM members WHERE gid=?", (gid,))]} for gid, name in
+        groups = [self.group(gid, name) for gid, name in
             self.db.execute("SELECT id,name FROM groups ORDER BY id")]
         note, self.trial_notice = self.trial_notice, ""
         return dict(settings=self.settings(), items=list(self.items.values()), current=self.current, error=self.error,
-                    trial=self.trial, notice=note, view=self.get("view", "compact"),
+                    trial=self.trial, notice=note, view="names" if self.get("namesOnly") else self.get("view", "compact"),
                     previous=previous if not self.trial and self.installed(previous) else None, groups=groups,
                     favorites=[r[0] for r in self.db.execute("SELECT theme FROM favorites")],
                     recent={k: [seen, uses] for k, seen, uses in self.db.execute("SELECT * FROM recent")})
@@ -193,6 +249,9 @@ class Library:
             elif op == "member":
                 self.db.execute("INSERT OR IGNORE INTO members VALUES(?,?)" if args["on"]
                                 else "DELETE FROM members WHERE gid=? AND theme=?", (gid, key))
+                pref = self.get(f"group.{gid}")
+                if pref:
+                    self.put(f"group.{gid}", dict(sort=pref["sort"], order=self.group(gid, "")["members"]))
             elif op == "create":
                 gid = self.db.execute("INSERT INTO groups(name) VALUES(?)", (name,)).lastrowid
                 if key in self.items:
@@ -201,6 +260,7 @@ class Library:
                 self.db.execute("UPDATE groups SET name=? WHERE id=?", (name, gid))
             elif op == "remove":
                 self.db.execute("DELETE FROM groups WHERE id=?", (gid,))
+                self.db.execute("DELETE FROM prefs WHERE key=?", (f"group.{gid}",))
             else:
                 raise ValueError("不支持的操作")
         return self.snapshot()
@@ -339,8 +399,44 @@ class Library:
 
     def request(self, op, args):
         key = args.get("key")
+        if self.preview_mode:
+            if op in ("shutdown", "roomExit"):
+                notice = self.room.close()
+                return notice if op == "roomExit" else True
+            if op in ("roomFocus", "roomUpdate", "roomReset"):
+                return self.room.operate(op, args)
+            if op == "roomOpen":
+                self.examples.cancel()
+                return self.room.start()
+            if (op not in ("refresh", "cancelExamples", "native", "preview", "album", "fonts")
+                    and (self.room.original or self.get(JOURNAL))):
+                raise ValueError("请先退出试打室或刷新以恢复试打设置。")
+        if op == "sortGroup":
+            return self.sort_group(**args)
+        if op == "preparePhrase":
+            return self.phrase.prepare(**args)
+        if op == "importPhrase":
+            return self.phrase.commit(**args)
+        if op == "planThemes":
+            return self.batch.plan(**args)
+        if op == "runTheme":
+            return self.batch.execute(args["token"], overwrite=args.get("overwrite") is True)
+        if op == "cancelThemes":
+            self.batch.jobs.clear()
+            return True
         if op == "fonts":
             return typography.inventory()
+        if op == "navigation":
+            section, sort = args.get("section"), args.get("sort")
+            order, folded = args.get("order"), args.get("folded")
+            if (section not in ("authors", "series") or sort not in ("most","least","recent","oldest","manual")
+                    or not isinstance(folded, bool) or not isinstance(order, list)
+                    or not all(isinstance(key, str) and key.startswith("a:" if section=="authors" else "s:")
+                               for key in order) or len(order) != len(set(order))):
+                raise ValueError("分类排序设置无效。")
+            with self.db:
+                self.put("nav."+section, dict(sort=sort, order=order, folded=folded))
+            return True
         if op == "sidebar":
             width, collapsed = args["width"], args["collapsed"]
             if type(width) is not int or (width!=0 and not 156<=width<=360) or type(collapsed) is not bool:
@@ -353,9 +449,9 @@ class Library:
         if not self.creator and op in ("album","photoIndex","compare","record","project","folder","addImages","keepImage"):
             raise ValueError("请先启用制作模式。")
         if self.preview_mode and op == "apply" and args.get("intent")!="pane":
-            raise ValueError("Preview 仅允许通过详情面板的使用按钮切换主题。")
-        if self.preview_mode and op in ("trial","inspect","import","addImages","keepImage"):
-            raise ValueError("Preview 暂未开放此操作，请在正式版执行。")
+            raise ValueError("WTM 仅允许通过详情面板的使用按钮切换主题。")
+        if self.preview_mode and op in ("trial","inspect","import"):
+            raise ValueError("WTM 已停用此旧版操作，请使用试打室或导入主题。")
         if op == "native":
             if not self.current or not self.installed(key):
                 raise ValueError("实时预览需要连接清风并已安装该主题。")
@@ -388,12 +484,14 @@ class Library:
             if key not in self.items or self.trial:
                 raise ValueError("请先选择作品并退出试打。")
             item = self.items[key]
-            version = (item.get("project") or item)["version"]
+            project = item.get("project")
+            works.preview_folder(key, project)
+            version = project["version"]
             if op == "keepImage":
                 album, files, _, _ = self.media_for(key)
                 entry = next((x for x in album["images"] if x["id"] == args["id"]), None)
-                if not entry or entry["id"] not in files or entry["saved"]:
-                    raise ValueError("该图片已收录或已移动。")
+                if not entry or entry["id"] not in files or entry["saved"] or entry["category"] != "过程":
+                    raise ValueError("请选择尚未归入工程的试作图。")
                 paths = [files[entry["id"]]]
                 category = entry["category"]
                 version = entry["version"]
@@ -406,7 +504,7 @@ class Library:
             saved, failed = [], []
             for file in paths:
                 try:
-                    dest = works.preserve(key, version, category, Path(file))
+                    dest = works.preserve(key, version, category, Path(file), project)
                     saved.append(dest.relative_to(self.project).as_posix())
                 except (ValueError, OSError) as e:
                     failed.append(str(e))
@@ -419,7 +517,11 @@ class Library:
                 if key not in self.items or not project:
                     raise ValueError("未找到对应工程。")
                 path = (self.project / project["path"]).resolve()
-                if not path.is_dir() or not any(path.is_relative_to(self.project / name) for name in ("themes", "shelved")):
+                if project.get("packageOnly"):
+                    if not path.is_file() or path.parent != self.project / "dist":
+                        raise ValueError("工程包已移动，请刷新。")
+                    path = path.parent
+                elif not path.is_dir() or not any(path.is_relative_to(self.project / name) for name in ("themes", "shelved")):
                     raise ValueError("工程路径无效。")
             else:
                 path = self.media_for(key)[2].get(args["name"])
@@ -447,10 +549,12 @@ class Library:
             self.finish_trial()
             return self.snapshot() if op == "finish" else True
         if op == "view":
-            if args["value"] not in ("grid", "compact", "list"):
+            if args["value"] not in ("grid", "compact", "list", "names"):
                 raise ValueError("未知视图")
             with self.db:
-                self.put("view", args["value"])
+                self.put("namesOnly", args["value"] == "names")
+                if args["value"] != "names":
+                    self.put("view", args["value"])
             return True
         if self.trial and op in ("inspect", "import"):
             raise ValueError("请先退出临时试打。")
@@ -471,6 +575,11 @@ def serve(library):
     try:
         _protocol(library)
     finally:
+        if library.preview_mode:
+            try:
+                library.room.close()
+            except Exception:
+                pass  # 断开时无法确认恢复，保留记录，下次启动重试。
         library.examples.close()
         # 窗口进程意外退出会关闭标准输入，尽力恢复。无法确认时保留 SQLite 中的记录。
         if library.trial:

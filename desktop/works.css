@@ -1,8 +1,8 @@
 .onlyLocal{position:absolute;top:5px;left:6px;border-radius:5px;background:#fffcf5ed;padding:2px 6px;font-size:0.786rem;color:#905920}
-.sectionHead{display:flex;align-items:center;gap:7px;font-size:0.857rem;margin:0 0 9px;color:#556762}
+.sectionHead{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:0.857rem;margin:0 0 9px;color:#556762}
 .sectionHead strong{font-weight:600;font-size:0.929rem;color:var(--ink)}
 .sectionHead button{font-size:0.857rem;color:var(--accent);margin-left:auto;padding:4px 6px}
-.sectionHead select{font-size:0.857rem;height:26px;padding-left:6px;margin-left:auto}
+.sectionHead select{--field-min:26px;font-size:0.857rem;flex:none;margin-left:auto}
 .sectionHead span{color:var(--muted)}
 #contrast[aria-pressed=true]{background:var(--pale)}
 #currentPreview,#worksPanel{padding-top:12px;border-top:1px solid var(--line)}
@@ -27,6 +27,7 @@
 #versions b{font:600 13px 'Segoe UI','Microsoft YaHei UI'}
 #versions small,#links button{font-size:0.857rem;color:var(--muted)}
 #links{display:flex;gap:3px 6px;flex-wrap:wrap}
+#links:empty{display:none}
 #links button{color:var(--accent);padding:4px}
 #links button:hover,.sectionHead button:hover{background:var(--pale)}
 .record{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.85 "Microsoft YaHei UI";user-select:text}
@@ -39,7 +40,7 @@
 #photoWall{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));align-content:start;gap:14px;overflow:auto;min-height:0;padding:2px 8px 16px 1px}
 .emptyPhotos{grid-column:1/-1;padding:60px;text-align:center;color:var(--muted)}
 #photoWall{flex:1;grid-auto-rows:max-content}
-#photoWall .photo{height:calc(clamp(135px,15vw,216px) + 64px)}
+#photoWall .photo{min-height:calc(clamp(135px,15vw,216px) + 64px)}
 #photoWall .photo img{flex:none}
 #pageBar{display:flex;align-items:center;justify-content:center;gap:20px;font-size:0.929rem;color:var(--muted)}
 #pageBar button{padding:3px 10px;color:var(--accent)}

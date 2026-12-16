@@ -1,4 +1,4 @@
-"""清风连接层。写操作走官方 CLI，服务通道只读列表和渲染结果。"""
+"""清风连接层。导入导出走 CLI，卸载单独调用清风的主题删除接口。"""
 import base64
 import hashlib
 import json
@@ -11,11 +11,12 @@ import subprocess
 import threading
 import tomllib
 import unicodedata
+from wtm_data import PROFILE
 
 ROOT = Path(__file__).resolve().parent
 def machine_settings():
     try:
-        value = json.loads((ROOT / "Profile" / "machine.json").read_text("utf-8-sig"))
+        value = json.loads((PROFILE / "machine.json").read_text("utf-8-sig"))
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -62,6 +63,10 @@ def query(pipe, method, params):
     """管道有机会被正在退出的服务占用，设定读取期限，避免卡死窗口。"""
     if method not in ("theme.list", "theme.renderPreview"):
         raise ValueError("不支持的读取请求")
+    return _exchange(pipe, method, params)
+
+
+def _exchange(pipe, method, params, *, on_timeout=None):
     result = Queue()
 
     def worker():
@@ -81,10 +86,13 @@ def query(pipe, method, params):
         except Exception as exc:
             result.put(exc)
 
-    threading.Thread(target=worker, daemon=True).start()
+    task = threading.Thread(target=worker, daemon=True)
+    task.start()
     try:
         value = result.get(timeout=6)
     except Empty:
+        if on_timeout:
+            on_timeout(task)
         raise TimeoutError("清风服务响应超时") from None
     if isinstance(value, Exception):
         raise value
@@ -161,15 +169,20 @@ def describe(row, root, pinyin, engine, *, folder=None, metadata=None):
     stamp = hashlib.sha256((engine + key + str(row.get("version"))).encode())
     try:
         place = folder or installed_path(root, key)
-        file = place / "theme.toml"
-        raw = file.read_bytes()
-        modified = file.stat().st_mtime_ns
-        stamp.update(raw)
-        config = tomllib.loads(raw.decode("utf-8-sig"))
-        for asset in sorted((place / "assets").rglob("*")):
-            info = asset.stat()
-            stamp.update(f"{asset.name}:{info.st_size}:{info.st_mtime_ns}".encode())
-            modified = max(modified, info.st_mtime_ns)
+        if folder is not None and place.is_file():
+            # 仅有成品包时复用已读元数据，不能把整个 dist 当作单款工程。
+            modified = place.stat().st_mtime_ns
+            stamp.update(str(modified).encode())
+        else:
+            file = place / "theme.toml"
+            raw = file.read_bytes()
+            modified = file.stat().st_mtime_ns
+            stamp.update(raw)
+            config = tomllib.loads(raw.decode("utf-8-sig"))
+            for asset in sorted((place / "assets").rglob("*")):
+                info = asset.stat()
+                stamp.update(f"{asset.name}:{info.st_size}:{info.st_mtime_ns}".encode())
+                modified = max(modified, info.st_mtime_ns)
     except (OSError, ValueError):
         pass  # 损坏的单款仍可展示在线名称
     meta = config.get("meta", metadata or {})
@@ -214,7 +227,7 @@ class Wind:
             raise ValueError("请启动清风或在设置中选择 wind_input.exe。")
         proc = subprocess.run([self.program, *args], cwd=self.program.parent, env=env,
                               capture_output=True, encoding="utf-8", errors="replace",
-                              timeout=35 if args[:2] == ("theme", "import") else 10,
+                              timeout=35 if args[:2] in (("theme", "import"), ("theme", "export")) else 10,
                               creationflags=subprocess.CREATE_NO_WINDOW)
         if proc.returncode:
             raise RuntimeError((proc.stderr or proc.stdout or "无法连接清风").strip()[:500])
@@ -222,6 +235,32 @@ class Wind:
 
     def listing(self):
         return parse_list(self.cli("theme", "list"))
+
+    def installed_info(self, key):
+        return next((r for r in query(self.pipe, "theme.list", {}) if r["name"] == key), None)
+
+    def room_rpc(self, method, params):
+        if method not in ("config.getItem", "config.setItems"):
+            raise ValueError("不支持的试打操作。")
+        # 写入超时并不代表请求被取消。旧请求结束前不可用读回的旧值清除恢复记录。
+        pending = getattr(self, "_pending_room_write", None)
+        if pending and pending.is_alive():
+            raise RuntimeError("清风仍在处理上一次试打写入，请稍后重试。")
+        track = self._track_room_write if method == "config.setItems" else None
+        return _exchange(self.pipe, method, params, on_timeout=track)
+
+    def _track_room_write(self, task):
+        self._pending_room_write = task
+
+    def phrase(self, method, params):
+        if method not in ("phrase.listUser", "phrase.add", "phrase.update"):
+            raise ValueError("不支持的短语操作。")
+        return _exchange(self.pipe, method, params)
+
+    def remove_theme(self, key):
+        installed_path(self.user, key)
+        if not _exchange(self.pipe, "theme.delete", {"name": key}).get("ok"):
+            raise RuntimeError("清风未确认卸载。")
 
     def scan(self):
         rows, current = self.listing()

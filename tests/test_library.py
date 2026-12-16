@@ -101,6 +101,19 @@ class Cases(unittest.TestCase):
         self.assertCountEqual(state["groups"][0]["members"], ["msime", "微软风格"])
         self.assertFalse(self.wind.writes)
 
+    def test_navigation_preferences(self):
+        defaults = dict(sort="most", order=[], folded=False)
+        self.assertEqual(self.lib.settings()["navigation"], dict(authors=defaults, series=defaults))
+        authors = dict(sort="manual", order=["a:青", "a:alice", "a:"], folded=False)
+        series = dict(sort="oldest", order=["s:冬", "s:夏"], folded=True)
+        self.lib.request("navigation", dict(section="authors", **authors))
+        self.lib.request("navigation", dict(section="series", **series))
+        for change in (dict(section="other"), dict(order=["s:冬"]), dict(order=["a:a", "a:a"]),
+                       dict(sort="bad"), dict(folded=1)):
+            with self.assertRaises(ValueError):
+                self.lib.request("navigation", {**authors, "section":"authors", **change})
+        self.assertEqual(self.open().settings()["navigation"], dict(authors=authors, series=series))
+
     def test_offline(self):
         self.wind.offline = True
         state = self.open().snapshot()
@@ -178,7 +191,7 @@ class Cases(unittest.TestCase):
         preview.refresh()
         self.assertTrue(preview.settings()["preview"])
         for op in ("apply","trial","inspect","import"):
-            with self.assertRaisesRegex(ValueError, "Preview"):
+            with self.assertRaisesRegex(ValueError, "WTM"):
                 preview.request(op,dict(key="Tokyo Night",expected="msime"))
         self.assertFalse(self.wind.writes)
 
@@ -222,6 +235,24 @@ class Cases(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.lib.request("project", dict(key="Tokyo Night"))
             self.assertEqual(start.call_count,2)
+
+    def test_shortcut_preferences(self):
+        defaults = dict(search="Ctrl+F", refresh="F5", rename="F2", room="Ctrl+T", settings="Ctrl+,")
+        self.assertEqual(self.lib.settings()["shortcuts"], defaults)
+        opts = dict(creator=False, quantity=5)
+        keys = dict(defaults, search="Ctrl+K", refresh="Ctrl+Shift+R", rename="", room="F8")
+        self.lib.configure(dict(opts, shortcuts=keys))
+        again = self.open()
+        self.assertEqual(again.settings()["shortcuts"], keys)
+        for invalid in [dict(keys, search="F8"), dict(keys, search="Ctrl+C"), dict(keys, search="Shift"),
+                        dict(keys, room="Alt+F4"), dict(keys, room=None), {}, []]:
+            with self.assertRaises(ValueError):
+                again.configure(dict(opts, shortcuts=invalid, quantity=8))
+        again.configure(opts)
+        self.assertEqual(again.settings()["shortcuts"], keys)
+        self.assertEqual(again.settings()["shortcutDefaults"], defaults)
+        again.configure(dict(opts, shortcuts=defaults))
+        self.assertEqual(self.open().settings()["shortcuts"], defaults)
 
     def test_sidebar_and_font_preferences(self):
         with patch("typography.inventory",return_value={"Variable":[dict(tag="wght",min=100,max=700)]}):

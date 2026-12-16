@@ -49,7 +49,7 @@ function checkCapture(box,ticket){
     toast('隔离窗口疑似采集异常，已返回清风原生预览。',true);
   }).catch(()=>{});
 }
-function caption(x){return (x.owner?titleOf(byId.get(x.owner))+' · ':'')+(x.saved?'已收录 · ':'')+x.category+(x.version?' · v'+x.version:'');}
+function caption(x){return (x.owner?titleOf(byId.get(x.owner))+' · ':'')+(x.saved?'工程 · ':'')+x.category+(x.version?' · v'+x.version:'');}
 function thumb(x){
   return '<button class="photo" data-picture="'+x.id+'" title="'+esc(x.name+'　'+x.path)+'"><img loading="lazy" decoding="async" src="'+x.url+'" alt="'+esc(x.name)+'"><span>'+esc(x.name)+'</span><small>'+esc(caption(x))+'</small></button>';
 }
@@ -61,32 +61,24 @@ function showRecord(key,name){
 }
 function openFolder(name){return run(()=>send('folder',{key:selected,name}));}
 function paintInfo(t,album){
-  const pr=t.project, first=pr?.packages?.[0];
-  const state=t.installed===false?'未安装':data.current?'v'+(t.version||'—'):'上次 v'+t.version;
-  const values=[['清风',state]];
-  if(pr&&!pr.shelved)values.push(['工程','v'+pr.version]);
-  if(first)values.push(['留存包'+(pr.packages.length>1?' ×'+pr.packages.length:''),'v'+first.version]);
+  const pr=t.project;
+  const state=!data.current?'未连接':t.installed===false?'未安装':versionOf(t);
+  const values=[['安装版',state],['工程版',pr?versionOf(pr):'—']];
   $('#versions').innerHTML=values.map(([name,v])=>'<div><small>'+name+'</small><b>'+esc(v)+'</b></div>').join('');
   const links=$('#links');links.replaceChildren();
   function add(name,handler,title=''){
     const b=document.createElement('button');b.textContent=name;b.title=title;b.onclick=handler;links.append(b);
   }
-  if(t.installed!==false&&pr&&!pr.shelved&&data.current){
+  if(t.installed!==false&&pr&&!pr.shelved&&!pr.packageOnly&&!t.builtin&&data.current){
     add('核对差异',()=>run(async()=>{
       const changes=await send('compare',{key:t.id});
-      show('安装版与工程 · '+titleOf(t),'<p>逐文件核对 theme.toml 和 assets 目录。'+
+      show('安装版与工程版 · '+titleOf(t),'<p>逐文件核对 theme.toml 和 assets 目录。'+
         (changes.length?'有 '+changes.length+' 处内容或文件路径不同。':'文件内容一致。')+'</p>'+
         (changes.length?'<pre class="record">'+esc(changes.join('\n'))+'</pre>':''),false);
     }),'只读核对配置和运行素材');
   }
-  if(first)add('查看包版本',()=>show('留存包 · '+titleOf(t),pr.packages.map(p=>
-    '<p><b>v'+esc(p.version)+'</b> '+(p.version===pr.version&&!pr.shelved?'与工程同版号':'')+
-    '</p><p class="meta">'+esc(p.path)+'</p>').join(''),false));
   for(const name of album.docs)add(name==='README.md'?'作品说明':'版本记录',()=>showRecord(t.id,name));
-  for(const name of album.folders)add(name==='包目录'?'留存包 ↗':name+' ↗',()=>openFolder(name),
-    name==='包目录'?pr.packages.map(p=>p.path).join('\n'):'在 '+data.settings.fileManager+' 中打开');
-  add('官方编辑器 ↗',()=>run(()=>send('editor')),'在浏览器打开清风官方编辑器，不自动推送');
-  add('主题市场 ↗',()=>run(()=>send('market')));
+  for(const name of album.folders)add(name+' ↗',()=>openFolder(name),'在 '+data.settings.fileManager+' 中打开');
 }
 async function loadAlbum(t,force=false){
   if(!force&&collection?.item===t)return;
@@ -100,9 +92,8 @@ async function loadAlbum(t,force=false){
     if(ticket!==albumToken)return;
     collection={item:t,...album};$('#browsePhotos').disabled=false;
     $('#assetCount').textContent=album.images.length+' 张';
-    $('#browsePhotos').textContent=album.images.length?'查看全部 ›':'＋ 收录';
+    $('#browsePhotos').textContent=album.images.length||!album.canSave?'查看全部 ›':'＋ 添加预览图';
     $('#strip').hidden=!album.images.length;
-    if(preview&&!album.images.length)$('#browsePhotos').textContent='查看全部 ›';
     const expanded=album.images.find(x=>x.name.includes('展开'));
     const shortlist=album.images.slice(0,3);
     if(expanded&&!shortlist.includes(expanded))shortlist[1]=expanded;
@@ -116,14 +107,14 @@ async function loadAlbum(t,force=false){
 function showAlbum(id){
   if(!collection?.images)return;
   overview=null;
-  $('#addPhotos').hidden=preview;
+  $('#addPhotos').hidden=!collection.canSave;
   photoFilter='全部';$('#photoQuery').value='';
   $('#albumTitle').textContent=titleOf(collection.item)+' · 制作图集';
   clearPaneFrames();
   document.body.classList.add('showPhotos');albumView.hidden=false;
   renderWall();
   if(id)viewPhoto(id);
-  else if(!collection.images.length&&!preview)pickImages();
+  else if(!collection.images.length&&collection.canSave)pickImages();
 }
 function globalAlbum(){
   run(async()=>{
@@ -153,10 +144,10 @@ function renderWall(){
   activePhoto=null;
   $('#canvas img').removeAttribute('src');
   viewer.hidden=true;wall.hidden=false;
-  $('#openSaved').hidden=!!overview||!collection.folders.includes('馆藏');
+  $('#openSaved').hidden=!!overview||!collection.folders.includes('预览目录');
   const images=overview||collection.images, query=$('#photoQuery').value.trim().split(/\s+/).map(normalize);
-  const keep=(x,name)=>name==='全部'||(name==='已收录'?x.saved:x.category===name);
-  const groups=['全部',...categories,'已收录'];
+  const keep=(x,name)=>name==='全部'||(name==='工程留存'?x.saved:x.category===name);
+  const groups=['全部',...categories,'工程留存'];
   $('#photoFilters').innerHTML=groups.map(name=>{
     const n=images.filter(x=>keep(x,name)).length;
     return n||name==='全部'?'<button class="filter '+(name===photoFilter?'selected':'')+'" data-category="'+name+'">'+name+' '+n+'</button>':'';
@@ -181,7 +172,7 @@ function viewPhoto(id){
   activePhoto=filteredPhotos[index];
   wall.hidden=true;viewer.hidden=false;$('#pageBar').hidden=true;
   $('#photoTitle').textContent=activePhoto.name;
-  $('#keepPhoto').hidden=preview||!!overview||activePhoto.saved||id==='cover';
+  $('#keepPhoto').hidden=!!overview||!collection.canSave||activePhoto.saved||activePhoto.category!=='过程';
   $('#goWork').hidden=!overview;
   $('#counter').textContent=(index+1)+' / '+filteredPhotos.length;
   $('#canvas').classList.remove('zoom');$('#zoom').textContent='实际尺寸';
@@ -206,19 +197,20 @@ async function saveImages(op,args){
   if(!res.saved.length)return;
   await loadAlbum(t,true);
   if(!collection?.images||albumView.hidden)return;
-  photoFilter='已收录';$('#photoQuery').value='';renderWall();
-  if(!res.failed.length)toast('已收入作品素材，保留原件');
+  photoFilter='工程留存';$('#photoQuery').value='';renderWall();
+  if(!res.failed.length)toast('图片已在工程 previews 中，原件保留');
 }
 function pickImages(){
   const t=collection.item,version=t.project?.version||t.version;
-  show('收录制作图片','<p>'+esc(titleOf(t))+'</p><p>图片将复制到作品素材，保留原件。收录旧图时请改成当时的版号，不确定可留空。</p>'+
+  if(!collection.canSave)return;
+  show('保存至主题工程','<p>'+esc(t.project.path)+'/previews/</p><p>复制选中的图片，保留原件。旧图请填当时的版号，不确定可留空。</p>'+
     '<div class="row"><label for="saveVersion">版本号</label><input id="saveVersion" maxlength="64" placeholder="未标版号" style="flex:1;border:1px solid #c8d5d0;padding:8px;border-radius:8px">'+
-    '<select id="saveAs" aria-label="分类">'+categories.map(x=>'<option>'+x+'</option>').join('')+'</select></div>'+
+    '<select id="saveAs" aria-label="分类">'+['预览','过程'].map(x=>'<option>'+x+'</option>').join('')+'</select></div>'+
     '<div class="actions"><button class="primary" id="selectFiles">选择图片…</button></div>');
   $('#saveVersion').value=version||'';
   $('#selectFiles').onclick=()=>run(async()=>{
     const category=$('#saveAs').value,version=$('#saveVersion').value.trim().replace(/^v(?=\d)/i,'');
-    if(/[\\/:*?"<>|]|[. ]$/.test(version))return toast('请检查版本号，可填写 1.0.0 或留空。',true);
+    if(version&&!/^\d+\.\d+\.\d+$/.test(version))return toast('请检查版本号，可填写 1.0.0 或留空。',true);
     modal.close();await saveImages('addImages',{category,version});
   });
 }
@@ -233,7 +225,7 @@ $('#goWork').onclick=()=>{
   leaveAlbum();choose('all');details(byId.get(key));
   $$('#gallery article').find(a=>a.dataset.key===key)?.scrollIntoView({block:'nearest'});
 };
-$('#openSaved').onclick=()=>openFolder('馆藏');
+$('#openSaved').onclick=()=>openFolder('预览目录');
 $('#toWall').onclick=toWall;
 $('#nextPhoto').onclick=()=>shiftPhoto(1);
 $('#prevPhoto').onclick=()=>shiftPhoto(-1);

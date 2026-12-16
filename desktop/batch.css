@@ -1,0 +1,59 @@
+/* 极简视图直接生成可勾选的名称，不创建缩略图。 */
+#batchBar,#themeActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:.9rem}
+#batchBar{margin:0 var(--gap) 10px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:#fff}
+#batchBar label,.nameRow{display:flex;gap:8px;align-items:center;cursor:pointer}
+#batchBar label{padding:4px 6px;white-space:nowrap}
+#batchBar input,.nameRow input{margin:0;width:1em;height:1em;flex:none;accent-color:var(--accent);cursor:pointer}
+#batchBar button,#themeActions button{font-size:.9rem;color:var(--accent);padding:4px 9px}
+#batchBar select{font-size:.9rem;--field-min:30px}
+#batchCount{color:var(--muted);font-size:.86rem}
+#batchBar [data-batch=remove],#themeActions [data-single=remove]{color:#a54739}
+#batchBar [data-batch=remove]:hover,#themeActions [data-single=remove]:hover{background:#fff0ec}
+#themeActions{flex-wrap:nowrap;gap:2px}
+#paneActions #themeActions button{padding-inline:6px}
+@container(max-width:306px){
+  #paneActions #themeActions button{padding-inline:3px}
+  #paneActions button[data-do=group]{padding-inline:5px}
+}
+#themeActions [data-single=install]{background:var(--pale);font-weight:600}
+#gallery.names{grid-template-columns:repeat(auto-fill,minmax(min(15em,100%),1fr));gap:2px 10px;align-content:start}
+.nameRow{min-width:0;border-radius:6px;padding:.32em .6em;font-size:.94rem}
+.nameRow:hover{background:#eef2ef}
+.nameRow:has(:checked){color:var(--accent);background:var(--pale)}
+.nameRow:focus-within{outline:1px solid var(--accent);outline-offset:-1px}
+.jobList{max-height:43vh;overflow:auto;user-select:text;margin:12px 0;overflow-wrap:anywhere}
+.jobList ul{padding:0;margin:0;list-style:none}
+.jobList li{padding:7px 2px;border-bottom:1px solid var(--line)}
+.jobList strong,.jobList small{display:block;font-weight:500}
+.jobList small{font-size:.86rem;color:var(--muted)}
+.jobList .issues small{color:#a54739}
+.jobPath,#jobName{overflow-wrap:anywhere;user-select:text}
+#content .jobPath{color:var(--accent);font-size:.9rem}
+#jobProgress{width:100%;accent-color:var(--accent)}
+header{justify-content:flex-start}
+header .topActions{margin-left:auto}
+#import{font-size:.93rem;min-height:max(34px,2.3em);padding-inline:11px;gap:5px}
+#import svg{width:16px;height:16px}
+#dropHint{position:fixed;inset:12px;z-index:1000;display:flex;gap:12px;align-items:center;justify-content:center;pointer-events:none;border-radius:18px;border:2px dashed var(--accent);color:var(--accent);background:#f1faf5eb;font-weight:600;font-size:1.25rem;backdrop-filter:blur(3px)}
+#dropHint svg{width:1.45em;height:1.45em}
+.jobList .replaceRow{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.replaceRow>div{min-width:0}
+.replaceRow label{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;color:#a54739;padding:5px 8px;border-radius:7px}
+.replaceRow label:has(:checked){background:#fff0e9}
+.replaceRow input{margin:0;width:1em;height:1em;accent-color:#a54739}
+.jobList .conflictNote{color:#a54739}
+.labels time{white-space:nowrap}
+.labels small{flex-wrap:wrap}
+.compact .labels small .truncate{flex:1 1 0;min-width:0}
+@media(max-width:1050px){
+  #refresh{padding-inline:10px}
+  #refresh b{display:none}
+  #import{padding-inline:8px}
+  .topActions button{padding-inline:8px;gap:4px}
+  .topActions button:not(#refresh) [data-icon]{display:none}
+}
+@media(max-width:850px){
+  #import{padding-inline:6px;font-size:.86rem}
+  .topActions{gap:4px}
+  .topActions button{font-size:.86rem;padding-inline:6px}
+}

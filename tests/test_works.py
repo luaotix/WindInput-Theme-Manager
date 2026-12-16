@@ -1,4 +1,4 @@
-"""合成工程验证作品索引、资料收录、跨版本和未安装边界。"""
+"""合成工程验证作品索引、工程预览、跨版本和未安装边界。"""
 import base64
 from pathlib import Path
 import sys
@@ -39,13 +39,13 @@ class WorksTests(unittest.TestCase):
         sandbox = TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
         self.root = Path(sandbox.name).resolve()
-        self.store = self.root / "Product" / "theme-manager" / "作品素材"
-        for obj, key, value in ((works, "PROJECT", self.root), (works, "STORE", self.store),
+        for obj, key, value in ((works, "PROJECT", self.root),
                                 (wind, "PROJECT", self.root), (manager, "PROJECT", self.root)):
             mock = patch.object(obj, key, value)
             mock.start()
             self.addCleanup(mock.stop)
         self.folder = self.root / "themes" / "测试" / "白桦"
+        self.store = self.folder / "previews"
         self.folder.mkdir(parents=True)
         (self.folder / "theme.toml").write_bytes(TOML.encode())
         self.client = Client()
@@ -77,9 +77,10 @@ class WorksTests(unittest.TestCase):
         lib.configure(opts)
         self.assertTrue(lib.items[NAME]["mine"])
         self.assertEqual(lib.items[NAME]["stage"],"first")
-        for op in ["keepImage","addImages"]:
-            with self.assertRaisesRegex(ValueError, "Preview"):
-                lib.request(op,dict(key=NAME))
+        source = self.path("外部/新图.png")
+        result = lib.request("addImages",dict(key=NAME,files=[source],category="预览"))
+        self.assertEqual(result["saved"], ["themes/测试/白桦/previews/1.0.0-新图.png"])
+        self.assertFalse((db/"作品素材").exists())
         self.path(self.folder/"theme.toml", TOML.replace("1.0.0","0.3.0").encode())
         lib.refresh()
         self.assertEqual(lib.items[NAME]["stage"],"draft")
@@ -144,7 +145,7 @@ class WorksTests(unittest.TestCase):
         self.assertEqual(first["version"], "0.0.3")
         self.assertEqual(self.lib.preview(NAME), first["url"])
         self.lib.request("keepImage", dict(key=NAME,id=first["id"]))
-        self.assertEqual((self.store/NAME/"0.0.3"/"过程"/"图 1.png").read_bytes(), PNG+b"preview")
+        self.assertEqual((self.store/"0.0.3-过程-图 1.png").read_bytes(), PNG+b"preview")
         self.assertEqual(len(self.lib.request("photoIndex", {})["images"]), 3)
 
     def test_persist_collisions_and_reindex(self):
@@ -158,22 +159,50 @@ class WorksTests(unittest.TestCase):
         self.assertFalse(list(self.store.rglob("*.part")))
         (self.folder / "theme.toml").rename(self.folder / "disabled.toml")
         self.lib.refresh()
-        self.assertTrue(self.lib.items[NAME]["savedOnly"])
-        self.assertEqual(len(self.lib.request("album", dict(key=NAME))["images"]), 2)
+        self.assertNotIn(NAME, self.lib.items)
+        self.assertEqual(len(list(works.photos(self.store))), 2)
 
     def test_import_earlier_version(self):
         img = self.path("外部/图.png")
-        for version in ("0.0.4", ""):
+        for version, file in (("0.0.4","0.0.4-过程-图.png"), ("","过程-图.png")):
+            img.write_bytes(PNG + version.encode())
             self.lib.request("addImages", dict(key=NAME, version=version, category="过程", files=[img]))
-            self.assertTrue((self.store/NAME/(version or "未标版号")/"过程"/"图.png").is_file())
+            self.assertTrue((self.store/file).is_file())
+        self.path(self.store/"v0.2.1"/"展开.png",PNG+b"nested")
+        album = self.lib.request("album", dict(key=NAME))
+        self.assertTrue(album["canSave"])
+        self.assertEqual({(i["category"],i["version"],i["saved"]) for i in album["images"]},
+                         {("过程","0.0.4",True),("过程","",True),("预览","0.2.1",True)})
+
+    def test_stale_project_and_not_installed(self):
+        img = self.path("外部/源图.png")
+        with self.assertRaises(ValueError):
+            self.lib.request("addImages",dict(key="jade",category="过程",files=[img]))
+        (self.folder/"theme.toml").write_text(TOML.replace(NAME,"不同主题"),encoding="utf8")
+        with self.assertRaises(ValueError):
+            self.lib.request("addImages",dict(key=NAME,category="过程",files=[img]))
+        self.assertFalse(self.store.exists())
+
+    def test_project_preview_survives_trial_cleanup(self):
+        img = self.path("experiments/测试/白桦/v0.1.1/0.1.1-展开.png")
+        dst = works.preserve(NAME,"0.1.1","过程",img)
+        self.assertEqual(dst, self.store/"0.1.1-过程-展开.png")
+        self.assertEqual(works.preserve(NAME,"0.1.1","过程",img),dst)
+        img.unlink()
+        self.lib.refresh()
+        album = self.lib.request("album",dict(key=NAME))
+        self.assertEqual(len(album["images"]),1)
+        self.assertTrue(album["images"][0]["saved"])
+        self.assertEqual(album["images"][0]["name"],"展开")
+        self.assertEqual(dst.read_bytes(),PNG)
 
     def test_reject_unsafe(self):
         img = self.path("外部/源图.png")
-        for key, version, group in (("..","1","原稿"),(NAME,"..","原稿"),(NAME,"1","../外部")):
+        for key, version, group in (("..","1.0.0","过程"),(NAME,"..","预览"),(NAME,"1.0.0","../外部")):
             with self.assertRaises(ValueError):
                 works.preserve(key,version,group,img)
         with self.assertRaises(ValueError):
-            works.preserve(NAME,"1","原稿",self.path("坏图.png", b"not an image"))
+            works.preserve(NAME,"1.0.0","预览",self.path("坏图.png", b"not an image"))
 
     def test_package_match_and_cover(self):
         folder = self.root / "dist"
@@ -183,9 +212,29 @@ class WorksTests(unittest.TestCase):
                 package.writestr("theme.toml", TOML.replace("1.0.0", version))
                 package.writestr("preview.png", PNG)
         self.lib.refresh()
+        self.assertEqual(self.lib.items[NAME]["project"]["version"], "1.0.0")
         self.assertEqual(self.lib.items[NAME]["project"]["packages"][0]["version"], "1.0.0")
         self.assertTrue(self.lib.preview(NAME).startswith("data:image/png;"))
         self.assertFalse(self.store.exists())
+
+    def test_dist_only_uses_highest_package_without_sibling_files(self):
+        from theme_actions import project_source
+        folder = self.root / "dist"
+        folder.mkdir()
+        self.path(folder / "unrelated.png", PNG+b"other")
+        for version in ("1.10.0", "1.2.0"):
+            with ZipFile(folder / (version + ".wtheme"), "w") as package:
+                package.writestr("theme.toml", TOML.replace(NAME,"成品").replace("1.0.0",version))
+                package.writestr("preview.png", PNG)
+        self.lib.refresh()
+        item = self.lib.items["成品"]
+        self.assertEqual(item["project"]["version"], "1.10.0")
+        self.assertEqual(project_source(self.lib,item), folder/"1.10.0.wtheme")
+        album = self.lib.request("album",dict(key="成品"))
+        self.assertFalse(album["canSave"])
+        self.assertEqual([x["name"] for x in album["images"]], ["包内封面"])
+        installed = works.merge([dict(id="成品",version="0.8.0")], self.client)[0]
+        self.assertEqual((installed["version"],installed["project"]["version"]), ("0.8.0","1.10.0"))
 
     def test_config_and_asset_differences(self):
         root = self.root / "installed"

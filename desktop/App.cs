@@ -12,8 +12,8 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
-[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion(Wtm.Release + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(Wtm.Release + ".0")]
 [assembly: System.Reflection.AssemblyInformationalVersion(Wtm.Version)]
 [assembly: System.Reflection.AssemblyTitle(Wtm.Name)]
 [assembly: System.Reflection.AssemblyProduct(Wtm.EnglishName)]
@@ -23,8 +23,15 @@ static class Wtm {
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Version = "0.4.1-preview";
-    public const string Summary = "清风输入法的辅助工具，帮你更高效地浏览和管理主题。适合拥有大量主题的用户和主题制作者。";
+    public const string Release = "0.5.0";
+#if WTM_PREVIEW
+    public const string Version = Release + "-preview";
+    public const string Channel = "Preview";
+#else
+    public const string Version = Release;
+    public const string Channel = "Stable";
+#endif
+    public const string Summary = "WTM 是清风输入法的主题浏览与管理工具。你可以搜索、筛选和试打主题，用收藏和分组整理常用主题，也可以批量安装、备份或卸载。开启制作模式后，还能查看工程素材，对比同一主题的安装版与工程版。";
 }
 
 static class Program {
@@ -103,6 +110,8 @@ partial class MainWindow : Form {
         Controls.Add(web);
         Shown += OnOpen;
         FormClosing += OnClose;
+        Deactivate += (s, e) => RoomFocus(false);
+        Activated += (s, e) => RoomFocus(true);
         FormClosed += (sender, args) => {
             closing = true;
             if (server != null) {
@@ -123,7 +132,16 @@ partial class MainWindow : Form {
         server.StandardInput.BaseStream.Flush();
     }
 
-    // 关闭排在已提交的试打操作之后，等后台核对并恢复日用主题再释放进程。
+    // 窗口切换直接通知后台，避免页面在后台被挂起时无法暂停试打。
+    bool roomWindow;
+    void RoomFocus(bool active) {
+        if (!roomWindow || closing || shutdown != null || server.HasExited) return;
+        try {
+            SendLine(serializer.Serialize(new {id=-2, op="roomFocus", args=new {active}}));
+        } catch (IOException ex) { ReportError(ex.Message); }
+    }
+
+    // 关闭排在已提交的试打操作之后，等后台核对并恢复日用设置再释放进程。
     async void OnClose(object sender, FormClosingEventArgs e) {
         if (allowClose || server == null || server.HasExited) return;
         e.Cancel = true;
@@ -190,15 +208,15 @@ partial class MainWindow : Form {
         }
         return result.ToString();
     }
-    string StyleStamp() {return Stamp("style.css","works.css","mode.css");}
-    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","preferences.js","brand.png");}
-    string Styles() {return Read("style.css")+Read("works.css")+Read("mode.css");}
+    string StyleStamp() {return Stamp("style.css","works.css","mode.css","batch.css","navigation.css","group.css","room.css");}
+    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","preferences.js","batch.js","navigation.js","group.js","room.js","brand.png");}
+    string Styles() {return Read("style.css")+Read("works.css")+Read("mode.css")+Read("batch.css")+Read("navigation.css")+Read("group.css")+Read("room.css");}
     void RefreshUI(string state) {
         var mark=PageStamp();
         var sheet=StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
         var page = Read("index.html").Replace("APP_LOGO",logo)
-            .Replace("/*APP_JS*/",Read("app.js").Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
+            .Replace("/*APP_JS*/",Read("app.js").Replace("/*ROOM_JS*/",Read("room.js")).Replace("/*GROUP_JS*/",Read("group.js")).Replace("/*NAVIGATION_JS*/",Read("navigation.js")).Replace("/*BATCH_JS*/",Read("batch.js")).Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
         page = page.Replace("{{WTM_NAME}}", Wtm.Name).Replace("{{WTM_EN}}", Wtm.EnglishName)
             .Replace("{{WTM_SHORT}}", Wtm.ShortName).Replace("{{WTM_VERSION}}", Wtm.Version)
             .Replace("{{WTM_SUMMARY}}", Wtm.Summary);
@@ -229,7 +247,7 @@ partial class MainWindow : Form {
             string python = Environment.GetEnvironmentVariable("WTM_PYTHON");
             string command = "-B -X utf8 -u manager.py serve";
             string browser = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                          Wtm.ShortName, "Preview", "WebView2");
+                                          Wtm.ShortName, Wtm.Channel, "WebView2");
 #if UITEST
             ConfigureTest(ref command, ref browser);
 #endif
@@ -277,6 +295,7 @@ partial class MainWindow : Form {
             var env = await CoreWebView2Environment.CreateAsync(null, browser);
             if (closing) return;
             await web.EnsureCoreWebView2Async(env);
+            web.AllowExternalDrop = true;
             var core = web.CoreWebView2;
             core.AddWebResourceRequestedFilter(imageHost+"*",CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnPhoto;
@@ -292,6 +311,12 @@ partial class MainWindow : Form {
             // 仅宿主主动加载本地界面，禁止页面自行导航。
             core.NavigationStarting += (s,a) => { a.Cancel = navigating; navigating = true; };
             core.WebMessageReceived += OnMessage;
+            core.ProcessFailed += (s,a) => {
+                if (roomWindow && !closing && shutdown == null && !server.HasExited) {
+                    roomWindow = false;
+                    SendLine("{\"id\":-2,\"op\":\"roomExit\"}");
+                }
+            };
             core.NavigationCompleted += async (s,a) => {
                 if (!a.IsSuccess) { ReportError("界面加载失败 " + a.WebErrorStatus); return; }
                 if (fitted) return;
@@ -318,8 +343,10 @@ partial class MainWindow : Form {
 #endif
             };
             RefreshUI("{}");
+#if WTM_PREVIEW || UITEST
             watch.Tick+=CheckFiles;
             watch.Start();
+#endif
             FormClosed+=(s,a)=>watch.Dispose();
         } catch (Exception ex) { ReportError("无法打开主题库。\n" + ex.Message); }
     }
@@ -346,6 +373,33 @@ partial class MainWindow : Form {
             string json = e.WebMessageAsJson;
             var request = serializer.Deserialize<Request>(json);
             if (request.op == "ready") { ready = true; Reveal(); return; }
+            if (request.op=="droppedPackages") {
+                try {
+                    var paths=new List<string>();
+                    foreach (object item in e.AdditionalObjects) {
+                        var file=item as CoreWebView2File;
+                        if (file!=null && !String.IsNullOrWhiteSpace(file.Path) && Path.IsPathRooted(file.Path))
+                            paths.Add(file.Path);
+                    }
+                    if (paths.Count==0) throw new InvalidOperationException("未取得文件路径，请用「导入主题」选择本机主题包。");
+                    web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=paths}));
+                } catch (Exception ex) {
+                    web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,error=ex.Message}));
+                }
+                return;
+            }
+            if (request.op=="pickPackages" || request.op=="pickBackup") {
+                object choice=null;
+                if (request.op=="pickPackages") {
+                    using(var dialog=new OpenFileDialog {Title="导入清风主题包（可多选）",Filter="清风主题包|*.wtheme",CheckFileExists=true,Multiselect=true})
+                        if(dialog.ShowDialog(this)==DialogResult.OK)choice=dialog.FileNames;
+                } else {
+                    using(var dialog=new FolderBrowserDialog {Description="选择主题备份目录，每款保存为独立的 .wtheme 文件",ShowNewFolderButton=true})
+                        if(dialog.ShowDialog(this)==DialogResult.OK)choice=dialog.SelectedPath;
+                }
+                web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=choice}));
+                return;
+            }
             if (request.op=="editor" || request.op=="market") {
                 try {
                     string url=request.op=="editor"?"https://theme.windinput.com/":"https://market.windinput.com/";
@@ -372,7 +426,7 @@ partial class MainWindow : Form {
             }
             if (request.op == "addImages") {
                 using (var dialog = new OpenFileDialog {
-                    Title="将图片复制到作品素材", Filter="图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
+                    Title="保存图片至主题工程的 previews 目录", Filter="图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
                     CheckFileExists=true, Multiselect=true
                 }) {
                     var files=dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0];
@@ -389,6 +443,8 @@ partial class MainWindow : Form {
                 }
             }
             // StandardInput 的默认编码受当前 Windows 代码页影响，明确使用无 BOM UTF-8。
+            if (request.op == "roomOpen") roomWindow = true;
+            if (request.op == "roomExit" || request.op == "refresh") roomWindow = false;
             SendLine(json);
         } catch (Exception ex) { ReportError(ex.Message); }
     }
