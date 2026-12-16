@@ -70,7 +70,7 @@ def discover():
     return projects
 
 
-def merge(items, wind):
+def merge(items, wind, author=""):
     projects = discover()
     result = []
     for item in items:
@@ -96,10 +96,19 @@ def merge(items, wind):
                             wind.engine, folder=folder)
             work.update(installed=False, project=None, savedOnly=True)
             result.append(work)
-    for work in result:
-        work["mine"] = bool(work.get("project") or work.get("savedOnly"))
-        work["stage"] = stage_of(work["mine"], work["version"], work["builtin"])
+    identify(result, author)
     return result
+
+
+def identify(items, author):
+    wanted = author.strip().casefold()
+    for work in items:
+        # 显式作者优先。旧主题没有作者时才匹配 ID 的完整首段。
+        actual = str(work.get("author") or "").strip()
+        if not actual and "·" in work["id"]:
+            actual = work["id"].split("·", 1)[0].strip()
+        work["mine"] = bool(wanted and not work.get("builtin") and actual.casefold()==wanted)
+        work["stage"] = stage_of(work["mine"], work.get("version",""), work.get("builtin",False))
 
 
 def photos(folder, recursive=True):

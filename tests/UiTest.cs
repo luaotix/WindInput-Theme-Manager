@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
-// 仅在 build.ps1 -UiTest 时编译。日用只读，试打的实际切换仅走隔离桌面。
+// 窗口测试用临时偏好，禁止在日用清风执行切换。
 partial class MainWindow {
     string output;
     void ConfigureTest(ref string command, ref string browser) {
@@ -50,6 +50,13 @@ partial class MainWindow {
             await Wait("data.current && !busy && gallery.children.length && !rendering && $('#nativeImage img').naturalWidth>0");
             await Wait("preview&&!creator&&!$('#allPhotos')&&$('#worksPanel').hidden&&stage.hidden&&data.items.every(t=>t.installed&&!t.project)");
             await CaptureUI("browser");
+            await Script("$('#hidePane').click();const el=$$('#gallery article').find(e=>e.dataset.key!==data.current);el.click();el.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:2}))");
+            await Wait("!pane.hidden && !big.open && !$('#useTheme').disabled && data.current!==selected");
+            await Script("$('#collapseNav').click();$('#grid').click()");
+            await Wait("aside.offsetWidth===60 && !rendering && $('.gridInfo').offsetHeight>0");
+            await CaptureUI("rail");
+            await Script("$('#collapseNav').click();$('#compact').click();resizeSide(222);saveSide()");
+            await Wait("aside.offsetWidth===222&&!rendering && $('#paneActions').scrollWidth<=$('#paneActions').clientWidth");
             // --reload is only used inside a disposable source export.
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"--reload")>=0 && File.Exists(Path.Combine(root,"checks","disposable"))) {
                 var css=Path.Combine(root,"desktop","mode.css");
@@ -64,6 +71,7 @@ partial class MainWindow {
             }
             await Script("$('#magnify').click();$('#stageNext').click();$('#stageQuantity').value='8';$('#stageQuantity').dispatchEvent(new Event('change'))");
             await Wait("big.open && $('#large img').naturalWidth>0 && quantity.value==='8'");
+            await Wait("$('#stageDesc').textContent===byId.get(selected).description && $('#stageTags').children.length===byId.get(selected).tags.length");
             await CaptureUI("big");
             await Script("big.close();$('#settings').click()");
             await Wait("modal.open && $('#sourcePanel').hidden");
@@ -71,15 +79,21 @@ partial class MainWindow {
             await Script("$('#creator').click()");
             await Wait("!$('#sourcePanel').hidden");
             await CaptureUI("enable");
+            await Script("$('#fontTab').click()");
+            await Wait("!$('#fontsReady').hidden && fontList");
+            await Script("const k=Object.keys(fontList).find(k=>fontList[k].length>1);if(k){$('#uiFamily').value=k;$('#uiFamily').onchange();$('#axisList input').value='550';$('#axisList input').dispatchEvent(new Event('input'))} $('#candidateFont').value=Object.keys(fontList).find(k=>k.includes('Noto Sans SC'))||'';$('#candidateFont').onchange();$('#weight').value=560;$('#weight').dispatchEvent(new Event('input'));$('#points').value=32;$('#points').dispatchEvent(new Event('input'))");
+            await CaptureUI("fonts");
+            await Script("$('#generalTab').click()");
             if(await web.CoreWebView2.ExecuteScriptAsync("Boolean($('#workspacePath').value)")=="true") {
                 await Script("$('#saveOptions').click()");
                 await Wait("!modal.open&&creator&&$('#allPhotos')&&!busy&&!rendering&&collection?.images");
                 await Wait("$('#toast').hidden");
+                await Wait("data.settings.font.points===32 && data.settings.font.weight===560 && data.settings.sidebar.width===222");
                 await CaptureUI("creator");
                 await Script("$('#allPhotos').click()");
                 await Wait("!albumView.hidden && !busy && overview?.length && wall.querySelector('img')?.naturalWidth>0");
                 await CaptureUI("collection");
-                await Script("leaveAlbum();$('#settings').click();$('#creator').click();$('#saveOptions').click()");
+                await Script("leaveAlbum();$('#settings').click();$('#reader').click();$('#saveOptions').click()");
                 await Wait("!creator&&!busy&&!modal.open&&!collection&&stage.hidden&&!$('#allPhotos') && $('#nativeImage img').naturalWidth>0");
             } else await Script("modal.close()");
             MinimumSize = Size.Empty;
@@ -89,7 +103,9 @@ partial class MainWindow {
             await CaptureUI("small");
             await Script("$('#settings').click();$('#creator').click()");
             await CaptureUI("small-settings");
-            await Script("modal.close()");
+            await Script("modal.close();styleText(document.documentElement,{ui:'',size:18,axes:{}});resizeSide(156)");
+            await Wait("$('#paneActions').scrollWidth<=$('#paneActions').clientWidth && $('.brand>div').scrollWidth<=$('.brand>div').clientWidth");
+            await CaptureUI("large-ui");
             File.WriteAllText(Path.Combine(output,"ui-result.txt"),"PASS");
             Close();
         } catch(Exception err) {TestFailure(err.ToString());}

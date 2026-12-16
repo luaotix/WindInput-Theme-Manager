@@ -52,6 +52,7 @@ class WorksTests(unittest.TestCase):
         self.lib = Library(self.root / "Profile", self.client)
         self.addCleanup(self.lib.db.close)
         self.lib.creator=True
+        self.lib.configure(dict(creator=True,quantity=5,workspace=str(self.root),author="测试"))
         self.lib.refresh()
 
     def path(self, name, content=PNG):
@@ -67,12 +68,12 @@ class WorksTests(unittest.TestCase):
         with patch("works.discover", side_effect=AssertionError("不访问工程")):
             self.assertEqual(len(lib.refresh()["items"]),1)
         for op in ["album","photoIndex","compare","record","folder","project","keepImage","addImages"]:
-            with self.assertRaisesRegex(ValueError, "制作者"):
+            with self.assertRaisesRegex(ValueError, "制作模式"):
                 lib.request(op,dict(key=NAME))
         with self.assertRaises(ValueError):
             lib.configure(dict(creator=True,workspace=str(db),quantity=4))
         self.assertFalse(lib.creator)
-        opts = dict(creator=True,workspace=str(self.root/"themes"),quantity=8)
+        opts = dict(creator=True,workspace=str(self.root/"themes"),quantity=8,author="测试")
         lib.configure(opts)
         self.assertTrue(lib.items[NAME]["mine"])
         self.assertEqual(lib.items[NAME]["stage"],"first")
@@ -92,6 +93,20 @@ class WorksTests(unittest.TestCase):
         self.assertNotIn(NAME,other.items)
         self.assertIsNone(other.get("catalog"))
         self.assertFalse((db/"Previews").exists())
+
+    def test_author_exact(self):
+        items = [dict(id="A·图",author="Other"),dict(id="Al·图"),dict(id="a·图"),
+                 dict(id="图",author=" A "),dict(id="A·内置",builtin=True)]
+        works.identify(items," a ")
+        self.assertEqual([x["mine"] for x in items],[False,False,True,True,False])
+        works.identify(items,"")
+        self.assertFalse(any(x["mine"] for x in items))
+
+    def test_no_project_needed(self):
+        lib = self.lib
+        lib.configure(dict(creator=True,workspace="",quantity=5,author="Creator"))
+        self.assertEqual(list(lib.items),["jade"])
+        self.assertEqual(lib.request("photoIndex",{})["images"],[])
 
     def test_not_installed(self):
         self.assertFalse(self.lib.items[NAME]["installed"])

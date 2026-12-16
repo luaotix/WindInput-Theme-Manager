@@ -6,9 +6,12 @@ function syncMode(s){
   creator=s.creator;preview=s.preview;
   document.body.classList.toggle('reader',!creator);
   document.body.classList.toggle('previewBuild',preview);
-  $('#modeName').textContent=creator?'制作者':'浏览';
+  $('#settings').title='设置 · '+(creator?'制作模式':'浏览模式')+' (Ctrl+,)';
+  $('.brand small').textContent=(creator?'制作模式':'浏览模式')+' · Preview';
+  initSidebar(s.sidebar);
+  styleText(document.documentElement,s.font);
   $('#stage').hidden=!creator;
-  $('#worksPanel').hidden=!creator;
+  $('#worksPanel').hidden=!creator||!s.workspace;
   $('#settings').disabled=!!data.trial;
   if(!creator){
     if(['mine','local','shelf'].includes(scope)||scope.startsWith('s:'))scope='all';
@@ -17,58 +20,7 @@ function syncMode(s){
   }
   if(s.quantity!==lastDefault){quantity.value=lastDefault=s.quantity;}
 }
-function showSettings(){
-  if(!data.settings||data.trial||busy)return;
-  const s=data.settings;
-  show('设置',`
-    <div class="modeToggle">
-      <div><strong>制作者模式</strong><p id="modeHint"></p></div>
-      <label class="switch"><input type="checkbox" id="creator" role="switch" aria-label="制作者模式" ${creator?'checked':''}><i></i></label>
-    </div>
-    <section id="sourcePanel">
-      <label for="workspacePath">主题工程</label>
-      <div class="pathRow"><input type="text" id="workspacePath" spellcheck="false" placeholder="选择包含 themes 的文件夹" value="${esc(s.workspace)}"><button class="secondary" id="pickRoot">选择目录</button></div>
-      <p>按主题 ID 关联工程、预览图和留存包。用 ${esc(s.fileManager)} 打开文件夹。</p>
-    </section>
-    <label class="defaultCount">默认候选数<select id="defaultCount">${countOptions}</select></label>
-    <section class="sourceInfo">
-      <label for="programPath">清风输入法</label>
-      <div class="pathRow"><input type="text" id="programPath" spellcheck="false" placeholder="自动识别正在运行的清风" value="${esc(s.program)}"><button class="secondary" id="pickApp">选择程序</button></div>
-      <p id="detected"></p>
-    </section>
-    <p class="policy">Preview 只读访问清风和工程。收藏、分组和偏好仅保存在本机预览版中。</p>
-    <div class="actions"><small>0.4.1-preview</small><div class="space"></div><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`,false);
-  modal.className='options';
-  const enabled=$('#creator'), root=$('#workspacePath'), exe=$('#programPath');
-  const update=()=>{
-    $('#sourcePanel').hidden=!enabled.checked;
-    $('#modeHint').textContent=enabled.checked?'增加制作图集、工程版本和差异核对。':'浏览已安装的主题，收藏、分组和看大图。';
-  };
-  enabled.onchange=update;update();
-  $('#detected').textContent=s.program?'清空路径即可恢复自动识别。':(data.current?'已连接 · ':'当前路径 · ')+s.detected;
-  $('#defaultCount').value=s.quantity;
-  $('#discard').onclick=()=>modal.close();
-  const pick=(op,field)=>run(async()=>{const path=await send(op);if(path)field.value=path;});
-  $('#pickRoot').onclick=()=>pick('pickWorkspace',root);
-  $('#pickApp').onclick=()=>pick('pickProgram',exe);
-  $('#saveOptions').onclick=()=>run(async()=>{
-    const button=$('#saveOptions');button.disabled=true;
-    modal.oncancel=e=>e.preventDefault();$('#close').disabled=true;$('#discard').disabled=true;
-    try{
-      const next=await send('settings',{creator:enabled.checked,quantity:+$('#defaultCount').value,
-        workspace:enabled.checked?root.value:s.workspace,program:exe.value});
-      clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
-      $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();
-      images.clear();contrast=false;lastDefault=null;
-      if(creator!==next.settings.creator){
-        tags.clear();q.value='';stage.value='all';scope='all';paneOpen=true;
-        $('#paneBody').scrollTop=0;
-      }
-      setState(next,true);lastScan=Date.now();modal.close();
-      toast(creator?'已开启制作者模式':'已保存浏览设置');
-    }finally{button.disabled=false;modal.oncancel=null;$('#close').disabled=false;$('#discard').disabled=false;}
-  });
-}
+/*PREFERENCES*/
 $('#settings').onclick=showSettings;
 $('#market').onclick=()=>run(()=>send('market'));
 function updateSteps(rows=matching()){
@@ -96,6 +48,9 @@ function renderStage(){
   const t=byId.get(selected);
   if(!t||t.installed===false)return big.close();
   $('#stageTitle').textContent=titleOf(t);
+  $('#stageDesc').textContent=t.description;
+  $('#stageTags').innerHTML=t.tags.map(tag=>'<span>'+esc(tag)+'</span>').join('');
+  $('#stageInfo').hidden=!t.description&&!t.tags.length;$('#stageInfo').scrollTop=0;
   $('#stageLike').classList.toggle('liked',fav(t));
   $('#stageLike').title=fav(t)?'取消收藏':'收藏';
   $('#stageLayout').textContent=layout==='horizontal'?'切换竖排':'切换横排';
@@ -104,9 +59,10 @@ function renderStage(){
   const panel=$('#large');
   panel.style.setProperty('--tint',t.bg);
   panel.className='preview '+style;
+  $('#large img').removeAttribute('src');
   const src=$('#nativeImage img').getAttribute('src');
   if(src)paint(panel,src);
-  else {panel.querySelector('img').removeAttribute('src');panel.classList.add($('#nativeImage').classList.contains('missing')?'missing':'waiting');}
+  else {panel.classList.add($('#nativeImage').classList.contains('missing')?'missing':'waiting');}
 }
 function openStage(){
   if(data.trial||!selected||byId.get(selected)?.installed===false||big.open)return;

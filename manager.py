@@ -13,8 +13,9 @@ import threading
 import tomllib
 from zipfile import BadZipFile, ZipFile
 
-from wind import Wind, PROJECT, PIPE, LOCAL, PROGRAM, project_index
+from wind import Wind, PROJECT, PIPE, LOCAL, PROGRAM
 import works
+import typography
 from examples import Examples
 
 ROOT = Path(__file__).resolve().parent
@@ -44,9 +45,12 @@ class Library:
         """)
         self.preview_mode = preview
         self.creator = self.get("creator", False) is True
-        self.project = Path(self.get("workspace") or PROJECT)
+        self.project = Path(self.get("workspace", str(PROJECT)) or PROJECT)
+        self.author = self.get("author", LOCAL.get("author",""))
+        self.font = self.get("font",typography.DEFAULT)
         if self.get("program") and type(wind) is Wind:
             self.wind = Wind(self.get("program"))
+        self.wind.font = self.font
         self.items = {}
         self.current = None
         self.error = ""
@@ -72,13 +76,21 @@ class Library:
                             (key, time.time_ns() // 1_000_000))
         self.current = key
 
+    def opener(self):
+        return self.get("opener", str(ONE_COMMANDER) if ONE_COMMANDER.is_absolute() else "")
+
+    def workspace(self):
+        return self.get("workspace",str(PROJECT) if LOCAL.get("project") else "")
+
     def settings(self):
-        return dict(creator=self.creator, workspace=str(self.project) if self.get("workspace") or LOCAL.get("project") else "",
+        opener = self.opener()
+        return dict(creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
+                    sidebar=self.get("sidebar",dict(width=0,collapsed=False)),opener=opener,
                     program=self.get("program") or "", detected=str(getattr(self.wind,"program",PROGRAM)),
-                    tools=bool(self.creator and LOCAL.get("tools") and self.project==PROJECT and
+                    tools=bool(self.creator and self.workspace() and LOCAL.get("tools") and self.project==PROJECT and
                                (PROJECT/"tools"/"isolated_theme_test.py").is_file()),
                     preview=self.preview_mode, quantity=self.get("quantity",5),
-                    fileManager="OneCommander" if ONE_COMMANDER.is_absolute() and ONE_COMMANDER.is_file() else "系统文件管理器")
+                    fileManager=Path(opener).stem if opener and Path(opener).is_file() else "系统文件管理器")
 
     def configure(self, args):
         if self.trial:
@@ -86,13 +98,22 @@ class Library:
         creator, count = args.get("creator"), args.get("quantity")
         if type(creator) is not bool or type(count) is not int or not 2 <= count <= 10:
             raise ValueError("请检查设置。")
-        raw = args.get("workspace","").strip()
+        author = args.get("author", self.author).strip()
+        if len(author)>128:
+            raise ValueError("制作者名字过长。")
+        font = typography.validate(args.get("font",self.font))
+        opener = args.get("opener",self.opener()).strip().strip('"')
+        if opener and opener!=self.opener():
+            exe = Path(opener)
+            if not exe.is_absolute() or exe.suffix.lower()!=".exe" or not exe.is_file():
+                raise ValueError("请选择已安装的文件管理器程序。")
+        raw = args.get("workspace",self.workspace()).strip()
         if raw and not Path(raw).is_absolute():
             raise ValueError("请选择完整的工程目录。")
         project = Path(raw).resolve() if raw else PROJECT
         if project.name.lower()=="themes" and not (project/"themes").is_dir():
             project = project.parent
-        if creator and (not (raw or LOCAL.get("project")) or not (project/"themes").is_dir()
+        if creator and raw and (not (project/"themes").is_dir()
                         or (project/"themes").resolve()!=project/"themes"):
             raise ValueError("请选择包含 themes 子目录的工程根目录，或直接选择该 themes 目录。")
         program = args.get("program","").strip()
@@ -106,7 +127,11 @@ class Library:
             self.put("workspace",str(project) if raw else "")
             self.put("program",program)
             self.put("quantity",count)
+            self.put("author",author)
+            self.put("opener",opener)
+            self.put("font",font)
         self.creator, self.project, self.wind = creator, project, replacement
+        self.author, self.font, self.wind.font = author, font, font
         return self.refresh()
 
     def refresh(self):
@@ -128,9 +153,12 @@ class Library:
                 else:
                     self.observed(current)
         self.media.clear()
-        if self.creator and getattr(self.wind, "pipe", None) == PIPE:
-            works.configure(self.project)
-            items = works.merge(items, self.wind)
+        if self.creator:
+            if self.workspace() and getattr(self.wind, "pipe", None) == PIPE:
+                works.configure(self.project)
+                items = works.merge(items, self.wind, self.author)
+            else:
+                works.identify(items, self.author)
         self.items = {item["id"]: item for item in items}
         return self.snapshot()
 
@@ -182,11 +210,14 @@ class Library:
 
     def media_for(self, key):
         if not self.creator:
-            raise ValueError("请先启用制作者模式。")
+            raise ValueError("请先启用制作模式。")
         if key not in self.items:
             raise ValueError("作品已变化，请刷新。")
         if key not in self.media:
-            self.media[key] = works.album(self.items[key])
+            if self.workspace():
+                self.media[key] = works.album(self.items[key])
+            else:
+                self.media[key] = (dict(images=[],folders=[],docs=[]),{},{},{})
         return self.media[key]
 
     def preview(self, key, layout="horizontal", style="light"):
@@ -308,12 +339,23 @@ class Library:
 
     def request(self, op, args):
         key = args.get("key")
+        if op == "fonts":
+            return typography.inventory()
+        if op == "sidebar":
+            width, collapsed = args["width"], args["collapsed"]
+            if type(width) is not int or (width!=0 and not 156<=width<=360) or type(collapsed) is not bool:
+                raise ValueError("无效的侧栏宽度。")
+            with self.db:
+                self.put("sidebar",dict(width=width,collapsed=collapsed))
+            return True
         if op == "settings":
             return self.configure(args)
         if not self.creator and op in ("album","photoIndex","compare","record","project","folder","addImages","keepImage"):
-            raise ValueError("请先启用制作者模式。")
-        if self.preview_mode and op in ("apply","trial","inspect","import","addImages","keepImage"):
-            raise ValueError("Preview 只读访问清风和工程，请在正式版执行此操作。")
+            raise ValueError("请先启用制作模式。")
+        if self.preview_mode and op == "apply" and args.get("intent")!="pane":
+            raise ValueError("Preview 仅允许通过详情面板的使用按钮切换主题。")
+        if self.preview_mode and op in ("trial","inspect","import","addImages","keepImage"):
+            raise ValueError("Preview 暂未开放此操作，请在正式版执行。")
         if op == "native":
             if not self.current or not self.installed(key):
                 raise ValueError("实时预览需要连接清风并已安装该主题。")
@@ -373,7 +415,7 @@ class Library:
         if op in ("project", "folder"):
             key = args["key"]
             if op == "project":
-                project = self.items.get(key, {}).get("project") or project_index(self.project).get(key)
+                project = self.items.get(key, {}).get("project")
                 if key not in self.items or not project:
                     raise ValueError("未找到对应工程。")
                 path = (self.project / project["path"]).resolve()
@@ -383,13 +425,16 @@ class Library:
                 path = self.media_for(key)[2].get(args["name"])
                 if not path or not path.is_dir() or path.resolve() != path or not path.is_relative_to(self.project):
                     raise ValueError("该目录已移动，请刷新。")
-            if not ONE_COMMANDER.is_absolute():
+            opener = self.opener()
+            app = Path(opener)
+            if not opener or not app.is_file():
                 os.startfile(path)
                 return True
-            if not ONE_COMMANDER.is_file():
-                raise FileNotFoundError(f"找不到 OneCommander，请检查程序位置 {ONE_COMMANDER}")
-            subprocess.Popen([str(ONE_COMMANDER), "-o", str(path), "-newtab"],
-                             cwd=ONE_COMMANDER.parent, stdin=subprocess.DEVNULL,
+            if not app.is_absolute() or app.suffix.lower()!=".exe":
+                raise ValueError("文件管理器路径无效。")
+            params = ["-o",str(path),"-newtab"] if app.name.lower()=="onecommander.exe" else [str(path)]
+            subprocess.Popen([str(app), *params],
+                             cwd=app.parent, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         if op == "trial":
@@ -414,7 +459,7 @@ class Library:
         if op == "preview":
             return self.preview(**args)
         if op == "apply":
-            return self.apply(**args)
+            return self.apply(args["key"],args["expected"])
         if op == "inspect":
             return self.inspect(args["path"])
         if op == "import":

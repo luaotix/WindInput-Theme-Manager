@@ -203,19 +203,45 @@ class Cases(unittest.TestCase):
         self.lib.project = self.root
         app = self.root / "OneCommander.exe"
         index = {"Tokyo Night": {"path": str(path.relative_to(self.root))}}
-        with patch("manager.PROJECT", self.root), patch("manager.ONE_COMMANDER", app), \
-                patch("manager.project_index", return_value=index), patch("manager.subprocess.Popen") as start:
-            with self.assertRaisesRegex(FileNotFoundError, "OneCommander"):
-                self.lib.request("project", dict(key="Tokyo Night"))
+        self.lib.items["Tokyo Night"]["project"]=index["Tokyo Night"]
+        with patch("manager.ONE_COMMANDER",app), patch("manager.subprocess.Popen") as start, patch("manager.os.startfile",create=True) as system:
+            self.lib.request("project", dict(key="Tokyo Night"))
+            system.assert_called_once_with(path.resolve())
             start.assert_not_called()
             app.touch()
             self.assertTrue(self.lib.request("project", dict(key="Tokyo Night")))
             self.assertEqual(start.call_args.args[0], [str(app), "-o", str(path.resolve()), "-newtab"])
             self.assertEqual(start.call_args.kwargs["cwd"], app.parent)
+            other = self.root / "another.exe"
+            other.touch()
+            with self.lib.db:
+                self.lib.put("opener",str(other))
+            self.lib.request("project",dict(key="Tokyo Night"))
+            self.assertEqual(start.call_args.args[0],[str(other),str(path.resolve())])
             index["Tokyo Night"]["path"] = "."
             with self.assertRaises(ValueError):
                 self.lib.request("project", dict(key="Tokyo Night"))
-            start.assert_called_once()
+            self.assertEqual(start.call_count,2)
+
+    def test_sidebar_and_font_preferences(self):
+        with patch("typography.inventory",return_value={"Variable":[dict(tag="wght",min=100,max=700)]}):
+            font=dict(ui="Variable",size=16,axes={"wght":550},candidate="Variable",points=30,weight=600)
+            self.lib.configure(dict(creator=False,quantity=6,font=font,author="a",opener=""))
+            self.lib.request("sidebar",dict(width=224,collapsed=True))
+            again=self.open()
+            self.assertEqual(again.settings()["font"],font)
+            self.assertEqual(again.settings()["sidebar"],dict(width=224,collapsed=True))
+            self.assertEqual(again.settings()["author"],"a")
+            with self.assertRaises(ValueError):
+                again.configure(dict(creator=False,quantity=7,font=dict(font,axes={"wght":999})))
+            self.assertEqual(again.settings()["quantity"],6)
+
+    def test_explicit_use(self):
+        lib=Library(self.root,self.wind,preview=True)
+        self.addCleanup(lib.db.close)
+        lib.refresh()
+        lib.request("apply",dict(key="Tokyo Night",expected="msime",intent="pane"))
+        self.assertEqual(self.wind.writes,["Tokyo Night"])
 
     def test_examples_render_again_without_image_files(self):
         queue = Queue()

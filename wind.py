@@ -245,12 +245,21 @@ class Wind:
         return items, current
 
     def render(self, key, layout, style, count=None):
-        candidate = {"font_size": 28}
+        prefs = getattr(self, "font", {})
+        candidate = {"font_size": prefs.get("points", 28)}
+        ui = {"candidate": candidate}
+        font = {}
+        if prefs.get("candidate"):
+            font["family"] = prefs["candidate"]
+        if prefs.get("weight"):
+            font["weight"] = prefs["weight"]
+        if font:
+            ui["font"] = font
         if count is not None:
             candidate["per_page"] = count
         result = query(self.pipe, "theme.renderPreview", {
             "name": key, "style": style, "layout": layout, "kind": "candidate",
-            "inline": True, "ui": {"candidate": candidate},
+            "inline": True, "ui": ui,
         })
         data = base64.b64decode(result["png"], validate=True)
         if not data.startswith(b"\x89PNG\r\n\x1a\n"):

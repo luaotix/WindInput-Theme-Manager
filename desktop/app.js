@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 const symbols = {
   left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
   market:'M3 10h18L19 4H5z M4 10v10h16V10M9 20v-6h6v6M8 4l-1 6m9-6 1 6',
-  settings:'M4 7h4m4 0h8M4 17h8m4 0h4 M8 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M12 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  settings:'M10 2h4l.7 2.7 2.1 1.2 2.7-.7 2 3.5-2 2v2.6l2 2-2 3.5-2.7-.7-2.1 1.2L14 22h-4l-.7-2.7-2.1-1.2-2.7.7-2-3.5 2-2v-2.6l-2-2 2-3.5 2.7.7 2.1-1.2z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0',
   expand:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
   compact:'M3 3h4v4H3zM10 3h4v4h-4zM17 3h4v4h-4zM3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4zM3 17h4v4H3zM10 17h4v4h-4zM17 17h4v4h-4z',
   panel:'M3 4h18v16H3zM14 5v14',
@@ -93,10 +93,11 @@ function setState(state,reset=false){
   if(wasTrying&&!data.trial)pad.value='';
   if(data.trial)paneOpen=true;
   searchTerms=new Map(data.items.map(t=>[t.id,[t.id,t.label,t.author,t.description,t.version,...t.tags,...t.spelling].map(normalize)]));
-  if(scope.startsWith('g:')&&!activeGroup()) scope='all';
-  if(scope.startsWith('s:')&&!data.items.some(t=>'s:'+t.series===scope)) scope='all';
+  if(scope.startsWith('g:')&&!activeGroup()||(!state.settings.workspace&&['local','shelf'].includes(scope)))scope='all';
+  if(scope.startsWith('s:')&&!data.items.some(t=>t.mine&&'s:'+t.series===scope)) scope='all';
   document.body.classList.toggle('online',!!state.current);
   $('#status').textContent=state.current?'清风已连接':'清风未连接';
+  $('.connection i').title=$('#status').textContent;
   $('.now').hidden=!state.current;
   $('#notice').hidden=!!state.current;
   $('#notice').textContent=state.items.length?'清风未连接，正在浏览本地工程。':'请打开清风输入法，或在设置中选择程序路径后刷新。';
@@ -129,19 +130,19 @@ function renderNav(){
   };
   const all=data.items;
   let html=link('all','全部主题',all.length,'grid')+
-      (data.trial||!creator?'':'<button class="navItem" id="allPhotos">'+icon('photos')+'<span>制作图集</span><small>›</small></button>')+
+      (data.trial||!creator||!data.settings.workspace?'':'<button class="navItem" id="allPhotos" title="制作图集">'+icon('photos')+'<span>制作图集</span><small>›</small></button>')+
       link('fav','我的收藏',all.filter(fav).length,'star')+
       link('recent','最近使用',all.filter(seen).length,'time')+
       (creator?link('mine','我的作品',all.filter(t=>t.mine).length,'work')+
-      link('local','未安装',all.filter(t=>t.installed===false).length,'folder')+
-      link('shelf','已停做',all.filter(t=>t.project?.shelved).length,'time'):'');
+      (data.settings.workspace?link('local','未安装',all.filter(t=>t.installed===false).length,'folder')+
+      link('shelf','已停做',all.filter(t=>t.project?.shelved).length,'time'):''):'');
   html+='<div class="navTitle">我的分组<button class="icon" title="新建分组" id="newGroup">'+icon('add')+'</button></div>';
   for(const g of data.groups) html+=link('g:'+g.id,g.name,g.members.filter(id=>byId.has(id)).length,'folder');
-  if(!data.groups.length) html+=`<button class="navItem" data-new>${icon('folder')}新建分组</button>`;
-  if(creator)html+='<div class="navTitle">作品系列</div>';
+  if(!data.groups.length) html+=`<button class="navItem" title="新建分组" data-new>${icon('folder')}<span>新建分组</span></button>`;
+  if(creator&&all.some(t=>t.mine&&t.series))html+='<div class="navTitle">作品系列</div>';
   const palette=['#9794c9','#cd926b','#548d96','#b9a151','#8da484','#bb8ca7','#6d9bb9','#cf756a'];
-  const series=[...new Set(all.map(t=>t.series).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
-  if(creator)series.forEach((name,i)=>html+=link('s:'+name,name,all.filter(t=>t.series===name).length,'',`<i style="background:${palette[i%palette.length]}"></i>`));
+  const series=[...new Set(all.filter(t=>t.mine).map(t=>t.series).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+  if(creator)series.forEach((name,i)=>html+=link('s:'+name,name,all.filter(t=>t.mine&&t.series===name).length,'',`<i style="background:${palette[i%palette.length]}"></i>`));
   nav.innerHTML=html; nav.scrollTop=old;
   if($('#allPhotos'))$('#allPhotos').onclick=globalAlbum;
   $('#manage').hidden=!activeGroup();
@@ -157,7 +158,7 @@ function matching(){
   return data.items.filter(t=>{
     if(scope==='fav'&&!fav(t)||scope==='mine'&&!t.mine||scope==='recent'&&!seen(t)) return false;
     if(scope==='local'&&t.installed!==false||scope==='shelf'&&!t.project?.shelved)return false;
-    if(scope.startsWith('s:')&&t.series!==scope.slice(2))return false;
+    if(scope.startsWith('s:')&&(!t.mine||t.series!==scope.slice(2)))return false;
     if(group&&!owns(group,t.id)) return false;
     if(stage.value==='release'&&!isFinal(t))return false;
     if(stage.value==='first'&&t.stage!=='first')return false;
@@ -217,14 +218,15 @@ function card(t){
   const origin=t.series||(t.builtin?'内置':t.author||'用户');
   const extra=sort.value==='used'?used(t)+' 次':when(t.updated,true);
   const mark=`<span class="version ${isFinal(t)?'final':t.mine?'draft':''}" title="${stageNames[t.stage]||'未分类'}">${esc(versionOf(t))}</span>`;
-  const status=t.installed===false?'未安装':active?(data.trial?'试打中':'当前'):data.trial?'试打':'使用';
+
   return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}" aria-label="${esc(t.label)}">
     <div class="preview waiting" style="--tint:${t.bg}"><img alt="">${t.installed===false?'<small class="onlyLocal">未安装</small>':''}${active?'<span class="using">'+icon('check')+(data.trial?'试打中':'使用中')+'</span>':''}</div>
     <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageNames[t.stage])+" · ":""}更新于 ${esc(when(t.updated))}"><strong class="truncate">${esc(t.title)}</strong>
     <small><span class="truncate">${esc(origin)}</span>${mark}<time>${extra}</time></small></div>
     <div class="detailTags">${tags}</div>${star(t)}
     <button class="icon" data-do="group" title="加入或移出分组">${icon('group')}</button>
-    <button class="use" data-do="use" ${active||!data.current||t.installed===false?'disabled':''}>${status}</button></div></article>`;
+    </div>
+    <div class="gridInfo"><p>${esc(t.description)}</p><div class="tags">${t.tags.map(s=>'<span>'+esc(s)+'</span>').join('')}</div></div></article>`;
 }
 function render(reset=false){
   const rows=matching();
@@ -251,6 +253,11 @@ function render(reset=false){
     const filtered=q.value||tags.size||stage.value!=='all';
     const title=filtered?'没有匹配的主题':scope==='fav'?'还没有收藏':activeGroup()?'这个分组还没有主题':'暂无主题';
     const text=filtered?'试试更短的关键词，或清除筛选。':scope==='fav'?'点击主题卡片上的星标收藏。':activeGroup()?'点击主题卡片的文件夹图标即可加入。':'确认清风正在运行，然后刷新主题库。';
+    if(scope==='mine'&&!data.settings.author&&!filtered){
+      $('#empty').innerHTML='<h2>设置制作者名字</h2><p>填写主题中的作者名，自动找到你的作品。</p><button id="setAuthor" class="secondary">前往设置</button>';
+      $('#setAuthor').onclick=showSettings;
+      return;
+    }
     $('#empty').innerHTML=`<h2>${title}</h2><p>${text}</p><button class="secondary" id="reset">${filtered?'清除筛选':'查看全部主题'}</button>`;
     $('#reset').onclick=()=>choose(filtered?scope:'all');
   }
@@ -282,14 +289,14 @@ function refresh(manual=false){
   });
 }
 function apply(key){
-  if(preview){details(byId.get(key));return openStage();}
+  if(preview&&(!paneOpen||selected!==key||pane.hidden))return;
   if(data.trial)return tryTheme(key);
   if(byId.get(key)?.installed===false){details(byId.get(key));return;}
   if(!data.current||!key||data.current===key)return;
   return run(async()=>{
     if(modal.open)modal.close();
     try{
-      const state=await send('apply',{key,expected:data.current});
+      const state=await send('apply',{key,expected:data.current,intent:'pane'});
       selected=key;
       setState(state);
       toast('已使用 '+titleOf(byId.get(key)));
@@ -342,15 +349,17 @@ function showPane(){
     (data.trial?`<button class="primary" id="finish">退出并还原</button>`:t.installed===false?'<button class="secondary" id="localAlbum">制作图集</button>':
      `<button class="secondary" id="trialHere" ${data.current?'':'disabled'}>试打</button><button class="primary" data-do="use" ${!data.current||t.id===data.current?'disabled':''}>${t.id===data.current?'当前':'使用'}</button>`);
   if(preview){
-    $('#paneActions').innerHTML=star(t)+'<button class="secondary" data-do="group">'+icon('folder')+'分组</button><div class="space"></div>'+
-      (t.installed===false?'<button class="secondary" id="localAlbum">制作图集</button>':'<button id="magnify" class="primary">'+icon('expand')+'大图浏览</button>');
+    $('#paneActions').innerHTML=star(t)+'<button class="secondary" data-do="group" title="分组">'+icon('folder')+'<span>分组</span></button><div class="space"></div>'+
+      (t.installed===false?'<button class="secondary" id="localAlbum">制作图集</button>':
+        '<button id="magnify" class="secondary" title="大图浏览">'+icon('expand')+'<span>大图</span></button>'+
+        '<button class="primary" data-do="use" id="useTheme" '+(!data.current||t.id===data.current?'disabled':'')+'>'+(t.id===data.current?'使用中':'使用主题')+'</button>');
     if($('#magnify'))$('#magnify').onclick=openStage;
   }
   if(data.trial)$('#finish').onclick=finishTrial;
   else if(t.installed===false)$('#localAlbum').onclick=()=>$('#browsePhotos').click();
   else if(!preview)$('#trialHere').onclick=()=>tryTheme(t.id);
   if(data.trial){clearPaneFrames();return;}
-  if(creator)loadAlbum(t);
+  if(creator&&data.settings.workspace)loadAlbum(t);
   updateSteps();
   drawPane();
 }
@@ -538,22 +547,15 @@ function action(e,t){
   if(!btn||!t||btn.disabled)return;
   if(btn.dataset.do==='fav')favorite(t);
   if(btn.dataset.do==='group')groups(t);
-  if(btn.dataset.do==='use')apply(t.id);
+  if(btn.dataset.do==='use'&&btn.closest('#paneActions'))apply(t.id);
 }
 $('#content').addEventListener('click',e=>action(e,dialogItem));
-let revealTimer;
 gallery.addEventListener('click',e=>{
-  clearTimeout(revealTimer);
   const article=e.target.closest('article');
   if(!article)return;
   const t=byId.get(article.dataset.key);
   if(e.target.closest('button'))return action(e,t);
-  if(e.detail===2&&!data.trial&&(!paneOpen||selected===t.id)){
-    if(data.current&&t.id!==data.current)apply(t.id);else details(t);
-  }else if(e.detail<2){
-    if(paneOpen)details(t);
-    else revealTimer=setTimeout(()=>{if(article.isConnected&&!modal.open)details(t);},260);
-  }
+  if(e.detail<2)details(t);
 });
 gallery.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.matches('article'))details(byId.get(e.target.dataset.key));
@@ -566,7 +568,7 @@ nav.addEventListener('click',e=>{
 $('#rename').onclick=()=>editGroup('rename');
 $('#remove').onclick=()=>editGroup('remove');
 $('#active').onclick=()=>details(byId.get(data.current));
-$('#back').onclick=()=>apply(data.previous);
+$('#back').onclick=()=>{if(!preview)apply(data.previous);};
 $('#refresh').onclick=()=>refresh(true);
 $('#clear').onclick=()=>{q.value='';render(true);q.focus();};
 q.oninput=()=>render(true);

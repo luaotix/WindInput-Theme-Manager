@@ -9,10 +9,11 @@
 <aside>
   <div class="brand"><img alt="" src="data:image/png;base64,APP_LOGO"><div>清风主题管理器<small>0.4.1-preview</small></div></div>
   <nav id="nav"></nav>
-  <div class="asideBottom">
-    <button class="navItem" id="settings" title="设置 (Ctrl+,)"><span data-icon="settings"></span><span>设置</span><small id="modeName">浏览</small></button>
+  <div class="connection"><i></i><span id="status">正在连接清风…</span>
+    <button class="icon" id="settings" title="设置 (Ctrl+,)" aria-label="设置" data-icon="settings"></button>
+    <button class="icon" id="collapseNav" title="收起侧栏" data-icon="left"></button>
   </div>
-  <div class="connection"><i></i><span id="status">正在连接清风…</span></div>
+  <div id="split" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
 </aside>
 <main>
   <header>
@@ -128,6 +129,7 @@
   <div class="stageCenter"><button class="icon" id="stagePrev" data-icon="left" title="上一款"></button>
     <div class="preview" id="large"><img alt="主题大图"></div>
     <button class="icon" id="stageNext" data-icon="right" title="下一款"></button></div>
+  <div id="stageInfo"><p id="stageDesc"></p><div id="stageTags" class="tags"></div></div>
   <div class="stageControls"><button id="stageLayout"></button><button id="stageStyle"></button>
     <select id="stageQuantity" aria-label="每页候选数"></select><button id="stageReload" data-icon="refresh" title="重新绘制"></button></div>
 </dialog>

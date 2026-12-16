@@ -181,14 +181,14 @@ partial class MainWindow : Form {
         return result.ToString();
     }
     string StyleStamp() {return Stamp("style.css","works.css","mode.css");}
-    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","brand.png");}
+    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","preferences.js","brand.png");}
     string Styles() {return Read("style.css")+Read("works.css")+Read("mode.css");}
     void RefreshUI(string state) {
         var mark=PageStamp();
         var sheet=StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
         var page = Read("index.html").Replace("APP_LOGO",logo)
-            .Replace("/*APP_JS*/",Read("app.js").Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js")));
+            .Replace("/*APP_JS*/",Read("app.js").Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
         navigating=false;
         web.CoreWebView2.NavigateToString(page.Replace("/*APP_CSS*/",Styles()).Replace("RESTORE_STATE",encoded));
@@ -343,13 +343,15 @@ partial class MainWindow : Form {
                 }
                 return;
             }
-            if (request.op=="pickWorkspace" || request.op=="pickProgram") {
+            if (request.op=="pickWorkspace" || request.op=="pickProgram" || request.op=="pickManager") {
                 string chosen=null;
                 if(request.op=="pickWorkspace") {
                     using(var dialog=new FolderBrowserDialog {Description="选择包含 themes 的主题工程根目录",ShowNewFolderButton=false})
                         if(dialog.ShowDialog(this)==DialogResult.OK)chosen=dialog.SelectedPath;
                 } else {
-                    using(var dialog=new OpenFileDialog {Title="选择清风输入法",Filter="清风输入法|wind_input.exe",CheckFileExists=true})
+                    bool manager = request.op=="pickManager";
+                    using(var dialog=new OpenFileDialog {Title=manager?"选择文件管理器":"选择清风输入法",
+                            Filter=manager?"应用程序|*.exe":"清风输入法|wind_input.exe",CheckFileExists=true})
                         if(dialog.ShowDialog(this)==DialogResult.OK)chosen=dialog.FileName;
                 }
                 web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=chosen}));

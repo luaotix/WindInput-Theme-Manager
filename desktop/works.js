@@ -84,7 +84,7 @@ function paintInfo(t,album){
     '</p><p class="meta">'+esc(p.path)+'</p>').join(''),false));
   for(const name of album.docs)add(name==='README.md'?'作品说明':'版本记录',()=>showRecord(t.id,name));
   for(const name of album.folders)add(name==='包目录'?'留存包 ↗':name+' ↗',()=>openFolder(name),
-    name==='包目录'?pr.packages.map(p=>p.path).join('\n'):'在 OneCommander 中打开');
+    name==='包目录'?pr.packages.map(p=>p.path).join('\n'):'在 '+data.settings.fileManager+' 中打开');
   add('官方编辑器 ↗',()=>run(()=>send('editor')),'在浏览器打开清风官方编辑器，不自动推送');
   add('主题市场 ↗',()=>run(()=>send('market')));
 }
