@@ -1,10 +1,16 @@
 # 清风输入法主题管理器
 
-**WindInput Theme Manager（WTM）** · 0.5.0
+**WindInput Theme Manager（WTM）** · 0.5.0 · [LGPL-3.0-only](NOTICE.md)
 
 WTM 是清风输入法的主题浏览与管理工具。你可以搜索、筛选和试打主题，用收藏和分组整理常用主题，也可以批量安装、备份或卸载。开启制作模式后，还能查看工程素材，对比同一主题的安装版与工程版。
 
 这是独立开发的 Windows 桌面工具。运行前请先安装并启动清风输入法。当前仓库提供正式版源码，构建方法见[构建和开发](#构建和开发)。
+
+[下载 Windows x64 版](https://github.com/luaotix/WindInput-Theme-Manager/releases/latest) · [下载 0.5.0 完整源码](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.5.0/WTM-0.5.0-source.zip)
+
+## 许可证
+
+WTM 自有代码采用 **GNU 宽通用公共许可证第 3 版（LGPL-3.0-only）**，仅限第 3 版。此授权也适用于已发布的 0.5.0，包括最初发布的程序和启动器。详见[授权范围](NOTICE.md)、[LGPLv3 原文](LICENSE)及其引用的 [GPLv3 原文](LICENSES/GPL-3.0.txt)。随附第三方组件保留各自的许可条款。
 
 ## 快速上手
 
@@ -100,6 +106,21 @@ python -B -X utf8 -m unittest discover -s tests
 ~~~
 
 开发时用 `./build.ps1 -Preview` 构建 `清风输入法主题管理器 Preview.exe`，版本号带 `-preview` 后缀。仅开发版和窗口测试启用热更新。改 CSS 就地生效，改 HTML 和 JS 后重新载入，尽量保留筛选、选择和滚动位置。设置、大图和图集打开时推迟整页重载。修改 Python 需重开预览窗口，修改 C# 需关闭后重新构建预览程序。可用 `./build.ps1 -UiTest` 构建窗口测试，再运行 ManagerUITest.exe。窗口测试要求清风在线，使用临时偏好目录，结果与截图位于 checks。
+
+### 重建 0.5.0 Windows 发行包
+
+从 [0.5.0 Release](https://github.com/luaotix/WindInput-Theme-Manager/releases/tag/v0.5.0) 下载 `WTM-0.5.0-source.zip` 并完整解压。该附件包含原始标签之后补充的许可文件、[启动器](packaging/Launcher.cs)和[打包脚本](packaging/pack.py)。原始标签生成的 Source code 压缩包未收录这些文件。
+
+在上述构建环境中安装 PowerShell 7，准备一个空的工作目录。将 [Python 3.14.11 嵌入包](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip) 和 [WebView2 SDK](https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2210.55/microsoft.web.webview2.1.0.2210.55.nupkg) 分别以 `python.zip` 和 `sdk.zip` 保存到工作目录。在完整源码根目录运行以下命令，将第一行的目录替换为实际工作目录。
+
+~~~powershell
+$stage = 'D:\WTM-build'
+$packer = (Resolve-Path '.\packaging\pack.py').Path
+Push-Location -LiteralPath $stage
+try { python -B -X utf8 $packer } finally { Pop-Location }
+~~~
+
+脚本会核验依赖摘要并生成 Windows 压缩包和 SHA-256 校验文件。修改源文件后可换一个空目录重新构建，无需 Git 或个人配置。
 
 ## 数据隔离
 

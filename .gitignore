@@ -3,6 +3,14 @@
 *
 !/desktop/
 !/tests/
+!/LICENSE
+!/LICENSES/
+!/LICENSES/GPL-3.0.txt
+!/NOTICE.md
+!/packaging/
+!/packaging/Launcher.cs
+!/packaging/pack.py
+!/packaging/使用说明.txt
 !/.gitignore
 !/AGENTS.md
 !/README.md

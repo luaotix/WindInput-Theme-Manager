@@ -1,0 +1,29 @@
+清风输入法主题管理器 0.5.0
+WindInput Theme Manager（WTM） · Windows x64
+
+请将整个压缩包解压到一个新文件夹，保留 Modules 目录。先启动清风输入法，再双击「清风输入法主题管理器.exe」。需要桌面入口时，请为这个文件创建快捷方式。
+
+程序已附带 Python，无需安装 Python 或配置环境变量。系统需要 .NET Framework 4.8 和 Microsoft Edge WebView2 运行时。如遇组件缺失，请从微软官网获取。
+https://dotnet.microsoft.com/download/dotnet-framework/net48
+https://developer.microsoft.com/microsoft-edge/webview2/
+
+初次使用
+· 默认进入浏览模式。按 Ctrl+F 搜索，单击主题查看详情，双击进入大图预览，按 F5 刷新。
+· 点击详情中的「使用主题」会切换日用清风主题。按 Ctrl+T 进入试打室可临时调整主题和显示参数，完成后点击「退出试打」。若清风断线，请重新连接后退出，异常中断后重新打开 WTM 检查恢复情况。
+· 左下角设置可调整字体、快捷键和工作模式。制作模式可连接自己的主题工程。编码对照需另配隔离预览工具，本包未附带这些工具。
+
+数据和升级
+设置、收藏和分组默认保存在 %LOCALAPPDATA%\WTM\Data，实际位置见「设置 → 常规」。程序不附带个人数据或主题库。升级前请退出试打并关闭旧版，将新版完整解压到新目录。兼容版本沿用已有个人数据，请不要同时运行多个版本。
+
+这是独立开发的辅助工具，需要另行安装清风输入法。
+使用文档 https://github.com/luaotix/WindInput-Theme-Manager
+下载更新 https://github.com/luaotix/WindInput-Theme-Manager/releases/latest
+
+许可与源码
+WTM 自有代码采用 GNU 宽通用公共许可证第 3 版（LGPL-3.0-only），仅限第 3 版。本软件不提供担保。
+授权范围和第三方声明见 NOTICE.md，许可原文见 LICENSE 与 LICENSES\GPL-3.0.txt。
+完整对应源码 https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.5.0/WTM-0.5.0-source.zip
+
+随附组件
+Python 3.14.11 及其依赖的许可见 Modules\runtime\LICENSE.txt，搜索路径已配置为仅使用包内运行库与模块。
+Microsoft.Web.WebView2 1.0.2210.55 的许可和声明见 Modules\licenses 目录。
