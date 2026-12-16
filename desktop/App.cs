@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.4.1-preview")]
+[assembly: System.Reflection.AssemblyTitle("清风主题管理器 Preview")]
+
+static class Program {
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int mode);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+
+    [STAThread]
+    public static void Main() {
+        SetProcessDpiAwarenessContext(new IntPtr(-4));
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        bool first;
+        using (var gate = new Mutex(true, @"Local\WindThemeManager-" + Process.GetCurrentProcess().ProcessName, out first)) {
+            if (!first) {
+                var me = Process.GetCurrentProcess();
+                foreach (var other in Process.GetProcessesByName(me.ProcessName)) {
+                    var handle = other.MainWindowHandle;
+                    if (other.Id != me.Id && handle != IntPtr.Zero) {
+                        if (IsIconic(handle)) ShowWindow(handle, 9);
+                        SetForegroundWindow(handle);
+                        break;
+                    }
+                }
+                return;
+            }
+            Application.Run(new MainWindow());
+        }
+    }
+}
+
+partial class MainWindow : Form {
+    readonly string root = AppDomain.CurrentDomain.BaseDirectory;
+    readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
+    readonly Dictionary<string,string> photos = new Dictionary<string,string>();
+    const string imageHost = "https://photos.invalid/";
+    class MediaList { public Dictionary<string,string> galleryFiles {get; set;} }
+
+    // 路径只来自本机后端。网页只能用索引中登记的标识读取图片。
+    void OnPhoto(object sender, CoreWebView2WebResourceRequestedEventArgs e) {
+        var env = web.CoreWebView2.Environment;
+        string path;
+        if (photos.TryGetValue(e.Request.Uri, out path)) {
+            try {
+                string suffix=Path.GetExtension(path).ToLowerInvariant().TrimStart('.');
+                if (suffix=="jpg") suffix="jpeg";
+                if (Array.IndexOf(new[]{"png","webp","jpeg","gif","avif"},suffix)>=0) {
+                    var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite|FileShare.Delete);
+                    e.Response = env.CreateWebResourceResponse(file,200,"OK",
+                        "Content-Type: image/"+suffix+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    return;
+                }
+            } catch(IOException) {} catch(UnauthorizedAccessException) {}
+        }
+        e.Response=env.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");
+    }
+    readonly WebView2 web = new WebView2();
+    Process server;
+    bool closing;
+    bool navigating;
+    bool fitted, ready, allowClose;
+    TaskCompletionSource<string> shutdown;
+    const string caption = "清风主题管理器  0.4.1-preview";
+
+    public MainWindow() {
+        Text = caption;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        StartPosition = FormStartPosition.Manual;
+        Opacity = 0;
+        BackColor = Color.FromArgb(248,249,247);
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Bounds = new Rectangle(work.Left+work.Width/4, work.Top+work.Height/4, work.Width/2, work.Height/2);
+        web.Dock = DockStyle.Fill;
+        web.DefaultBackgroundColor = BackColor;
+        Controls.Add(web);
+        Shown += OnOpen;
+        FormClosing += OnClose;
+        FormClosed += (sender, args) => {
+            closing = true;
+            if (server != null) {
+                try { server.StandardInput.Close(); } catch {}
+                server.Dispose();
+            }
+        };
+    }
+
+    void Reveal() {
+        if (!fitted || !ready || closing || Opacity == 1) return;
+        Opacity = 1;
+    }
+
+    void SendLine(string json) {
+        var bytes = Encoding.UTF8.GetBytes(json + "\n");
+        server.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+        server.StandardInput.BaseStream.Flush();
+    }
+
+    // 关闭排在已提交的试打操作之后，等后台核对并恢复日用主题再释放进程。
+    async void OnClose(object sender, FormClosingEventArgs e) {
+        if (allowClose || server == null || server.HasExited) return;
+        e.Cancel = true;
+        if (shutdown != null) return;
+        shutdown = new TaskCompletionSource<string>();
+        Enabled = false;
+        string failure = null;
+        try {
+            SendLine("{\"id\":-1,\"op\":\"shutdown\"}");
+            var response = shutdown.Task;
+            var done = await Task.WhenAny(response, Task.Delay(35000));
+            failure = done == response ? response.Result : "清风长时间未响应。";
+        } catch (Exception ex) { failure = ex.Message; }
+        if (closing) return;
+        if (failure != null) {
+            Enabled = true;
+#if UITEST
+            TestFailure(failure);
+            return;
+#else
+            if (MessageBox.Show(this, "未能确认试打恢复结果。\n" + failure +
+                   "\n\n仍然退出？下次启动会保留未完成的试打记录。", caption,
+                   MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) {
+                shutdown = null;
+                return;
+            }
+#endif
+        }
+        allowClose = true;
+        BeginInvoke(new Action(Close));
+    }
+
+    void FitWindow(double scale) {
+        var work = Screen.FromControl(this).WorkingArea;
+        MinimumSize = new Size(Math.Min(work.Width, (int)(830*scale)), Math.Min(work.Height, (int)(560*scale)));
+        Size = new Size(Math.Min((int)(work.Width*.93), (int)(1340*scale)), Math.Min((int)(work.Height*.92), (int)(865*scale)));
+        Location = new Point(work.Left + (work.Width - Width)/2,work.Top + (work.Height - Height)/2);
+    }
+
+    void ReportError(string text) {
+        if (closing) return;
+        Opacity = 1;
+        allowClose = true;
+#if UITEST
+        TestFailure(text);
+#else
+        MessageBox.Show(this, text, caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        Close();
+#endif
+    }
+
+    string Read(string file) {
+        return File.ReadAllText(Path.Combine(root, "desktop", file), Encoding.UTF8);
+    }
+
+    readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval=450 };
+    string styleStamp, pageStamp;
+    bool reloading;
+    string Stamp(params string[] files) {
+        var result=new StringBuilder();
+        foreach(var name in files) {
+            var file=new FileInfo(Path.Combine(root,"desktop",name));
+            result.Append(file.LastWriteTimeUtc.Ticks).Append(':').Append(file.Length).Append(',');
+        }
+        return result.ToString();
+    }
+    string StyleStamp() {return Stamp("style.css","works.css","mode.css");}
+    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","brand.png");}
+    string Styles() {return Read("style.css")+Read("works.css")+Read("mode.css");}
+    void RefreshUI(string state) {
+        var mark=PageStamp();
+        var sheet=StyleStamp();
+        var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
+        var page = Read("index.html").Replace("APP_LOGO",logo)
+            .Replace("/*APP_JS*/",Read("app.js").Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js")));
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
+        navigating=false;
+        web.CoreWebView2.NavigateToString(page.Replace("/*APP_CSS*/",Styles()).Replace("RESTORE_STATE",encoded));
+        pageStamp=mark;
+        styleStamp=sheet;
+    }
+    async void CheckFiles(object sender, EventArgs e) {
+        if (closing || reloading || shutdown!=null || !ready) return;
+        reloading=true;
+        try {
+            var mark=StyleStamp();
+            if (mark!=styleStamp) {
+                await web.CoreWebView2.ExecuteScriptAsync("document.querySelector('style').textContent="+serializer.Serialize(Styles()));
+                styleStamp=mark;
+            }
+            if (PageStamp()!=pageStamp) {
+                var state=await web.CoreWebView2.ExecuteScriptAsync("typeof previewState==='function'?previewState():{}");
+                if(state!="null" && !closing) RefreshUI(state);
+            }
+        } catch(IOException) {} catch(InvalidOperationException) {} catch(UnauthorizedAccessException) {}
+        finally { reloading=false; }
+    }
+    async void OnOpen(object sender, EventArgs e) {
+        try {
+            string python = Environment.GetEnvironmentVariable("WTM_PYTHON");
+            string command = "-B -X utf8 -u manager.py serve";
+            string browser = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                          "WindThemeManager", "Preview", "WebView2");
+#if UITEST
+            ConfigureTest(ref command, ref browser);
+#endif
+            server = new Process();
+            server.StartInfo = new ProcessStartInfo {
+                FileName = File.Exists(python) ? python : "python.exe",
+                Arguments = command, WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (var proc in Process.GetProcessesByName("wind_input")) {
+                using (proc) try {
+                    var exe=proc.MainModule.FileName;
+                    if (File.Exists(exe)) {server.StartInfo.EnvironmentVariables["WTM_WIND"]=exe;break;}
+                } catch(System.ComponentModel.Win32Exception) {} catch(InvalidOperationException) {}
+            }
+            server.Start();
+            server.OutputDataReceived += (s, a) => {
+                if (a.Data == null || closing) return;
+                try {
+                    BeginInvoke(new Action(() => {
+                        if (a.Data.StartsWith("{\"clearGallery\":")) {photos.Clear();return;}
+                        if (a.Data.StartsWith("{\"galleryFiles\":")) {
+                            foreach (var item in serializer.Deserialize<MediaList>(a.Data).galleryFiles)
+                                photos[imageHost+item.Key]=item.Value;
+                            return;
+                        }
+                        if (a.Data.StartsWith("{\"id\":-1,")) {
+                            var answer = serializer.Deserialize<Response>(a.Data);
+                            if (shutdown != null) shutdown.TrySetResult(answer.error);
+                            return;
+                        }
+                        if (!closing && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(a.Data);
+                    }));
+                } catch (InvalidOperationException) {}
+            };
+            server.BeginOutputReadLine();
+            var errors = server.StandardError.ReadToEndAsync();
+            server.Exited += async (s, a) => {
+                if (closing) return;
+                var detail = await errors;
+                if (!closing) BeginInvoke(new Action(() => ReportError("主题库进程意外退出，请重新打开。\n" + detail)));
+            };
+            server.EnableRaisingEvents = true;
+            var env = await CoreWebView2Environment.CreateAsync(null, browser);
+            if (closing) return;
+            await web.EnsureCoreWebView2Async(env);
+            var core = web.CoreWebView2;
+            core.AddWebResourceRequestedFilter(imageHost+"*",CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += OnPhoto;
+            web.ZoomFactor = 1.0;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.NewWindowRequested += (s,a) => a.Handled = true;
+            core.PermissionRequested += (s,a) => a.State = CoreWebView2PermissionState.Deny;
+            // 仅宿主主动加载本地界面，禁止页面自行导航。
+            core.NavigationStarting += (s,a) => { a.Cancel = navigating; navigating = true; };
+            core.WebMessageReceived += OnMessage;
+            core.NavigationCompleted += async (s,a) => {
+                if (!a.IsSuccess) { ReportError("界面加载失败 " + a.WebErrorStatus); return; }
+                if (fitted) return;
+                // WebView2 的有效像素比可能和 WinForms 返回的系统 DPI 不同。
+                double ratio;
+                try {
+                    var raw = await core.ExecuteScriptAsync("window.devicePixelRatio");
+                    if (closing) return;
+                    if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out ratio) || ratio < .5 || ratio > 5)
+                        using (var g=CreateGraphics()) ratio = g.DpiX / 96.0;
+                } catch (ObjectDisposedException) { return; }
+                if (WindowState == FormWindowState.Normal) FitWindow(ratio);
+                fitted = true;
+#if UITEST
+                Location = new Point(-10000,-10000);
+                ready = true;
+                Reveal();
+                RunTest(ratio);
+#else
+                Reveal();
+                await Task.Delay(1800);
+                ready = true;
+                Reveal();
+#endif
+            };
+            RefreshUI("{}");
+            watch.Tick+=CheckFiles;
+            watch.Start();
+            FormClosed+=(s,a)=>watch.Dispose();
+        } catch (Exception ex) { ReportError("无法打开主题库。\n" + ex.Message); }
+    }
+
+    class Response {
+        public string error { get; set; }
+    }
+
+    class Request {
+        public int id { get; set; }
+        public string op { get; set; }
+        public ImageArgs args { get; set; }
+    }
+
+    class ImageArgs {
+        public string key { get; set; }
+        public string category { get; set; }
+        public string version { get; set; }
+    }
+
+    void OnMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
+        if (e.Source != "about:blank" || closing || shutdown != null) return;
+        try {
+            string json = e.WebMessageAsJson;
+            var request = serializer.Deserialize<Request>(json);
+            if (request.op == "ready") { ready = true; Reveal(); return; }
+            if (request.op=="editor" || request.op=="market") {
+                try {
+                    string url=request.op=="editor"?"https://theme.windinput.com/":"https://market.windinput.com/";
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute=true });
+                    web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=true}));
+                } catch (Exception ex) {
+                    web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,error=ex.Message}));
+                }
+                return;
+            }
+            if (request.op=="pickWorkspace" || request.op=="pickProgram") {
+                string chosen=null;
+                if(request.op=="pickWorkspace") {
+                    using(var dialog=new FolderBrowserDialog {Description="选择包含 themes 的主题工程根目录",ShowNewFolderButton=false})
+                        if(dialog.ShowDialog(this)==DialogResult.OK)chosen=dialog.SelectedPath;
+                } else {
+                    using(var dialog=new OpenFileDialog {Title="选择清风输入法",Filter="清风输入法|wind_input.exe",CheckFileExists=true})
+                        if(dialog.ShowDialog(this)==DialogResult.OK)chosen=dialog.FileName;
+                }
+                web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=chosen}));
+                return;
+            }
+            if (request.op == "addImages") {
+                using (var dialog = new OpenFileDialog {
+                    Title="将图片复制到作品素材", Filter="图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
+                    CheckFileExists=true, Multiselect=true
+                }) {
+                    var files=dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0];
+                    json=serializer.Serialize(new {id=request.id, op=request.op,
+                        args=new {key=request.args.key,category=request.args.category,version=request.args.version,files=files}});
+                }
+            }
+            if (request.op == "inspect") {
+                using (var dialog = new OpenFileDialog {
+                    Title = "选择清风主题包", Filter = "清风主题包 (*.wtheme)|*.wtheme", CheckFileExists = true
+                }) {
+                    var path = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+                    json = serializer.Serialize(new { id=request.id, op="inspect", args=new {path=path} });
+                }
+            }
+            // StandardInput 的默认编码受当前 Windows 代码页影响，明确使用无 BOM UTF-8。
+            SendLine(json);
+        } catch (Exception ex) { ReportError(ex.Message); }
+    }
+}

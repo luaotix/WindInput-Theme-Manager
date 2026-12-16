@@ -1,0 +1,306 @@
+from pathlib import Path
+import sqlite3
+import io
+from queue import Queue
+from threading import Event
+from unittest.mock import patch
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from manager import Library, serve
+from examples import MODES
+from wind import parse_list, Wind, stage_of
+
+
+class MockWind(Wind):
+    def __init__(self):
+        self.active = "msime"
+        self.offline = False
+        self.reject = False
+        self.writes = []
+
+    def cli(self, *args):
+        if self.offline:
+            raise OSError("离线")
+        if args == ("theme", "list"):
+            return "\n".join(("* " if self.active == k else "  ") + k + "  " + source + "  " + label
+                             for k, source, label in [("msime", "内置", "微软风格"), ("微软风格", "用户", "微软风格"),
+                                                     ("Tokyo Night", "用户", "夜色")])
+        assert args[:3] == ("config", "set", "ui.theme.name")
+        self.writes.append(args[3])
+        if not self.reject:
+            self.active = args[3]
+        return "已应用"
+
+    def scan(self):
+        items, active = self.listing()
+        return [dict(id=k, revision="v1") for k in items], active
+
+
+class Cases(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.wind = MockWind()
+        self.lib = self.open()
+
+    def open(self):
+        lib = Library(self.root, self.wind)
+        self.addCleanup(lib.db.close)
+        lib.refresh()
+        return lib
+
+    def test_cli(self):
+        rows, key = parse_list("  msime 内置 微软风格\n* 微软风格 用户 微软风格\n  Tokyo Night 用户 夜色")
+        self.assertEqual(key, "微软风格")
+        self.assertEqual(len(rows), 3)
+        self.assertIn("Tokyo Night", rows)
+        for bad in ("", "  msime 内置 微软风格", "* a 内置 a\n* b 用户 b", "错误"):
+            with self.assertRaises(ValueError):
+                parse_list(bad)
+
+    def test_switch_and_return(self):
+        self.lib.apply("Tokyo Night", "msime")
+        again = self.open()
+        first = again.snapshot()
+        self.assertEqual(first["previous"], "msime")
+        self.assertEqual(first["recent"]["Tokyo Night"][1], 1)
+        again.apply(first["previous"], first["current"])
+        self.assertEqual(self.wind.writes, ["Tokyo Night", "msime"])
+        self.assertEqual(again.snapshot()["recent"]["msime"][1], 2)
+
+    def test_external_switch(self):
+        self.lib.apply("Tokyo Night", "msime")
+        self.wind.active = "微软风格"
+        with self.assertRaises(RuntimeError):
+            self.lib.apply("msime", "Tokyo Night")
+        self.assertEqual(self.wind.writes, ["Tokyo Night"])
+        self.assertIsNone(self.lib.refresh()["previous"])
+
+    def test_rejected_switch(self):
+        self.wind.reject = True
+        with self.assertRaises(RuntimeError):
+            self.lib.apply("微软风格", "msime")
+        self.assertEqual(self.lib.current, "msime")
+        self.assertIsNone(self.lib.snapshot()["previous"])
+
+    def test_organization(self):
+        self.lib.edit("favorite", dict(key="msime", on=True))
+        self.lib.edit("create", dict(name="写作", key="msime"))
+        self.lib.edit("create", dict(name="常用", key="msime"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.lib.edit("rename", dict(name="写作", gid=2))
+        self.lib.edit("member", dict(key="微软风格", gid=2, on=True))
+        self.lib.edit("remove", dict(gid=1))
+        state = self.open().snapshot()
+        self.assertEqual(state["favorites"], ["msime"])
+        self.assertEqual(len(state["groups"]), 1)
+        self.assertCountEqual(state["groups"][0]["members"], ["msime", "微软风格"])
+        self.assertFalse(self.wind.writes)
+
+    def test_offline(self):
+        self.wind.offline = True
+        state = self.open().snapshot()
+        self.assertEqual(state["items"], [])
+        self.assertIsNone(self.lib.get("catalog"))
+        self.assertIsNone(state["current"])
+        with self.assertRaises(OSError):
+            self.lib.apply("微软风格", "msime")
+        self.assertFalse(self.wind.writes)
+
+    def test_trial_chain_does_not_change_daily_history(self):
+        prior = self.lib.apply("Tokyo Night", "msime")
+        self.lib.try_theme("微软风格", "Tokyo Night")
+        state = self.lib.try_theme("msime", "微软风格")
+        self.assertEqual(state["trial"]["original"], "Tokyo Night")
+        self.assertIsNone(state["previous"])
+        self.lib.refresh()
+        with self.assertRaises(ValueError):
+            self.lib.apply("微软风格", "msime")
+        restored = self.lib.request("finish", {})
+        self.assertEqual(restored["current"], "Tokyo Night")
+        self.assertEqual(restored["previous"], prior["previous"])
+        self.assertEqual(restored["recent"], prior["recent"])
+        self.assertIsNone(restored["trial"])
+
+    def test_trial_external_change_is_respected(self):
+        self.lib.try_theme("Tokyo Night", "msime")
+        self.wind.active = "微软风格"
+        self.lib.finish_trial()
+        self.assertEqual(self.wind.active, "微软风格")
+        self.assertEqual(self.wind.writes, ["Tokyo Night"])
+        self.assertIsNone(self.lib.trial)
+        self.assertTrue(self.lib.snapshot()["notice"])
+
+    def test_trial_external_change_during_refresh(self):
+        self.lib.try_theme("Tokyo Night", "msime")
+        self.wind.active = "微软风格"
+        self.assertIsNone(self.lib.refresh()["trial"])
+        self.lib.request("shutdown", {})
+        self.assertEqual(self.wind.active, "微软风格")
+
+    def test_trial_offline_recovery(self):
+        self.lib.try_theme("Tokyo Night", "msime")
+        self.wind.offline = True
+        with self.assertRaises(OSError):
+            self.lib.finish_trial()
+        self.assertTrue(self.lib.get("trial"))
+        self.wind.offline = False
+        again = self.open()
+        self.assertEqual(again.trial["original"], "msime")
+        again.finish_trial()
+        self.assertEqual(self.wind.active, "msime")
+        self.assertIsNone(again.get("trial"))
+
+    def test_trial_failed_target_keeps_original(self):
+        self.lib.try_theme("Tokyo Night", "msime")
+        self.wind.reject = True
+        with self.assertRaises(RuntimeError):
+            self.lib.try_theme("微软风格", "Tokyo Night")
+        self.assertEqual(self.lib.trial["active"], "Tokyo Night")
+        self.wind.reject = False
+        self.lib.finish_trial()
+        self.assertEqual(self.wind.active, "msime")
+
+    def test_trial_eof(self):
+        self.lib.try_theme("Tokyo Night", "msime")
+        with patch("sys.stdin", io.StringIO("")):
+            serve(self.lib)
+        self.assertEqual(self.wind.active, "msime")
+        self.assertIsNone(self.lib.get("trial"))
+
+    def test_preview_write_boundary(self):
+        preview = Library(self.root, self.wind, preview=True)
+        self.addCleanup(preview.db.close)
+        preview.refresh()
+        self.assertTrue(preview.settings()["preview"])
+        for op in ("apply","trial","inspect","import"):
+            with self.assertRaisesRegex(ValueError, "Preview"):
+                preview.request(op,dict(key="Tokyo Night",expected="msime"))
+        self.assertFalse(self.wind.writes)
+
+    def test_stage(self):
+        for version, stage in [("1.0.0", "first"),("1.0.1", "release"),("0.7.29", "draft"),
+                               ("0.99.3","candidate"),("1.1","release"),("2.0.0","release"),("","unknown")]:
+            self.assertEqual(stage_of(True, version), stage)
+        self.assertEqual(stage_of(False, "1.0.0"), "other")
+        self.assertEqual(stage_of(False, "1.0.0", True), "builtin")
+
+    def test_view_remembered(self):
+        self.assertEqual(self.lib.snapshot()["view"], "compact")
+        self.lib.request("view", {"value":"list"})
+        self.assertEqual(self.open().snapshot()["view"], "list")
+        with self.assertRaises(ValueError):
+            self.lib.request("view", {"value":"other"})
+
+    def test_project_in_onecommander(self):
+        path = self.root / "themes" / "Tokyo Night·断层"
+        path.mkdir(parents=True)
+        self.lib.creator = True
+        self.lib.project = self.root
+        app = self.root / "OneCommander.exe"
+        index = {"Tokyo Night": {"path": str(path.relative_to(self.root))}}
+        with patch("manager.PROJECT", self.root), patch("manager.ONE_COMMANDER", app), \
+                patch("manager.project_index", return_value=index), patch("manager.subprocess.Popen") as start:
+            with self.assertRaisesRegex(FileNotFoundError, "OneCommander"):
+                self.lib.request("project", dict(key="Tokyo Night"))
+            start.assert_not_called()
+            app.touch()
+            self.assertTrue(self.lib.request("project", dict(key="Tokyo Night")))
+            self.assertEqual(start.call_args.args[0], [str(app), "-o", str(path.resolve()), "-newtab"])
+            self.assertEqual(start.call_args.kwargs["cwd"], app.parent)
+            index["Tokyo Night"]["path"] = "."
+            with self.assertRaises(ValueError):
+                self.lib.request("project", dict(key="Tokyo Night"))
+            start.assert_called_once()
+
+    def test_examples_render_again_without_image_files(self):
+        queue = Queue()
+        examples = self.lib.examples
+        item = dict(id="jade", revision="42", builtin=True)
+        args = dict(layout="horizontal", style="dark", revision=item["revision"], text="不应发给渲染端")
+        with patch("examples.PreviewSession") as start:
+            session = start.return_value
+            session.render.side_effect = lambda job, mode: mode
+            try:
+                for request in (1, 2):
+                    examples.submit(request, item, args, queue.put)
+                    for i, mode in enumerate(MODES):
+                        self.assertEqual(queue.get(timeout=2), dict(id=request, index=i, frame=mode))
+                    self.assertEqual(queue.get(timeout=2), dict(id=request, data=True))
+                self.assertEqual(session.render.call_count, 6)
+                self.assertNotIn("text", session.render.call_args.args[0])
+                self.assertEqual(list(self.root.rglob("*.png")), [])
+                self.assertFalse((self.root / "Examples").exists())
+            finally:
+                examples.close()
+            session.close.assert_called_once()
+
+    def test_examples_skip_obsolete_requests(self):
+        queue, busy, resume = Queue(), Event(), Event()
+        def draw(job, mode):
+            busy.set()
+            self.assertTrue(resume.wait(2))
+            return mode
+        examples = self.lib.examples
+        item = dict(id="default", revision="1", builtin=True)
+        args = dict(layout="vertical", style="dark", revision="1")
+        with patch("examples.PreviewSession") as start:
+            session = start.return_value
+            session.render.side_effect = draw
+            try:
+                examples.submit(1, item, args, queue.put)
+                self.assertTrue(busy.wait(2))
+                examples.submit(2, item, args, queue.put)
+                examples.submit(3, item, args, queue.put)
+                resume.set()
+                self.assertEqual(queue.get(timeout=2), dict(id=1, data=False))
+                self.assertEqual(queue.get(timeout=2), dict(id=2, data=False))
+                self.assertEqual([queue.get(timeout=2)["frame"] for _ in MODES], list(MODES))
+                self.assertEqual(queue.get(timeout=2), dict(id=3, data=True))
+                self.assertEqual(session.render.call_count, 4)
+            finally:
+                resume.set()
+                examples.close()
+
+    def test_examples_validate_and_retry(self):
+        queue = Queue()
+        item = dict(id="default", revision="1", builtin=True)
+        args = dict(layout="horizontal", style="light", revision="1")
+        examples = self.lib.examples
+        for bad in [dict(layout="x"), dict(style="x"), dict(revision="0")]:
+            with self.assertRaises(ValueError):
+                examples.submit(1, item, {**args, **bad}, queue.put)
+        with patch("examples.PreviewSession") as start:
+            session = start.return_value
+            session.render.side_effect = [RuntimeError("隔离桌面占用"), *MODES]
+            try:
+                examples.submit(1, item, args, queue.put)
+                self.assertIn("占用", queue.get(timeout=2)["error"])
+                examples.submit(2, item, args, queue.put)
+                self.assertEqual([queue.get(timeout=2)["frame"] for _ in MODES], list(MODES))
+                self.assertEqual(queue.get(timeout=2), dict(id=2, data=True))
+                self.assertEqual(start.call_count, 2)
+            finally:
+                examples.close()
+
+    def test_examples_do_not_duplicate_the_top_mode(self):
+        queue = Queue()
+        item = dict(id="default", revision="1", builtin=True)
+        args = dict(layout="horizontal", style="light", revision="1")
+        examples = self.lib.examples
+        with patch("examples.PreviewSession") as start:
+            start.return_value.render.side_effect = ["top", "inline", "top"]
+            try:
+                examples.submit(1, item, args, queue.put)
+                self.assertEqual([queue.get(timeout=2)["frame"] for _ in range(2)], ["top", "inline"])
+                self.assertIn("应用内", queue.get(timeout=2)["error"])
+            finally:
+                examples.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

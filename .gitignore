@@ -1,0 +1,18 @@
+# Default deny. Only portable source, product art and synthetic tests are distributed.
+*
+!/.gitignore
+!/README.md
+!/AGENTS.md
+!/*.py
+!/build.ps1
+!/desktop/
+!/desktop/*.cs
+!/desktop/*.html
+!/desktop/*.css
+!/desktop/*.js
+!/desktop/app.ico
+!/desktop/brand.png
+!/tests/
+!/tests/test_*.py
+!/tests/UiTest.cs
+!/tests/gui_backend.py

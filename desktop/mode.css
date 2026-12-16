@@ -1,0 +1,75 @@
+.asideBottom{padding:7px 10px;border-top:1px solid var(--line)}
+.asideBottom button{margin:0}
+#modeName{background:var(--pale);color:var(--accent);border-radius:5px;padding:2px 7px}
+.brand small{letter-spacing:.45px;text-transform:none;font-weight:500;color:var(--accent)}
+.previewBuild :is(#try,#import,#back,.use,#addPhotos,#keepPhoto){display:none!important}
+#nativeImage{cursor:zoom-in}
+#nativeImage:focus-visible{outline:2px solid var(--accent)}
+.reader #pane{width:clamp(325px,36%,560px)}
+.reader #paneBody{padding:clamp(14px,1.6vw,24px)}
+.reader .paneTitle h2{font-size:20px}
+.reader #paneVersion .statusTag{background:var(--pale);color:var(--accent)}
+.reader #nativeImage{height:clamp(125px,21vh,260px);border-radius:12px}
+.reader #nativeImage.vertical{height:clamp(175px,32vh,335px)}
+.reader #nativeImage img{width:94%;height:87%}
+.reader #currentPreview .sectionHead{margin:0 0 10px}
+.reader #currentPreview .sectionHead select{height:30px}
+.reader #inspection .detailBar{margin:10px 0}
+.reader #paneTags{margin-top:16px}
+#stepper{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-block:1px solid var(--line);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+#stepper button{color:var(--accent);padding:5px 7px;font-size:13px}
+#stepper svg{height:15px;width:15px}
+.options{width:min(530px,93vw)}
+.options .row{margin-bottom:16px}
+.options .modeToggle,.defaultCount,.pathRow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modeToggle{background:#edf6f1;border-radius:12px;padding:15px 16px;color:#186c59}
+#modal.options p{font-size:12px;margin:5px 0 0;line-height:1.65;color:#657873;overflow-wrap:anywhere}
+#modal.options .policy{background:#f4f6f5;padding:10px 13px;margin-top:15px;border-radius:8px}
+.switch{position:relative;flex:none;display:inline-block;height:24px;width:44px}
+.switch input{inset:0;width:100%;height:100%;opacity:0;position:absolute;z-index:1;margin:0;cursor:pointer}
+.switch i,.switch i:after{position:absolute;display:block;border-radius:20px;transition:all .14s}
+.switch i{inset:0;background:#aab9b4}
+.switch i:after{content:"";width:18px;height:18px;top:3px;left:3px;background:white;box-shadow:0 1px 3px #1e393522}
+.switch input:checked+i{background:#147861}
+.switch input:checked+i:after{transform:translateX(20px)}
+.switch input:focus-visible+i{outline:2px solid #307568;outline-offset:3px}
+.options section{margin-top:15px}
+.options label{font-weight:550}
+.pathRow{margin-top:8px;gap:7px}
+.pathRow input{border:1px solid #d8e1dd;border-radius:8px;padding:8px 11px;flex:1;min-width:0;font-size:13px;user-select:text}
+.pathRow input:focus{border-color:var(--accent)}
+.pathRow button{font-size:13px;height:36px}
+.defaultCount{margin:14px 0;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.options small{color:#78918a}
+#stageView{width:92vw;height:88vh;max-width:none;max-height:none;overflow:hidden;padding:0;border-radius:20px}
+#stageView[open]{display:flex;flex-direction:column}
+#stageView::backdrop{background:#10262293;backdrop-filter:blur(6px)}
+.stageTop,.stageControls,.stageCenter{display:flex;align-items:center;gap:14px;padding:18px 24px}
+.stageTop strong{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stageTop span{font-size:13px;color:var(--muted);white-space:nowrap}
+.stageCenter{flex:1;min-height:0;padding:0 15px;gap:10px}
+#large{height:100%;border-radius:14px;flex:1}
+#large.dark{background:#293836}
+#large img{width:87%;height:83%}
+.stageControls{justify-content:center}
+.stageControls button{padding:7px 12px;color:var(--accent);background:#f0f5f2}
+.stageControls button:hover{background:var(--pale)}
+.stageCenter button{width:42px;height:42px;border-radius:50%;background:var(--paper)}
+.stageCenter button:hover{background:var(--pale)}
+#stageLike.liked svg{fill:#e9b049;stroke:#cc9034}
+@media(max-width:950px){
+.reader #pane{width:clamp(277px,42%,340px)}
+.reader #paneBody{padding:12px}
+.reader .paneTitle h2{font-size:16px}
+.reader #paneActions{gap:6px;padding-inline:10px}
+.reader #paneActions button{padding-inline:8px}
+.asideBottom button{gap:6px}
+#modeName{padding:2px 4px;font-size:11px}
+}
+@media(max-height:650px){
+.options section,.defaultCount{margin:8px 0}
+.defaultCount{padding-bottom:7px}
+.modeToggle{padding:10px 14px}
+#modal.options .policy{margin-top:9px;padding:6px 12px}
+.options .actions,.options .row{margin:7px 0}
+}

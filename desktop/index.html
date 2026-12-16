@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https://photos.invalid; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>清风主题管理器 · 0.4.1-preview</title>
+<style>/*APP_CSS*/</style>
+<body class="reader previewBuild" data-restore="RESTORE_STATE">
+<aside>
+  <div class="brand"><img alt="" src="data:image/png;base64,APP_LOGO"><div>清风主题管理器<small>0.4.1-preview</small></div></div>
+  <nav id="nav"></nav>
+  <div class="asideBottom">
+    <button class="navItem" id="settings" title="设置 (Ctrl+,)"><span data-icon="settings"></span><span>设置</span><small id="modeName">浏览</small></button>
+  </div>
+  <div class="connection"><i></i><span id="status">正在连接清风…</span></div>
+</aside>
+<main>
+  <header>
+    <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd>Ctrl K</kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
+    <div class="topActions">
+      <button id="market" class="secondary"><span data-icon="market"></span>主题市场</button>
+      <button id="try" class="secondary" disabled><span data-icon="keyboard"></span><span id="tryText">临时试打</span></button>
+      <button id="refresh" class="secondary" title="重新读取清风主题列表 (F5)"><span data-icon="refresh"></span><b>刷新</b></button>
+      <button id="import" class="primary" disabled><span data-icon="upload"></span>导入主题</button>
+    </div>
+  </header>
+  <section class="now" hidden>
+    <span data-icon="check"></span><span id="activeLabel">正在使用</span>
+    <button id="active" title="查看当前主题"></button>
+    <span id="returnInfo" class="truncate"></span>
+    <button id="back" class="return" hidden><span data-icon="undo"></span>上一款</button>
+  </section>
+  <section id="notice" hidden></section>
+  <div class="workspace">
+  <section class="library">
+  <div class="toolbar">
+    <h1 id="heading">全部主题</h1><span id="count"></span>
+    <div id="manage" hidden><button class="icon" data-icon="edit" id="rename" title="重命名分组"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
+    <div class="space"></div>
+    <button class="icon" id="random" title="从筛选结果中随机查看一款" data-icon="shuffle"></button>
+    <select id="stage" aria-label="定稿状态" title="按个人作品安装版号筛选">
+      <option value="all">全部状态</option>
+      <option value="release">已定稿</option>
+      <option value="first">仅 1.0.0</option>
+      <option value="draft">未定稿</option>
+      <option value="other">内置与其他</option>
+    </select>
+    <select id="sort" aria-label="主题排序">
+      <option value="updated">最近更新</option>
+      <option value="name">名称顺序</option>
+      <option value="series">系列顺序</option>
+      <option value="version">版本从高到低</option>
+      <option value="recent">最近使用</option>
+      <option value="used">使用次数</option>
+    </select>
+    <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button></div>
+    <button class="icon" id="togglePane" data-icon="panel" title="展开或收起右侧预览"></button>
+  </div>
+  <div class="filters" id="filters"></div>
+  <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
+  </section>
+  <section id="pane" aria-label="右侧预览" hidden>
+    <div id="paneBody">
+      <div class="paneTitle"><h2 id="paneTitle"></h2><button id="hidePane" class="icon" data-icon="close" title="关闭预览"></button></div>
+      <div class="paneMeta">
+        <div id="paneVersion"></div>
+        <button id="project" class="secondary" hidden><span data-icon="folder"></span>打开工程</button>
+      </div>
+      <div id="typing" hidden>
+        <div class="typingHead"><strong>临时试打</strong><div class="space"></div><button id="erase">清空文字</button><button id="expandPad"><span data-icon="expand"></span><span>展开试打区</span></button></div>
+        <textarea id="pad" spellcheck="false" autocomplete="off" placeholder="在这里用清风打字，试试长句、翻页或换行…" aria-label="临时试打输入框"></textarea>
+        <p id="padHelp">点击左侧主题继续试打，退出时恢复原主题并清空文字。</p>
+      </div>
+      <section id="inspection">
+      <div id="currentPreview">
+      <div class="sectionHead"><strong>清风预览</strong><select id="quantity" title="每页候选数，仅影响预览" aria-label="每页候选数"></select>
+        <button id="contrast" title="用隔离清风对照三种编码，固定为 5 个候选" aria-pressed="false">编码对照</button>
+      </div>
+      <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
+      <div class="detailBar">
+        <div class="tabs"><button data-layout="horizontal" class="selected">横排</button><button data-layout="vertical">竖排</button></div>
+        <button id="redraw" data-icon="refresh" class="icon" title="用同一组测试码重新渲染"></button>
+        <div class="tabs"><button data-style="light" class="selected">浅色</button><button data-style="dark">深色</button></div>
+      </div>
+      <div id="stepper"><button id="prevTheme" title="上一款（←）"><span data-icon="left"></span>上一款</button>
+      <span id="position"></span><button id="nextTheme" title="下一款（→）">下一款<span data-icon="right"></span></button></div>
+      <div hidden id="examples" aria-label="三种编码显示方式">
+        <figure><figcaption>候选上方</figcaption><div class="detail preview"><img alt="编码在候选上方"></div></figure>
+        <figure><figcaption>候选同行</figcaption><div class="detail preview"><img alt="编码与候选同行"></div></figure>
+        <figure><figcaption>应用内<span title="编码在当前应用的输入位置显示，候选窗内不显示编码。">shi 显示在输入框中</span></figcaption><div class="detail preview"><img alt="应用内编码时的候选窗"></div></figure>
+      </div>
+      <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
+      </div>
+      <section id="worksPanel">
+        <div class="sectionHead"><strong>制作图集</strong><span id="assetCount"></span><button id="browsePhotos">查看全部 ›</button></div>
+        <div id="strip"></div>
+        <div id="versions"></div>
+        <div id="links"></div>
+      </section>
+      <div class="tags" id="paneTags"></div>
+      <p id="description"></p>
+      <dl id="facts"></dl>
+      </section>
+    </div>
+    <div id="paneActions" class="actions"></div>
+  </section>
+  </div>
+</main>
+<section id="album" hidden aria-label="制作图集">
+  <div class="albumHeader"><button class="secondary" id="leaveAlbum">‹ 返回作品库</button>
+    <h2 id="albumTitle"></h2><div class="space"></div>
+    <button class="secondary" id="openSaved">打开素材目录</button>
+    <button class="primary" id="addPhotos">＋ 收录图片</button>
+  </div>
+  <div class="albumHeader"><div id="photoFilters"></div><div class="space"></div><input id="photoQuery" type="search" placeholder="搜索图名、路径或版本" aria-label="搜索图集"></div>
+  <div id="photoWall"></div>
+  <div id="pageBar" hidden><button id="pagePrev">‹ 上一页</button><span></span><button id="pageNext">下一页 ›</button></div>
+  <div id="viewer" hidden>
+    <div class="albumHeader"><button id="toWall">‹ 全部图片</button><strong id="photoTitle"></strong><div class="space"></div>
+      <button id="goWork" hidden>查看作品</button><button id="keepPhoto">收入作品库</button><button id="zoom">实际尺寸</button><button id="prevPhoto">←</button><span id="counter"></span><button id="nextPhoto">→</button></div>
+    <div id="canvas"><img alt="制作图原图"></div><div id="imagePath"></div>
+  </div>
+</section>
+<dialog id="stageView" aria-label="大图浏览">
+  <div class="stageTop"><strong id="stageTitle"></strong><span id="stageCount"></span><div class="space"></div>
+    <button class="icon" id="stageLike" title="收藏" data-icon="star"></button>
+    <button class="icon" id="stageClose" title="关闭大图 (Esc)" data-icon="close"></button></div>
+  <div class="stageCenter"><button class="icon" id="stagePrev" data-icon="left" title="上一款"></button>
+    <div class="preview" id="large"><img alt="主题大图"></div>
+    <button class="icon" id="stageNext" data-icon="right" title="下一款"></button></div>
+  <div class="stageControls"><button id="stageLayout"></button><button id="stageStyle"></button>
+    <select id="stageQuantity" aria-label="每页候选数"></select><button id="stageReload" data-icon="refresh" title="重新绘制"></button></div>
+</dialog>
+<dialog id="modal"><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>/*APP_JS*/</script>
+</body>
+</html>
