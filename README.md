@@ -4,13 +4,13 @@
 
 **[下载 Windows x64 版](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.6.0/WTM-0.6.0-windows-x64.zip)**　·　[版本记录](https://github.com/luaotix/WindInput-Theme-Manager/releases)
 
-![Nord 浅色 · 主题库示意图，六款主题并排预览，右侧放大所选主题](docs/gallery.svg)
+![青绿配色下的主题库，右侧预览 Gruvbox·交弦](docs/gallery.png)
 
-**Nord 浅色 · 主题库**　双击放大，用左右键翻看。
+**青绿 · 主题库**　双击放大，用左右键翻看。
 
-![青绿 · 大图浏览示意，查看单款主题的横排候选窗](docs/stage.svg)
+![Nord 界面下的大图浏览，深色预览 Rosé Pine·烟晶](docs/stage.png)
 
-**青绿 · 大图浏览**　遇到喜欢的，点亮星标。
+**Nord · 大图浏览**　遇到喜欢的，点亮星标。
 
 ---
 
