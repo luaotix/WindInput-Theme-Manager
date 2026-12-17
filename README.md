@@ -13,11 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.6.0/WTM-0.6.0-windows-x64.zip"><img src="docs/download.svg" width="268" alt="下载 WTM 0.6.0 · Windows x64"></a>
-</p>
-
-<p align="center">
-  <a href="docs/guide.md#快速上手">使用手册</a> · <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a> · <a href="https://github.com/huanfeng/WindInput/releases">清风输入法下载</a>
+  <a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>
 </p>
 
 <img src="docs/gallery.png" alt="青绿配色的主题库，右侧为 Gruvbox·交弦的横排预览">
@@ -40,7 +36,7 @@
 
 <h2>开始使用</h2>
 
-先安装并启动 <a href="https://github.com/huanfeng/WindInput">清风输入法</a>，将 WTM 压缩包完整解压，双击「清风输入法主题管理器.exe」即可。
+在 Windows x64 上，先安装并启动 <a href="https://github.com/huanfeng/WindInput">清风输入法</a>，将 WTM 压缩包完整解压，双击「清风输入法主题管理器.exe」即可。
 
 <p align="center">
   <a href="docs/guide.md#配置工作区">配置工作区</a> · <a href="docs/guide.md#构建和开发">构建与开发</a> · <a href="NOTICE.md">LGPL-3.0-only</a>
