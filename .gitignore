@@ -1,4 +1,4 @@
-# WTM: only vetted source files, tests and the application icon belong in Git.
+# WTM: only vetted source files, tests, documentation, and the application icon belong in Git.
 # Never add user profiles, workspace data, photos, test output or local binaries.
 *
 !/desktop/
@@ -15,6 +15,9 @@
 !/AGENTS.md
 !/docs/
 !/docs/产品设计规范.md
+!/docs/guide.md
+!/docs/gallery.svg
+!/docs/stage.svg
 !/README.md
 !/build.ps1
 !/desktop/App.cs
