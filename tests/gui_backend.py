@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 from zipfile import ZipFile
 import sys
 import tempfile
@@ -44,6 +45,25 @@ with tempfile.TemporaryDirectory() as folder:
         # Window tests use synthetic packages and only inspect the confirmation dialog.
         rows, _ = library.wind.listing()
         sample = next((k for k,v in rows.items() if not v["builtin"]), None)
+        if os.environ.get("WTM_TEST_FIXTURE")=="1" and sample:
+            root=library.profile / "fixture"
+            src=root/"themes/sample"
+            src.mkdir(parents=True)
+            (src/"theme.toml").write_text('[meta]\nname='+json.dumps(sample,ensure_ascii=False)+
+                '\nversion="0.0.3"\nauthor="WTM"\ndescription="临时工程描述"\ntags="测试,颜色"\n',encoding="utf8")
+            (src/"CHANGELOG.md").write_text(
+                "## 0.0.3 · 2026-12-12 · 调整选中项\n- 选中项改用浅青色。核对实窗。\n"
+                "## 0.0.2 · 2026-12-10 · 优化间距\n- 调整上下边距至 12px。\n", encoding="utf8")
+            (src/"preview.png").write_bytes((Path(__file__).resolve().parents[1]/"desktop/brand.png").read_bytes())
+            from workspace import Workspace
+            library._layout = Workspace(dict(projects=root/"themes", originals=root/"source", previewName="previews"))
+            with library.db:
+                library.put("workspaceDirs",library._layout.options)
+                library.put("workspace",str(root))
+            library.project=root
+            assets=root/"source/sample/图稿"
+            assets.mkdir(parents=True)
+            (assets/"示意.png").write_bytes((src/"preview.png").read_bytes())
         checks = Path(__file__).resolve().parents[1] / "checks"
         if checks.is_dir():
             for name, key in [("new", "WTM·拖入测试"), ("existing", sample)]:

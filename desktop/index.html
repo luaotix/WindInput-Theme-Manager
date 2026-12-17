@@ -7,22 +7,26 @@
 <style>/*APP_CSS*/</style>
 <body class="reader previewBuild" data-restore="RESTORE_STATE">
 <aside>
-  <div class="brand" title="{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}})"><img alt="" src="data:image/png;base64,APP_LOGO"><div><span class="fullBrand">{{WTM_NAME}}</span><span class="shortBrand">{{WTM_SHORT}}</span><small>{{WTM_VERSION}}</small></div></div>
+  <div class="brand" title="{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}})"><img alt="" src="data:image/png;base64,APP_LOGO"><div><span class="fullBrand">{{WTM_NAME}}</span><span class="shortBrand">{{WTM_SHORT}}</span><small><span id="brandMode"></span><span class="brandVersion"> · {{WTM_VERSION}}</span></small></div></div>
   <nav id="nav"></nav>
   <div class="connection"><i></i><span id="status">正在连接清风…</span>
     <button class="icon" id="settings" title="设置" aria-label="设置" aria-controls="settingsPane" aria-expanded="false" data-icon="settings"></button>
     <button class="icon" id="collapseNav" title="收起侧栏" data-icon="left"></button>
   </div>
-  <div id="split" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" tabindex="0" title="拖动调整宽度，双击恢复默认"></div>
+  <div id="split" role="separator" aria-label="侧栏宽度" title="拖动调整宽度，双击恢复自动宽度，按回车切换图标栏" aria-orientation="vertical" tabindex="0"></div>
 </aside>
 <section class="options" id="settingsPane" role="main" aria-label="设置" hidden></section>
 <main>
   <header>
+    <div class="travel">
+      <button class="icon" data-travel="-1" title="后退（Alt+←）" aria-label="后退" data-icon="left" disabled></button>
+      <button class="icon" data-travel="1" title="前进（Alt+→）" aria-label="前进" data-icon="right" disabled></button>
+    </div>
     <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
     <button id="refresh" class="secondary" title="重新读取清风主题列表" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
     <div class="topActions">
-      <button id="editor" class="secondary" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
-      <button id="market" class="secondary" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
+      <button id="editor" class="ghostLink" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
+      <button id="market" class="ghostLink" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
       <button id="try" class="secondary" disabled><span data-icon="keyboard"></span><span id="tryText">临时试打</span></button>
       <button id="import" class="primary" title="选择文件或将 .wtheme 主题包拖入窗口" disabled><span data-icon="upload"></span>导入主题</button>
     </div>
@@ -60,7 +64,7 @@
     <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button><button class="icon" id="names" data-icon="checks" aria-label="极简视图" title="极简视图 · 仅显示名称，可批量管理"></button></div>
     <button class="icon" id="togglePane" data-icon="panel" title="展开或收起右侧预览"></button>
   </div>
-  <div class="filters" id="filters"></div>
+  <div class="filters" id="filters" role="group" aria-label="主题筛选，可多选"></div>
   <div id="batchBar" hidden>
     <label><input type="checkbox" id="allNames">全选</label>
     <select id="installFilter" aria-label="按安装状态筛选">
@@ -74,6 +78,7 @@
   <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
   </section>
   <section id="pane" aria-label="右侧预览" hidden>
+    <div id="paneSplit" role="separator" aria-label="主题详情栏宽度" aria-controls="paneBody" aria-orientation="vertical" tabindex="0" title="拖动调整详情栏宽度，双击恢复自动宽度"></div>
     <div id="paneBody">
       <div class="paneTitle"><h2 id="paneTitle"></h2><button id="hidePane" class="icon" data-icon="close" title="关闭预览"></button></div>
       <div class="paneMeta">
@@ -105,14 +110,26 @@
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
       </div>
+      <section id="copySection">
+        <div id="copyHeading" class="sectionHead" hidden><strong>描述与标签</strong>
+          <button id="metaEdit" title="编辑工程的描述和标签">编辑</button>
+        </div>
+        <div id="metaRead"><div class="tags" id="paneTags"></div><p id="description"></p></div>
+        <div id="metaEditor" hidden>
+          <label>描述<textarea id="metaDescription" rows="4" placeholder="填写主题描述"></textarea></label>
+          <label>标签 <small id="tagCount"></small><input id="metaTags" placeholder="用逗号分隔，最多 5 个"></label>
+          <div id="metaWarning" role="alert" hidden></div>
+          <div class="metaActions"><small>仅修改工程</small><div class="space"></div><button id="metaCancel">取消</button><button class="primary" id="metaSave">保存</button></div>
+        </div>
+      </section>
       <section id="worksPanel">
-        <div class="sectionHead"><strong>制作图集</strong><span id="assetCount"></span><button id="browsePhotos">查看全部 ›</button></div>
+        <div class="sectionHead"><strong>图片库</strong><span id="assetCount"></span><button id="browsePhotos">查看全部 ›</button></div>
         <div id="strip"></div>
         <div id="versions"></div>
         <div id="links"></div>
+        <section id="timelineBox" hidden aria-label="版本演进"></section>
       </section>
-      <div class="tags" id="paneTags"></div>
-      <p id="description"></p>
+
       <dl id="facts"></dl>
       </section>
     </div>
@@ -166,21 +183,47 @@
     <div class="roomFoot"><span id="roomStatus" role="status"></span><span class="truncate" id="roomReturn"></span></div>
   </div>
 </section>
-<section id="album" hidden aria-label="制作图集">
-  <div class="albumHeader"><button class="secondary" id="leaveAlbum">‹ 返回作品库</button>
-    <h2 id="albumTitle"></h2><div class="space"></div>
-    <button class="secondary" id="openSaved">打开预览目录</button>
-    <button class="primary" id="addPhotos">＋ 添加预览图</button>
+<section id="album" hidden aria-label="图片库">
+  <div class="albumHeader"><div class="travel">
+      <button class="icon" data-travel="-1" title="后退（Alt+←）" aria-label="后退" data-icon="left" disabled></button>
+      <button class="icon" data-travel="1" title="前进（Alt+→）" aria-label="前进" data-icon="right" disabled></button>
+    </div><button class="secondary" id="leaveAlbum">返回主题库</button>
+    <h2 id="albumTitle" class="truncate">图片库</h2>
+    <div class="space"></div>
+    <label id="imageSearch"><span data-icon="search"></span><input id="photoQuery" type="search" placeholder="搜索图名、路径或版本" aria-label="搜索图片"></label>
+    <button id="reloadPhotos" class="icon" data-icon="refresh" aria-label="刷新图片" title="刷新图片（F5）"></button>
+    <button class="secondary" id="openSaved" hidden>打开预览目录</button>
+    <button class="primary" id="addPhotos" hidden>＋ 添加预览图</button>
   </div>
-  <div class="albumHeader"><div id="photoFilters"></div><div class="space"></div><input id="photoQuery" type="search" placeholder="搜索图名、路径或版本" aria-label="搜索图集"></div>
-  <div id="photoWall"></div>
-  <div id="pageBar" hidden><button id="pagePrev">‹ 上一页</button><span></span><button id="pageNext">下一页 ›</button></div>
-  <div id="viewer" hidden>
-    <div class="albumHeader"><button id="toWall">‹ 全部图片</button><strong id="photoTitle"></strong><div class="space"></div>
-      <button id="goWork" hidden>查看作品</button><button id="keepPhoto">保存至主题工程</button><button id="zoom">实际尺寸</button><button id="prevPhoto">←</button><span id="counter"></span><button id="nextPhoto">→</button></div>
-    <div id="canvas"><img alt="制作图原图"></div><div id="imagePath"></div>
+  <div id="photoLoading" role="status" hidden>正在读取图片目录…</div>
+  <div id="albumBody">
+    <section id="folderColumn" class="imageColumn">
+      <div class="imageHead"><strong>文件夹</strong><span class="space"></span><button id="foldTree" title="折叠所有子目录" aria-label="折叠所有子目录" data-icon="collapse" class="icon"></button></div>
+      <div id="sourceTree" aria-label="图片文件夹"></div>
+    </section>
+    <div class="imageSplit" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="folderColumn albumContent" aria-label="调节文件夹栏宽度" title="拖动调整宽度，双击恢复默认"></div>
+    <section id="albumContent" class="imageColumn">
+      <div class="imageHead"><strong id="folderTitle" class="truncate"></strong><small id="photoCount"></small><span class="space"></span><select id="photoFilters" aria-label="筛选图片类型"></select></div>
+      <div id="photoWall" aria-label="缩略图"></div>
+    </section>
+    <div class="imageSplit" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="albumContent viewer" aria-label="调节预览栏宽度" title="拖动调整宽度，双击恢复默认"></div>
+    <section id="viewer" class="imageColumn">
+      <div class="imageHead"><strong class="truncate" id="photoTitle">图片预览</strong><span class="space"></span>
+        <button class="icon" id="prevPhoto" aria-label="上一张" title="上一张（←）" data-icon="left"></button>
+        <span id="counter"></span><button class="icon" id="nextPhoto" aria-label="下一张" title="下一张（→）" data-icon="right"></button>
+        <button class="icon" id="expandPhoto" data-icon="expand" title="沉浸浏览（双击图片）" aria-label="沉浸浏览" disabled></button></div>
+      <div id="canvas" tabindex="-1" aria-label="滚轮缩放，拖动平移，长按临时放大，双击沉浸浏览"><img alt="图片预览" draggable="false"><span id="imageNotice" hidden></span></div>
+      <div id="imageInfo">
+        <div class="imageTools"><span id="imageKind"></span><button id="favoritePhoto" aria-pressed="false"><span data-icon="star"></span><span>收藏</span></button><button id="goWork">查看作品</button><button id="keepPhoto">保存至主题工程</button>
+          <span class="space"></span><span id="photoScale"></span><button id="zoom">实际尺寸</button><button id="recyclePhoto" title="将选中的图片文件移入回收站（Delete）" aria-keyshortcuts="Delete" data-icon="trash" aria-label="删除图片，移入回收站"></button></div>
+        <dl><div><dt>尺寸</dt><dd id="imageSize"></dd></div><div><dt>大小</dt><dd id="imageBytes"></dd></div>
+          <div><dt id="timeLabel">修改时间</dt><dd id="imageTime"></dd></div></dl>
+        <div id="imagePath"></div>
+      </div>
+    </section>
   </div>
 </section>
+<dialog id="photoFocus" aria-label="沉浸浏览图片"></dialog>
 <dialog id="stageView" aria-label="大图浏览">
   <svg class="stageArt" aria-hidden="true" viewBox="0 0 1200 760" preserveAspectRatio="none">
     <defs>

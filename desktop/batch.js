@@ -7,7 +7,7 @@ function matchesInstall(t){
 }
 function syncPicks(){
   for(const key of picks)if(!byId.has(key))picks.delete(key);
-  const project=creator&&!!data.settings.workspace;
+  const project=creator&&hasLocal(data.settings);
   installFilter.querySelector('[value=local]').hidden=!project;
   if(!project&&installFilter.value==='local')installFilter.value='all';
 }
@@ -34,7 +34,7 @@ function updateBatch(rows=matching()){
   for(const button of $$('[data-batch]')){
     const action=button.dataset.batch;
     button.disabled=!data.current||!can[action];
-    button.hidden=action==='install'&&!(creator&&data.settings.workspace);
+    button.hidden=action==='install'&&!(creator&&hasLocal(data.settings));
     button.title=!data.current?'请先连接清风':({install:'安装所选未安装作品',backup:'选择文件夹，每款导出一个主题包',remove:'仅卸载未使用的用户主题，卸载前自动备份'})[action];
   }
 }
@@ -83,7 +83,7 @@ window.addEventListener('dragstart',e=>{
   hideDrop();
 },true);
 const fileDrag=e=>e.dataTransfer?.types.includes('Files');
-const canDrop=()=>!groupDrag&&!navDrag&&settingsPane.hidden&&room.hidden&&!roomPending&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!data.trial&&!!data.current;
+const canDrop=()=>albumView.hidden&&!groupDrag&&!navDrag&&settingsPane.hidden&&room.hidden&&!roomPending&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!data.trial&&!!data.current;
 function hideDrop(){dropHint.hidden=true;}
 for(const type of ['dragenter','dragover'])window.addEventListener(type,e=>{
   if(!fileDrag(e))return;

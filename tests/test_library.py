@@ -101,6 +101,37 @@ class Cases(unittest.TestCase):
         self.assertCountEqual(state["groups"][0]["members"], ["msime", "微软风格"])
         self.assertFalse(self.wind.writes)
 
+    def test_ui_theme(self):
+        opts = dict(creator=False, quantity=5)
+        self.assertEqual(self.lib.settings()["uiTheme"], "nord")
+        self.lib.configure(dict(opts, uiTheme="green"))
+        again = self.open()
+        self.assertEqual(again.settings()["uiTheme"], "green")
+        again.configure(opts)
+        for invalid in ("unknown", None, []):
+            with self.assertRaises(ValueError):
+                again.configure(dict(opts, uiTheme=invalid, quantity=8))
+        self.assertEqual(again.settings()["uiTheme"], "green")
+        self.assertEqual(again.settings()["quantity"], 5)
+        again.configure(dict(opts, uiTheme="nord"))
+        self.assertEqual(self.open().settings()["uiTheme"], "nord")
+        with again.db:
+            again.put("uiTheme", "future")
+        self.assertEqual(again.settings()["uiTheme"], "nord")
+        self.assertFalse(self.wind.writes)
+
+    def test_main_menu_order(self):
+        default = self.lib.settings()["mainDefaults"]
+        order = default[::-1]
+        self.lib.request("navigation", dict(section="main", order=order))
+        self.assertEqual(self.open().settings()["mainOrder"], order)
+        for bad in (None, order[:-1], order+["extra"], [order[0]]*len(order)):
+            with self.assertRaises(ValueError):
+                self.lib.request("navigation", dict(section="main", order=bad))
+        self.assertEqual(self.lib.settings()["mainOrder"], order)
+        self.lib.configure(dict(creator=False, quantity=5, mainOrder=default))
+        self.assertEqual(self.open().settings()["mainOrder"], default)
+
     def test_navigation_preferences(self):
         defaults = dict(sort="most", order=[], folded=False)
         self.assertEqual(self.lib.settings()["navigation"], dict(authors=defaults, series=defaults))
@@ -214,8 +245,10 @@ class Cases(unittest.TestCase):
         path.mkdir(parents=True)
         self.lib.creator = True
         self.lib.project = self.root
+        with self.lib.db:
+            self.lib.put("workspace", str(self.root))
         app = self.root / "OneCommander.exe"
-        index = {"Tokyo Night": {"path": str(path.relative_to(self.root))}}
+        index = {"Tokyo Night": {"path": path.relative_to(self.root).as_posix()}}
         self.lib.items["Tokyo Night"]["project"]=index["Tokyo Night"]
         with patch("manager.ONE_COMMANDER",app), patch("manager.subprocess.Popen") as start, patch("manager.os.startfile",create=True) as system:
             self.lib.request("project", dict(key="Tokyo Night"))
@@ -253,6 +286,33 @@ class Cases(unittest.TestCase):
         self.assertEqual(again.settings()["shortcutDefaults"], defaults)
         again.configure(dict(opts, shortcuts=defaults))
         self.assertEqual(self.open().settings()["shortcuts"], defaults)
+
+    def test_narrow_sidebar(self):
+        for width in (88, 100, 112, 130, 155, 156, 360, 0):
+            prefs = dict(width=width, collapsed=width==130)
+            self.lib.request("sidebar", prefs)
+            self.assertEqual(self.open().settings()["sidebar"], prefs)
+            self.assertEqual(self.lib.get("sidebar")["width"], max(width, 156) if width else 0)
+        for bad in (60, 87, 361, 112.5, False):
+            with self.assertRaises(ValueError):
+                self.lib.request("sidebar", dict(width=bad, collapsed=False))
+
+    def test_pane_width_independent_of_sidebar(self):
+        self.assertEqual(self.lib.settings()["paneWidth"], 0)
+        self.lib.request("sidebar", dict(width=88, collapsed=False))
+        for width in (264, 420, 760):
+            self.lib.request("paneWidth", dict(width=width))
+            prefs = self.open().settings()
+            self.assertEqual(prefs["paneWidth"], width)
+            self.assertEqual(prefs["sidebar"], dict(width=88, collapsed=False))
+        self.lib.request("sidebar", dict(width=0, collapsed=True))
+        for bad in (263, 761, 264.5, True, None, "300"):
+            with self.assertRaises(ValueError):
+                self.lib.request("paneWidth", dict(width=bad))
+        self.assertEqual(self.open().settings()["paneWidth"], 760)
+        self.lib.request("paneWidth", dict(width=0))
+        self.assertEqual(self.open().settings()["paneWidth"], 0)
+        self.assertFalse(self.wind.writes)
 
     def test_sidebar_and_font_preferences(self):
         with patch("typography.inventory",return_value={"Variable":[dict(tag="wght",min=100,max=700)]}):

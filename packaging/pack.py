@@ -12,11 +12,11 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent
 LICENSES = ("LICENSE", "LICENSES/GPL-3.0.txt", "NOTICE.md")
-MODULES = ("examples group_phrase manager sample_windows theme_actions "
-           "trial_room typography wind works wtm_data").split()
+MODULES = ("project_meta examples group_phrase manager sample_windows theme_actions "
+           "recycle trial_room typography wind workspace works wtm_data").split()
 SCRIPTS = "app batch group mode navigation preferences room works".split()
 STYLES = "batch group mode navigation room style works".split()
-NAME = "WTM-0.5.0-windows-x64"
+NAME = "WTM-0.6.0-windows-x64"
 BUILD = Path.cwd() / "build"
 checks = {
     "sdk": "c0945ddfe38272f10f24673a1cb07b54b018f614eec85d3e830628369039ad3d",

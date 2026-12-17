@@ -6,9 +6,9 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("清风输入法主题管理器")]
 [assembly: AssemblyProduct("WindInput Theme Manager")]
-[assembly: AssemblyFileVersion("0.5.0.0")]
-[assembly: AssemblyVersion("0.5.0.0")]
-[assembly: AssemblyInformationalVersion("0.5.0")]
+[assembly: AssemblyFileVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyInformationalVersion("0.6.0")]
 
 static class Launcher {
     [STAThread]

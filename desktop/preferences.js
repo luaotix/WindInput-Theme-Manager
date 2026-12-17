@@ -1,51 +1,93 @@
-// 侧栏宽度是窗口偏好，独立保存，不触发主题列表重扫。
-const aside=$('aside'), split=$('#split');
-let sidebar=null,drag=null;
-function initSidebar(prefs){
-  if(!sidebar){sidebar={...prefs};paintSidebar();}
+// 左右栏独立保存用户指定的宽度。窗口缩小时只约束显示值，不覆盖偏好。
+const aside=$('aside'), split=$('#split'), paneSplit=$('#paneSplit');
+const minSide=88, railWidth=60, minPane=264;
+let sidebar=null, paneWidth=0, drag=null;
+function initSidebar(prefs,detailWidth){
+  if(sidebar)return;
+  sidebar={...prefs};
+  paneWidth=detailWidth||0;
+  paintColumns();
 }
-function sideLimit(){return Math.max(156,Math.min(360,innerWidth-674));}
-function paintSidebar(){
+function sideLimit(){return Math.max(minSide,Math.min(360,innerWidth-674));}
+function paneLimit(left){
+  // 留给主题库 376 px，另外预留 10 px 拖动区和最多 24 px 右边距。
+  return Math.max(minPane,Math.min(760,innerWidth-left-410));
+}
+function rangeValue(handle,width,min,max){
+  handle.setAttribute('aria-valuenow',width);
+  handle.setAttribute('aria-valuemin',min);
+  handle.setAttribute('aria-valuemax',max);
+}
+function paintColumns(){
   const iconOnly=sidebar.collapsed;
-  aside.classList.toggle('rail',iconOnly);
-  const preferred=sidebar.width||Math.round(Math.max(184,innerWidth*.15));
-  const width=iconOnly?60:Math.min(preferred,sideLimit());
+  const preferred=sidebar.width||Math.min(128,Math.round(innerWidth*.065));
+  const width=iconOnly?railWidth:Math.max(minSide,Math.min(preferred,sideLimit()));
   aside.style.width=width+'px';
+  aside.classList.toggle('rail',iconOnly);
   aside.classList.toggle('tight',width<193);
   $('#collapseNav').title=iconOnly?'展开侧栏':'收起侧栏';
   $('#collapseNav').setAttribute('aria-label',$('#collapseNav').title);
-  split.setAttribute('aria-valuenow',width);
-  split.setAttribute('aria-valuemin',60);
-  split.setAttribute('aria-valuemax',sideLimit());
+  rangeValue(split,width,iconOnly?railWidth:minSide,sideLimit());
+  split.setAttribute('aria-valuetext',iconOnly?'仅图标':width+' 像素，显示文字');
+  const automatic=Math.max(288,Math.min(520,Math.round((innerWidth-width)*.30)));
+  const right=Math.min(paneWidth||automatic,paneLimit(width));
+  pane.style.setProperty('--pane-width',right+'px');
+  rangeValue(paneSplit,right,minPane,paneLimit(width));
 }
 function saveSide(){
-  send('sidebar',sidebar).catch(e=>toast(e.message,true));
+  send('sidebar',sidebar).catch(e=>{
+    const oldServer=e.message==='无效的侧栏宽度。'&&sidebar.width>0&&sidebar.width<156;
+    toast(oldServer?'当前窗口已调窄。重新打开 WTM 后即可保存窄侧栏宽度。':e.message,true);
+  });
+}
+function savePane(){
+  if(data.settings.paneWidth===undefined){
+    toast('重新打开 WTM 后即可保存详情栏宽度。');return;
+  }
+  send('paneWidth',{width:paneWidth}).catch(e=>toast(e.message,true));
 }
 function resizeSide(x){
-  if(x<118)sidebar.collapsed=true;
-  else {sidebar.width=Math.max(156,Math.min(sideLimit(),Math.round(x)));sidebar.collapsed=false;}
-  paintSidebar();
+  sidebar.width=Math.max(minSide,Math.min(sideLimit(),Math.round(x)));
+  sidebar.collapsed=false;
+  paintColumns();
 }
-$('#collapseNav').onclick=()=>{sidebar.collapsed=!sidebar.collapsed;paintSidebar();saveSide();};
-split.onpointerdown=e=>{
-  if(e.button!==0||!sidebar)return;
-  drag={pos:e.clientX,width:aside.offsetWidth};
-  split.setPointerCapture(e.pointerId);
-};
-split.onpointermove=e=>{
-  if(drag&&Math.abs(e.clientX-drag.pos)>2)resizeSide(drag.width+e.clientX-drag.pos);
-};
-split.onlostpointercapture=()=>{if(drag){drag=null;saveSide();}};
-split.ondblclick=()=>{sidebar={width:0,collapsed:false};paintSidebar();saveSide();};
-split.onkeydown=e=>{
-  if(e.key==='Enter'){e.preventDefault();$('#collapseNav').click();return;}
-  if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-  e.preventDefault();e.stopPropagation();
-  resizeSide(e.key==='Home'?60:e.key==='End'?sideLimit():e.key==='ArrowLeft'?
-    (aside.offsetWidth<=156?60:aside.offsetWidth-12):Math.max(156,aside.offsetWidth+12));
-  saveSide();
-};
-window.addEventListener('resize',()=>{if(sidebar)paintSidebar();});
+function resizePane(x){
+  paneWidth=Math.max(minPane,Math.min(paneLimit(aside.offsetWidth),Math.round(x)));
+  paintColumns();
+}
+$('#collapseNav').onclick=()=>{sidebar.collapsed=!sidebar.collapsed;paintColumns();saveSide();};
+function bindColumn(handle,column,direction,resize,save,reset){
+  handle.onpointerdown=e=>{
+    if(e.button!==0||!sidebar||drag)return;
+    drag={id:e.pointerId,handle,pos:e.clientX,width:column.offsetWidth};
+    handle.setPointerCapture(e.pointerId);
+  };
+  handle.onpointermove=e=>{
+    if(drag?.handle!==handle||drag.id!==e.pointerId)return;
+    const delta=(e.clientX-drag.pos)*direction;
+    if(!drag.moved&&Math.abs(delta)<=2)return;
+    if(drag.width===railWidth&&delta<=0)return;
+    drag.moved=true;
+    resize(drag.width+delta);
+  };
+  handle.onlostpointercapture=e=>{
+    if(drag?.handle!==handle||drag.id!==e.pointerId)return;
+    if(drag.moved)save();
+    drag=null;
+  };
+  handle.ondblclick=()=>{reset();paintColumns();save();};
+  handle.onkeydown=e=>{
+    if(e.key==='Enter'&&handle===split){e.preventDefault();$('#collapseNav').click();return;}
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    if(handle===split&&sidebar.collapsed&&e.key==='ArrowLeft')return;
+    resize(e.key==='Home'?0:e.key==='End'?Infinity:column.offsetWidth+direction*(e.key==='ArrowLeft'?-12:12));
+    save();
+  };
+}
+bindColumn(split,aside,1,resizeSide,saveSide,()=>{sidebar={width:0,collapsed:false};});
+bindColumn(paneSplit,pane,-1,resizePane,savePane,()=>{paneWidth=0;});
+window.addEventListener('resize',()=>{if(sidebar)paintColumns();});
 
 const shortcutLabels={
   search:'搜索主题',refresh:'刷新主题库',rename:'重命名当前分组',room:'打开试打室',settings:'打开或关闭设置'
@@ -160,8 +202,37 @@ function setupShortcutEditor(s,keys){
 
 let fontList;
 const settingsPane=$('#settingsPane');
+function applyUiTheme(theme){
+  document.documentElement.dataset.uiTheme=theme||'nord';
+}
+function themeChoice(id,name){
+  return `<label>
+    <svg aria-hidden="true" viewBox="0 0 320 154" data-ui-theme="${id}">
+      <path fill="var(--panel)" d="M0 0h78v154H0z"/>
+      <path stroke="var(--line)" d="M78 0v154"/>
+      <circle cx="19" cy="21" r="7" fill="var(--focus)"/>
+      <rect x="8" y="39" width="62" height="18" rx="5" fill="var(--pale)"/>
+      <g stroke-width="5" stroke-linecap="round" fill="none">
+        <path stroke="var(--ink)" d="M34 21h24 M94 48h41"/>
+        <path stroke="var(--accent)" d="M18 48h31"/>
+        <path stroke="var(--muted)" opacity=".55" d="M18 69h39 M18 87h26 M18 105h34"/>
+      </g>
+      <rect x="91" y="13" width="148" height="17" rx="5" fill="var(--card)" stroke="var(--line)"/>
+      <rect x="249" y="13" width="57" height="17" rx="5" fill="var(--accent)"/>
+      <rect x="91" y="65" width="102" height="75" rx="7" fill="var(--card)" stroke="var(--focus)" stroke-width="2"/>
+      <rect x="204" y="65" width="102" height="75" rx="7" fill="var(--card)" stroke="var(--line)"/>
+      <rect x="97" y="71" width="90" height="43" rx="4" fill="var(--pale)"/>
+      <rect x="210" y="71" width="90" height="43" rx="4" fill="var(--inset)"/>
+      <path stroke="var(--edge-accent)" stroke-linecap="round" stroke-width="12" d="M120 93h44 M233 93h44"/>
+      <path stroke="var(--text)" stroke-linecap="round" stroke-width="5" d="M103 126h43 M216 126h35"/>
+    </svg>
+    <span><input type="radio" name="uiTheme" value="${id}">${name}</span>
+  </label>`;
+}
 function leaveSettings(){
   if(settingsPane.hidden)return;
+  applyUiTheme(data.settings.uiTheme);
+  if(draftMainOrder){draftMainOrder=null;arrangeMainNav();}
   settingsPane.hidden=true;
   settingsPane.replaceChildren();
   $('main').hidden=false;
@@ -180,8 +251,63 @@ function styleText(node,f){
   node.style.setProperty('--axes',Object.entries(f.axes).map(([key,v])=>'"'+key+'" '+v).join(',')||'normal');
   node.style.fontSize=f.size+'px';
 }
+function setupDirectories(saved){
+  const roles={projects:'主题工程',originals:'原稿图片',packages:'成品包',archive:'停做作品',drafts:'试作图片'};
+  if(!saved){
+    $('#workspacePrefs').textContent='请重新启动 WTM 以载入工作区设置。';
+    return ()=>{throw new Error('请先重新启动 WTM。');};
+  }
+  function addRow(role,value=''){
+    const row=document.createElement('div'),single=!!roles[role];
+    const title=roles[role]||(role==='extras'?'附加图片':'排除目录');
+    row.className='workspaceRow';row.dataset.role=role;
+    row.innerHTML='<span>'+title+'</span><input type="text" spellcheck="false" aria-label="'+title+
+      '" placeholder="未设置"><button class="secondary">选择</button>'+
+      (single?'<label><input type="checkbox">忽略</label>':'<button class="removeDir">移除</button>');
+    const field=row.querySelector('input'),pick=row.querySelector('.secondary');
+    field.value=value;
+    if(role==='projects')field.id='workspacePath';
+    if(single){
+      const ignore=row.querySelector('[type=checkbox]');
+      ignore.checked=saved.disabled?.includes(role)||false;
+      ignore.onchange=()=>{field.disabled=pick.disabled=ignore.checked;};
+      ignore.onchange();
+    }else row.querySelector('.removeDir').onclick=()=>row.remove();
+    pick.onclick=()=>run(async()=>{const path=await send('pickWorkspace');if(path)field.value=path;});
+    $(single?'#workspaceRows':'#'+role+'Rows').append(row);
+    return field;
+  }
+  for(const key of Object.keys(roles))addRow(key,saved[key]);
+  for(const key of ['extras','exclude'])for(const value of saved[key]||[])addRow(key,value);
+  for(const key of ['previewName','archiveSource'])$('#'+key).value=saved[key]||'';
+  for(const button of $$('[data-add-dir]'))button.onclick=()=>addRow(button.dataset.addDir).focus();
+  $('#detectDirs').onclick=()=>run(async()=>{
+    const root=await send('pickWorkspace');
+    if(!root)return;
+    const found=await send('detectDirectories',{root});
+    let count=0;
+    for(const row of $$('#workspaceRows .workspaceRow')){
+      const field=row.querySelector('input'),path=found[row.dataset.role];
+      if(path&&!field.value.trim()&&!field.disabled){field.value=path;count++;}
+    }
+    toast(count?'已填入 '+count+' 个目录，请核对后保存。':'没有可自动填入的目录，可逐项选择。');
+  });
+  return ()=>{
+    const dirs={extras:[],exclude:[],disabled:[]};
+    for(const row of $$('.workspaceRow')){
+      const key=row.dataset.role,field=row.querySelector('input'),value=field.value.trim();
+      if(roles[key]){
+        if(value)dirs[key]=value;
+        if(field.disabled)dirs.disabled.push(key);
+      }else if(value)dirs[key].push(value);
+    }
+    for(const key of ['previewName','archiveSource'])dirs[key]=$('#'+key).value.trim();
+    return dirs;
+  };
+}
 function showSettings(){
-  if(!data.settings||data.trial||busy||modal.open||big.open||!settingsPane.hidden||!albumView.hidden)return;
+  if(!data.settings||data.trial||busy||modal.open||big.open||!settingsPane.hidden)return;
+  if(!albumView.hidden)leaveAlbum();
   const s=data.settings, prefs=structuredClone(s.font), shortcuts={...s.shortcuts};
   let enabled=s.creator;
   closeSortMenu();
@@ -192,7 +318,7 @@ function showSettings(){
   <div class="prefHeading">
     <button class="icon" id="exitSettings" title="返回主题库 (Esc)" aria-label="返回主题库">${icon('left')}</button>
     <h2>设置</h2>
-    <div class="settingsTabs"><button id="generalTab" class="selected">常规</button><button id="fontTab">字体与字号</button><button id="keyTab">快捷键</button></div>
+    <div class="settingsTabs"><button id="generalTab" class="selected">常规</button><button id="themeTab">主题</button><button id="fontTab">字体与字号</button><button id="keyTab">快捷键</button></div>
   </div>
   <div id="prefScroll">
     <div id="generalPrefs">
@@ -210,10 +336,26 @@ function showSettings(){
       <section id="sourcePanel">
         <label for="authorName">制作者名字</label>
         <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
-        <label for="workspacePath">主题工程 <small>可选</small></label>
-        <div class="pathRow"><input type="text" id="workspacePath" spellcheck="false" placeholder="包含 themes 的目录" value="${esc(s.workspace)}"><button class="secondary" id="pickRoot">选择目录</button></div>
+        <div id="workspacePrefs">
+          <div class="prefLabel"><strong>工作区</strong><button id="detectDirs">从目录识别…</button></div>
+          <small>各项均可留空。勾选「忽略」会保留路径并停用该项。</small>
+          <div id="workspaceRows"></div>
+          <details id="moreDirs"><summary>图片目录与排除项</summary>
+            <div id="extrasRows"></div><button data-add-dir="extras">＋ 添加图片目录</button>
+            <div id="excludeRows"></div><button data-add-dir="exclude">＋ 排除文件夹</button>
+            <p>附加图片目录只在图片库中展示。排除的文件夹及其子目录不参与收录。</p>
+            <label for="previewName">单款预览图子目录</label>
+            <input id="previewName" type="text" placeholder="留空不启用图片留存">
+            <label for="archiveSource">停做作品的原稿子目录</label>
+            <input id="archiveSource" type="text" placeholder="可选">
+          </details>
+        </div>
       </section>
       <label class="defaultCount">默认候选数<select id="defaultCount">${countOptions}</select></label>
+      <section>
+        <div class="prefLabel"><label for="resetMainNav">左侧主菜单顺序</label><button id="resetMainNav">全部恢复默认</button></div>
+        <small>上下拖动左栏顶部的菜单项即可调整顺序。恢复默认时也会重置制作模式下的菜单项。</small>
+      </section>
       <section>
         <div class="prefLabel"><label for="opener">文件管理器</label><button id="resetManager">恢复默认</button></div>
         <div class="pathRow"><input id="opener" type="text" placeholder="系统默认" spellcheck="false" value="${esc(s.opener)}"><button class="secondary" id="pickManager">选择程序</button></div>
@@ -226,6 +368,14 @@ function showSettings(){
         <label for="dataDir">个人数据目录</label>
         <div class="pathRow"><input id="dataDir" type="text" readonly value="${esc(s.dataDir)}" title="${esc(s.dataDir)}"></div>
       </section>
+    </div>
+    <div id="themePrefs" hidden>
+      <h3 id="themeLabel">管理器主题</h3>
+      <p>选择配色即可预览。只改变 WTM 界面，不影响清风输入法和试打室稿纸。</p>
+      <div id="themeChoices" role="radiogroup" aria-labelledby="themeLabel">
+        ${themeChoice('nord','Nord 浅色')}
+        ${themeChoice('green','青绿')}
+      </div>
     </div>
     <div id="keyPrefs" hidden>
       <div class="prefLabel"><h3>主题库快捷键</h3><button id="keyReset">恢复默认快捷键</button></div>
@@ -249,7 +399,7 @@ function showSettings(){
     </div>
   </div>
   <div class="actions"><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`;
-  const root=$('#workspacePath'), exe=$('#programPath'), opener=$('#opener'), fontBox=$('#fontPrefs');
+  const exe=$('#programPath'), opener=$('#opener'), fontBox=$('#fontPrefs');
   function mode(value){
     enabled=value;
     for(const [id,selected] of [['reader',!enabled],['creator',enabled]]){
@@ -262,23 +412,34 @@ function showSettings(){
   $('#creator').onclick=()=>mode(true);
   mode(enabled);
   $('#defaultCount').value=s.quantity;
+  $('#resetMainNav').closest('section').hidden=!s.mainDefaults;
+  $('#resetMainNav').onclick=()=>{
+    draftMainOrder=[...s.mainDefaults];arrangeMainNav();nav.scrollTop=0;
+    toast('已预览默认顺序，保存设置后生效');
+  };
   const back=$('#exitSettings'), discard=$('#discard');
   back.onclick=discard.onclick=leaveSettings;
   back.focus({preventScroll:true});
   const pick=(op,field)=>run(async()=>{const path=await send(op);if(path)field.value=path;});
-  $('#pickRoot').onclick=()=>pick('pickWorkspace',root);
+  const readDirectories=setupDirectories(s.directories);
   $('#pickApp').onclick=()=>pick('pickProgram',exe);
   $('#pickManager').onclick=()=>pick('pickManager',opener);
   $('#resetManager').onclick=()=>{opener.value='';};
   setupShortcutEditor(s,shortcuts);
+  const choices=$('#themeChoices');
+  for(const radio of choices.querySelectorAll('input')){
+    radio.checked=radio.value===(s.uiTheme||'nord');
+    radio.onchange=()=>applyUiTheme(radio.value);
+  }
   function tab(name){
-    for(const id of ['general','font','key']){
+    for(const id of ['general','theme','font','key']){
       $('#'+id+'Prefs').hidden=id!==name;
       $('#'+id+'Tab').classList.toggle('selected',id===name);
     }
     $('#prefScroll').scrollTop=0;
   }
   $('#generalTab').onclick=()=>tab('general');
+  $('#themeTab').onclick=()=>tab('theme');
   $('#keyTab').onclick=()=>tab('key');
   $('#fontTab').onclick=async()=>{
     tab('font');
@@ -297,12 +458,15 @@ function showSettings(){
         tab('font');field.reportValidity();return;
       }
     }
+    const uiTheme=choices.querySelector(':checked').value;
+    if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
     const button=$('#saveOptions');button.disabled=true;
+    choices.inert=true;
     back.disabled=discard.disabled=true;
     try{
       const next=await send('settings',{creator:enabled,quantity:+$('#defaultCount').value,author:$('#authorName').value,
-        workspace:enabled?root.value:s.workspace,program:exe.value,opener:opener.value,font:prefs,shortcuts});
-      clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
+        ...(enabled?{directories:readDirectories()}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
+      photoIndexCache=null;clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
       $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();
       images.clear();contrast=false;lastDefault=null;
       const modeChanged=creator!==next.settings.creator;
@@ -312,7 +476,7 @@ function showSettings(){
       }
       leaveSettings();setState(next,modeChanged);lastScan=Date.now();
       toast('设置已保存');
-    }finally{button.disabled=back.disabled=discard.disabled=false;}
+    }finally{choices.inert=button.disabled=back.disabled=discard.disabled=false;}
   });
 }
 function setupFonts(f){

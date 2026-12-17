@@ -145,20 +145,26 @@ def stage_of(mine, version, builtin=False):
     return "candidate" if version.startswith("0.99.") else "draft"
 
 
-def project_index(root_path=None):
+def project_index(layout):
     projects = {}
-    base = root_path or PROJECT
-    for root in (base / "shelved", base / "themes"):
-        for pattern in ("*/theme.toml", "*/*/theme.toml"):
-            for file in root.glob(pattern):
-                try:
-                    if not file.resolve().is_relative_to(root):
-                        continue
-                    meta = tomllib.loads(file.read_text("utf-8-sig"))["meta"]
-                    projects[meta["name"]] = dict(path=file.parent.relative_to(base).as_posix(),
-                                                  version=str(meta.get("version", "")))
-                except (OSError, ValueError, KeyError, TypeError):
+    for role in ("archive", "projects"):
+        for folder, files, dirs in layout.walk(role):
+            if "theme.toml" not in files:
+                continue
+            file = folder/"theme.toml"
+            try:
+                if file.resolve() != file:
                     continue
+                meta = tomllib.loads(file.read_text("utf-8-sig"))["meta"]
+                key = meta["name"]
+                if not isinstance(key, str) or not key.strip():
+                    continue
+                projects[key] = dict(path=layout.relative(folder), editable=role=="projects",
+                                     shelved=role=="archive", version=str(meta.get("version", "")),
+                                     description=meta.get("description",""), tags=meta.get("tags",""))
+                dirs.clear()
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
     return projects
 
 

@@ -10,7 +10,7 @@ import tempfile
 import tomllib
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
-from works import safe_part, preview_folder
+from works import safe_part, project_folder
 
 
 def digest(path):
@@ -73,14 +73,11 @@ def project_source(lib, item):
         raise ValueError("没有可用的主题工程，请从文件导入。")
     package = next((p for p in pr["packages"] if p["version"] == pr["version"]), None)
     if package:
-        path = lib.project / package["path"]
-        base = lib.project / ("shelved" if pr.get("shelved") else "dist")
-        if path.resolve() != path or not path.is_relative_to(base):
-            raise ValueError("主题包已移动，请刷新。")
+        path = lib.layout.resolve(package["path"], "archive" if pr.get("shelved") else "packages")
         if package_meta(path) != (item["id"], pr["version"]):
             raise ValueError("留存包与主题或版号不符，请刷新。")
         return path
-    return preview_folder(item["id"], pr).parent
+    return project_folder(item["id"], pr, lib.layout)
 
 
 def export_one(wind, key, folder, removal=False):

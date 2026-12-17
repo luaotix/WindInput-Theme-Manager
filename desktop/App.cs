@@ -23,15 +23,15 @@ static class Wtm {
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.5.0";
-#if WTM_PREVIEW
+    public const string Release = "0.6.0";
+#if WTM_PREVIEW || UITEST
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
 #else
     public const string Version = Release;
     public const string Channel = "Stable";
 #endif
-    public const string Summary = "WTM 是清风输入法的主题浏览与管理工具。你可以搜索、筛选和试打主题，用收藏和分组整理常用主题，也可以批量安装、备份或卸载。开启制作模式后，还能查看工程素材，对比同一主题的安装版与工程版。";
+    public const string Summary = "WTM 是清风输入法的主题浏览与管理工具。你可以搜索、筛选和试打主题，用收藏和分组整理常用主题，也可以批量安装、备份或卸载。开启制作模式后，还能浏览素材、修改工程描述和标签，对比安装版与工程版。";
 }
 
 static class Program {
@@ -79,10 +79,12 @@ partial class MainWindow : Form {
             try {
                 string suffix=Path.GetExtension(path).ToLowerInvariant().TrimStart('.');
                 if (suffix=="jpg") suffix="jpeg";
-                if (Array.IndexOf(new[]{"png","webp","jpeg","gif","avif"},suffix)>=0) {
+                if (Array.IndexOf(new[]{"png","webp","jpeg","gif","avif","svg","bmp","ico"},suffix)>=0) {
+                    if(suffix=="svg") suffix="svg+xml";
+                    if(suffix=="ico") suffix="x-icon";
                     var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite|FileShare.Delete);
                     e.Response = env.CreateWebResourceResponse(file,200,"OK",
-                        "Content-Type: image/"+suffix+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                        "Content-Type: image/"+suffix+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
                     return;
                 }
             } catch(IOException) {} catch(UnauthorizedAccessException) {}
@@ -102,7 +104,7 @@ partial class MainWindow : Form {
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.Manual;
         Opacity = 0;
-        BackColor = Color.FromArgb(248,249,247);
+        BackColor = Color.FromArgb(229,233,240);
         var work = Screen.FromPoint(Cursor.Position).WorkingArea;
         Bounds = new Rectangle(work.Left+work.Width/4, work.Top+work.Height/4, work.Width/2, work.Height/2);
         web.Dock = DockStyle.Fill;
@@ -413,7 +415,7 @@ partial class MainWindow : Form {
             if (request.op=="pickWorkspace" || request.op=="pickProgram" || request.op=="pickManager") {
                 string chosen=null;
                 if(request.op=="pickWorkspace") {
-                    using(var dialog=new FolderBrowserDialog {Description="选择包含 themes 的主题工程根目录",ShowNewFolderButton=false})
+                    using(var dialog=new FolderBrowserDialog {Description="选择工作区目录",ShowNewFolderButton=false})
                         if(dialog.ShowDialog(this)==DialogResult.OK)chosen=dialog.SelectedPath;
                 } else {
                     bool manager = request.op=="pickManager";
@@ -426,7 +428,7 @@ partial class MainWindow : Form {
             }
             if (request.op == "addImages") {
                 using (var dialog = new OpenFileDialog {
-                    Title="保存图片至主题工程的 previews 目录", Filter="图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
+                    Title="保存图片至主题工程的预览目录", Filter="图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
                     CheckFileExists=true, Multiselect=true
                 }) {
                     var files=dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0];

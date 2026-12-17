@@ -13,6 +13,8 @@
 !/packaging/使用说明.txt
 !/.gitignore
 !/AGENTS.md
+!/docs/
+!/docs/产品设计规范.md
 !/README.md
 !/build.ps1
 !/desktop/App.cs
@@ -49,6 +51,12 @@
 !/typography.py
 !/wind.py
 !/works.py
+!/recycle.py
+!/workspace.py
+!/tests/test_workspace.py
+!/project_meta.py
+!/tests/test_project_meta.py
+!/tests/test_sources.py
 !/trial_room.py
 !/desktop/room.js
 !/desktop/room.css

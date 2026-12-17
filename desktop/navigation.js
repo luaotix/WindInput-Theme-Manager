@@ -104,17 +104,40 @@ function closeSortMenu(){nav.querySelector('.navSortMenu:popover-open')?.hidePop
 nav.addEventListener('scroll',closeSortMenu);
 window.addEventListener('resize',closeSortMenu);
 
-// Keep positions for authors that are only visible in the other mode.
+// 设置页内的调整随保存生效，其他页面拖动后立即记住。
+let draftMainOrder=null;
+const navKey=row=>row.dataset.scope||row.id;
+function arrangeMainNav(){
+  const list=$('#mainNav'),order=draftMainOrder||data.settings.mainOrder;
+  if(!list||!order)return;
+  const rows=new Map([...list.children].map(row=>[navKey(row),row]));
+  for(const key of order)if(rows.has(key))list.append(rows.get(key));
+}
+function saveMainOrder(order){
+  if(!settingsPane.hidden){draftMainOrder=order;return;}
+  const previous=data.settings.mainOrder;
+  data.settings.mainOrder=order;
+  send('navigation',{section:'main',order}).catch(err=>{
+    if(data.settings.mainOrder===order){data.settings.mainOrder=previous;arrangeMainNav();}
+    toast(err.message,true);
+  });
+}
+// 仅在可见条目占用的位置之间交换，保留另一模式的隐藏项。
 function saveRowOrder(list){
   const kind=list.parentElement.dataset.section;
-  const keys=[...list.children].map(row=>row.dataset.scope), visible=new Set(keys);
+  const keys=[...list.children].map(navKey), visible=new Set(keys);
+  const prior=kind?data.settings.navigation[kind].order:draftMainOrder||data.settings.mainOrder;
   let i=0;
-  const order=data.settings.navigation[kind].order.map(key=>visible.has(key)?keys[i++]:key);
+  const order=prior.map(key=>visible.has(key)?keys[i++]:key);
+  if(!kind)return saveMainOrder(order);
   saveCategory(kind,{sort:'manual',order:order.concat(keys.slice(i))});
 }
 let navDrag=null;
+function sortableRow(target){
+  return target.closest(data.settings.mainOrder?'.categoryRows .navItem,#mainNav .navItem':'.categoryRows .navItem');
+}
 nav.addEventListener('pointerdown',e=>{
-  const row=e.target.closest('.categoryRows .navItem');
+  const row=sortableRow(e.target);
   if(!row||e.button!==0||navDrag||e.pointerType==='touch')return;
   navDrag={row,list:row.parentElement,next:row.nextElementSibling,id:e.pointerId,y:e.clientY,start:e.clientY};
   if(e.isTrusted)row.setPointerCapture(e.pointerId);

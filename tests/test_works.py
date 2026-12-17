@@ -61,13 +61,38 @@ class WorksTests(unittest.TestCase):
         path.write_bytes(content)
         return path
 
+    def test_photo_management(self):
+        source = self.path("source/fresh.png")
+        other = self.path("source/other.png")
+        lib = self.lib
+        photo = next(x for x in lib.request("photoIndex", {})["images"] if x["path"]=="source/fresh.png")
+        self.assertTrue(lib.request("favoritePhoto", dict(photo, favorite=True)))
+        lib.refresh()
+        images = lib.request("photoIndex", {})["images"]
+        self.assertEqual([x["path"] for x in images if x["favorite"]], ["source/fresh.png"])
+        self.assertEqual(source.read_bytes(), PNG)
+        self.assertFalse(lib.request("favoritePhoto", dict(photo, favorite=False)))
+        with patch("manager.recycle") as send:
+            with self.assertRaises(ValueError):
+                lib.request("recyclePhoto", dict(photo, path="source/other.png"))
+            source.write_bytes(PNG+b"modified")
+            with self.assertRaises(ValueError):
+                lib.request("recyclePhoto", photo)
+            send.assert_not_called()
+            fresh = next(x for x in lib.request("photoIndex", {})["images"] if x["path"]==photo["path"])
+            lib.request("favoritePhoto", dict(fresh, favorite=True))
+            lib.request("recyclePhoto", fresh)
+            send.assert_called_once_with(source)
+            self.assertFalse(lib.picture_marks()[1])
+            self.assertTrue(other.exists())
+
     def test_modes_read_from_source(self):
         db = self.root / "Preview"
         lib = Library(db, self.client, preview=True)
         self.addCleanup(lib.db.close)
         with patch("works.discover", side_effect=AssertionError("不访问工程")):
             self.assertEqual(len(lib.refresh()["items"]),1)
-        for op in ["album","photoIndex","compare","record","folder","project","keepImage","addImages"]:
+        for op in ["album","photoIndex","favoritePhoto","recyclePhoto","compare","record","folder","project","keepImage","addImages"]:
             with self.assertRaisesRegex(ValueError, "制作模式"):
                 lib.request(op,dict(key=NAME))
         with self.assertRaises(ValueError):
@@ -130,9 +155,28 @@ class WorksTests(unittest.TestCase):
         self.assertFalse((self.lib.profile/"Previews").exists())
         self.assertFalse(self.store.exists())
 
+    def test_unified_tree_tracks_files_not_only_names(self):
+        first = self.path("source/测试/白桦/原画.png")
+        self.path("source/测试/白桦/初稿/原画.png")
+        self.path("source/未分配/原画.png")
+        self.path("themes/测试/白桦/previews/横排.png", PNG + b"second")
+        full = self.lib.request("photoIndex", {})
+        self.assertEqual(len(full["images"]),4)
+        self.assertEqual(len({i["path"] for i in full["images"]}),4)
+        own = self.lib.request("photoIndex",dict(key=NAME))
+        self.assertEqual(len(own["images"]),3)
+        self.assertTrue(all(i["owner"] == NAME for i in own["images"]))
+        self.assertTrue(all(i["modified"] and i["bytes"] for i in own["images"]))
+        self.assertFalse(any("未分配" in p for p in own["files"].values()))
+        first.write_bytes(PNG + b"edited")
+        fresh = self.lib.request("photoIndex",dict(key=NAME,reload=True))
+        image = next(i for i in fresh["images"] if i["path"]=="source/测试/白桦/原画.png")
+        self.assertEqual(image["bytes"],first.stat().st_size)
+        self.assertEqual(image["modified"],first.stat().st_mtime_ns//1_000_000)
+
     def test_sources_and_directories(self):
         self.path("source/测试/白桦/原画.png")
-        self.path("Reference/测试/白桦/参考.png", PNG+b"ref")
+        self.path("source/测试/白桦/作者参考.png", PNG+b"ref")
         self.path("experiments/测试/白桦/v0.0.3/图 1.png", PNG+b"preview")
         self.path("experiments/测试/白桦/v0.0.3/未选.png", PNG+b"unused")
         self.path("themes/测试/白桦/assets/运行图.png", PNG+b"asset")
@@ -140,7 +184,7 @@ class WorksTests(unittest.TestCase):
         (self.folder / "README.md").write_text("[展开](../../../experiments/测试/白桦/v0.0.3/图%201.png)\n"
             "[禁止](../../../Archive/私有.png)\n[网址](https://example.com/a.png)", encoding="utf8")
         album = self.lib.request("album", dict(key=NAME))
-        self.assertEqual([i["category"] for i in album["images"]], ["过程","原稿","参考"])
+        self.assertEqual([i["category"] for i in album["images"]], ["过程","原稿","原稿"])
         first = album["images"][0]
         self.assertEqual(first["version"], "0.0.3")
         self.assertEqual(self.lib.preview(NAME), first["url"])
@@ -216,6 +260,12 @@ class WorksTests(unittest.TestCase):
         self.assertEqual(self.lib.items[NAME]["project"]["packages"][0]["version"], "1.0.0")
         self.assertTrue(self.lib.preview(NAME).startswith("data:image/png;"))
         self.assertFalse(self.store.exists())
+        cover = self.lib.request("photoIndex", dict(key=NAME))["images"][0]
+        self.assertTrue(self.lib.request("favoritePhoto", dict(cover, favorite=True)))
+        self.assertTrue(self.lib.request("photoIndex", {})["images"][0]["favorite"])
+        with patch("manager.recycle") as send, self.assertRaises(ValueError):
+            self.lib.request("recyclePhoto", cover)
+        send.assert_not_called()
 
     def test_dist_only_uses_highest_package_without_sibling_files(self):
         from theme_actions import project_source
@@ -248,6 +298,59 @@ class WorksTests(unittest.TestCase):
         self.assertTrue(any("配置项一致" in value for value in changes))
         self.assertIn("【仅安装版】 assets/11.png",changes)
         self.assertIn("【仅工程】 assets/20.png",changes)
+
+    def test_photo_index_excludes_case_material(self):
+        self.path("source/测试/白桦/关联.png", PNG + b"owned")
+        self.path("themes/独立示例图片/技法/水彩.png", PNG + b"free")
+        full = self.lib.request("photoIndex", {})
+        by_path = {i["path"]: i for i in full["images"]}
+        self.assertIn("source/测试/白桦/关联.png", by_path)
+        self.assertNotIn("themes/独立示例图片/技法/水彩.png", by_path)
+        self.assertEqual(by_path["source/测试/白桦/关联.png"]["owner"], NAME)
+        self.assertEqual(len(by_path), len(full["images"]))
+        own = self.lib.request("photoIndex", dict(key=NAME))
+        own_paths = {i["path"] for i in own["images"]}
+        self.assertIn("source/测试/白桦/关联.png", own_paths)
+        self.assertNotIn("themes/独立示例图片/技法/水彩.png", own_paths)
+
+    def test_changelog_heading_and_summary(self):
+        log = self.folder / "CHANGELOG.md"
+        log.write_text(
+            "## v1.0.2 · 2026-11-28 · 调整颜色\n"
+            "- 试包 SHA-256 为 " + "a"*64 + "。\n"
+            "- **选中项**改用浅青色。与 2026-10-30 的配色对照。\n"
+            "## 0.19 · 暗色 · 2026 年 12 月 5 日\n- [预览图](test.png)\n- 统一暗色边缘。\n"
+            "## 1.0.0 · 2026-11-30\n- MD5 校验值已更新。\n"
+            "## 2026-12-12 · 试打沿革\n试打已完成。\n"
+            "## 0.1.0 初稿\n", encoding="utf8")
+        rows = works.parse_changelog(log)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0], dict(version="1.0.2", title="调整颜色", date="2026-11-28",
+                                       summary="选中项改用浅青色。"))
+        self.assertEqual(rows[1], dict(version="0.19", title="暗色", date="2026年12月5日",
+                                       summary="统一暗色边缘。"))
+        self.assertEqual(rows[2]["title"], "")
+        self.assertEqual(rows[2]["summary"], "")
+        self.assertEqual(rows[3]["version"], "")
+        self.assertEqual(rows[3]["title"], "试打沿革")
+
+    def test_parse_changelog_extracts_versions_and_summaries(self):
+        log = self.folder / "CHANGELOG.md"
+        log.write_text(
+            "# 变更记录\n\n"
+            "## 1.0.2 调整留白（正式发行）\n\n"
+            "2026 年 12 月 10 日。调整上下边距至 12px。[预览](previews/1.0.2.png)\n\n"
+            "## 1.0.1 纸上流星\n\n"
+            "2026-12-08 替换翻页箭头为流星图标。\n",
+            encoding="utf8",
+        )
+        album = self.lib.request("album", dict(key=NAME))
+        self.assertEqual(len(album["timeline"]), 2)
+        self.assertEqual(album["timeline"][0]["version"], "1.0.2")
+        self.assertEqual(album["timeline"][0]["title"], "调整留白（正式发行）")
+        self.assertEqual(album["timeline"][0]["date"], "2026年12月10日")
+        self.assertIn("调整上下边距至 12px", album["timeline"][0]["summary"])
+        self.assertNotIn("previews/1.0.2.png", album["timeline"][0]["summary"])
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows 分层窗口")

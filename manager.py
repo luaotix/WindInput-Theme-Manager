@@ -16,6 +16,9 @@ from zipfile import BadZipFile, ZipFile
 
 from wind import Wind, PROJECT, PIPE, LOCAL, PROGRAM
 import works
+from workspace import Workspace, legacy, legacy_root, detect
+from recycle import recycle
+import project_meta
 import typography
 from examples import Examples
 from wtm_data import PROFILE, open_library
@@ -25,6 +28,17 @@ from group_phrase import GroupPhrase, SORTS, DEFAULTS
 
 ONE_COMMANDER = Path(LOCAL.get("fileManager") or "OneCommander.exe")
 ERRORS = (OSError, ValueError, RuntimeError, BadZipFile, subprocess.TimeoutExpired)
+MAIN_NAV = ["all", "openRoom", "allPhotos", "fav", "recent", "mine", "local", "shelf"]
+
+
+def validate_main_order(order):
+    if (not isinstance(order, list) or len(order) != len(MAIN_NAV)
+            or not all(key in order for key in MAIN_NAV)):
+        raise ValueError("左侧主菜单顺序无效。")
+    return order
+
+
+UI_THEMES = ("nord", "green")
 SHORTCUTS = dict(search="Ctrl+F", refresh="F5", rename="F2", room="Ctrl+T", settings="Ctrl+,")
 RESERVED_KEYS = ("Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Y", "Ctrl+Z", "Ctrl+Shift+Z",
                  "Ctrl+Shift+V", "Alt+F4", "Ctrl+W")
@@ -61,6 +75,8 @@ class Library:
         self.phrase = GroupPhrase(self)
         self.creator = self.get("creator", False) is True
         self.project = Path(self.get("workspace", str(PROJECT)) or PROJECT)
+        saved_dirs = self.get("workspaceDirs")
+        self._layout = Workspace(saved_dirs) if saved_dirs is not None else None
         self.author = self.get("author", LOCAL.get("author",""))
         self.font = self.get("font",typography.DEFAULT)
         if self.get("program") and type(wind) is Wind:
@@ -72,6 +88,7 @@ class Library:
         self.pending = None
         self.examples = Examples()
         self.media = {}
+        self.photo_paths = {}
         self.trial = None if preview else self.get("trial")
         self.trial_notice = ""
         self.room = TrialRoom(self)
@@ -98,17 +115,40 @@ class Library:
     def workspace(self):
         return self.get("workspace",str(PROJECT) if LOCAL.get("project") else "")
 
+    @property
+    def layout(self):
+        return self._layout if self._layout is not None else legacy(self.workspace())
+
+    def sidebar_settings(self):
+        prefs = self.get("sidebar", dict(width=0, collapsed=False))
+        return dict(width=prefs.get("narrowWidth", prefs["width"]), collapsed=prefs["collapsed"])
+
     def settings(self):
         opener = self.opener()
-        return dict(dataDir=str(self.profile), creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
+        theme = self.get("uiTheme")
+        layout = self.layout
+        roles = layout.roots.keys()
+        directories = layout.options.copy()
+        if self._layout is None and self.workspace():
+            # 旧数据库只记录了共同上级，不能把不存在的可选目录当作已选择。
+            for k, path in layout.roots.items():
+                if not path.is_dir():
+                    directories.pop(k,None)
+            roles = roles & directories.keys()
+        local = bool(roles & {"projects", "packages", "archive"})
+        pictures = local or "originals" in roles or any(k.startswith("extra") for k in roles)
+        return dict(uiTheme=theme if theme in UI_THEMES else UI_THEMES[0],
+                    directories=directories, folderLabels=layout.labels, hasProjects=local, hasPictures=pictures,
+                    dataDir=str(self.profile), creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
                     shortcuts=self.get("shortcuts", SHORTCUTS.copy()), shortcutDefaults=SHORTCUTS.copy(),
                     reservedKeys=RESERVED_KEYS,
                     phrase=self.get("phraseDefaults", DEFAULTS),
+                    mainOrder=self.get("nav.main", MAIN_NAV.copy()), mainDefaults=MAIN_NAV.copy(),
                     navigation={kind: self.get("nav."+kind, dict(sort="most", order=[], folded=False))
                                 for kind in ("authors", "series")},
-                    sidebar=self.get("sidebar",dict(width=0,collapsed=False)),opener=opener,
+                    sidebar=self.sidebar_settings(), paneWidth=self.get("paneWidth", 0), opener=opener,
                     program=self.get("program") or "", detected=str(getattr(self.wind,"program",PROGRAM)),
-                    tools=bool(self.creator and self.workspace() and LOCAL.get("tools") and self.project==PROJECT and
+                    tools=bool(self.creator and "projects" in roles and LOCAL.get("tools") and self.project==PROJECT and
                                (PROJECT/"tools"/"isolated_theme_test.py").is_file()),
                     preview=self.preview_mode, quantity=self.get("quantity",5),
                     fileManager=Path(opener).stem if opener and Path(opener).is_file() else "系统文件管理器")
@@ -122,6 +162,8 @@ class Library:
         author = args.get("author", self.author).strip()
         if len(author)>128:
             raise ValueError("制作者名字过长。")
+        if "uiTheme" in args and args["uiTheme"] not in UI_THEMES:
+            raise ValueError("请选择有效的管理器主题。")
         font = typography.validate(args.get("font",self.font))
         shortcuts = validate_shortcuts(args["shortcuts"]) if "shortcuts" in args else None
         opener = args.get("opener",self.opener()).strip().strip('"')
@@ -129,15 +171,17 @@ class Library:
             exe = Path(opener)
             if not exe.is_absolute() or exe.suffix.lower()!=".exe" or not exe.is_file():
                 raise ValueError("请选择已安装的文件管理器程序。")
-        raw = args.get("workspace",self.workspace()).strip()
-        if raw and not Path(raw).is_absolute():
-            raise ValueError("请选择完整的工程目录。")
-        project = Path(raw).resolve() if raw else PROJECT
-        if project.name.lower()=="themes" and not (project/"themes").is_dir():
-            project = project.parent
-        if creator and raw and (not (project/"themes").is_dir()
-                        or (project/"themes").resolve()!=project/"themes"):
-            raise ValueError("请选择包含 themes 子目录的工程根目录，或直接选择该 themes 目录。")
+        layout = self._layout
+        project, raw = self.project, self.workspace()
+        if "directories" in args:
+            layout = Workspace(args["directories"], validate=creator)
+            project = next(iter(layout.roots.values())).parent if layout.roots else PROJECT
+            raw = str(project) if layout.roots else ""
+        elif "workspace" in args:
+            # 兼容旧客户端发送的单路径请求。
+            raw = args["workspace"].strip()
+            project = legacy_root(raw, creator) if raw else PROJECT
+            layout = None
         program = args.get("program","").strip()
         if program and program!=self.get("program") and (not Path(program).is_absolute() or
                 Path(program).name.lower()!="wind_input.exe" or not Path(program).is_file()):
@@ -147,13 +191,22 @@ class Library:
         with self.db:
             self.put("creator",creator)
             self.put("workspace",str(project) if raw else "")
+            if layout is not None:
+                self.put("workspaceDirs",layout.options)
+            elif "workspace" in args:
+                self.db.execute("DELETE FROM prefs WHERE key='workspaceDirs'")
             self.put("program",program)
             self.put("quantity",count)
             self.put("author",author)
             self.put("opener",opener)
             self.put("font",font)
+            if "uiTheme" in args:
+                self.put("uiTheme", args["uiTheme"])
+            if "mainOrder" in args:
+                self.put("nav.main", validate_main_order(args["mainOrder"]))
             if shortcuts is not None:
                 self.put("shortcuts",shortcuts)
+        self._layout = layout
         self.creator, self.project, self.wind = creator, project, replacement
         self.author, self.font, self.wind.font = author, font, font
         return self.refresh()
@@ -188,10 +241,10 @@ class Library:
                 else:
                     self.observed(current)
         self.media.clear()
+        self.photo_paths.clear()
         if self.creator:
             if self.workspace() and getattr(self.wind, "pipe", None) == PIPE:
-                works.configure(self.project)
-                items = works.merge(items, self.wind, self.author)
+                items = works.merge(items, self.wind, self.author, self.layout)
             else:
                 works.identify(items, self.author)
         self.items = {item["id"]: item for item in items}
@@ -268,6 +321,20 @@ class Library:
     def installed(self, key):
         return key in self.items and self.items[key].get("installed", True)
 
+    def _launch_folder(self, path):
+        opener = self.opener()
+        app = Path(opener)
+        if not opener or not app.is_file():
+            os.startfile(path)
+            return True
+        if not app.is_absolute() or app.suffix.lower() != ".exe":
+            raise ValueError("文件管理器路径无效。")
+        params = ["-o", str(path), "-newtab"] if app.name.lower() == "onecommander.exe" else [str(path)]
+        subprocess.Popen([str(app), *params],
+                         cwd=app.parent, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+
     def media_for(self, key):
         if not self.creator:
             raise ValueError("请先启用制作模式。")
@@ -275,7 +342,7 @@ class Library:
             raise ValueError("作品已变化，请刷新。")
         if key not in self.media:
             if self.workspace():
-                self.media[key] = works.album(self.items[key])
+                self.media[key] = works.album(self.items[key], self.layout)
             else:
                 self.media[key] = (dict(images=[],folders=[],docs=[]),{},{},{})
         return self.media[key]
@@ -285,7 +352,7 @@ class Library:
             raise ValueError("无效的预览请求")
         if not self.installed(key):
             images = self.media_for(key)[0]["images"]
-            for category in ("预览", "过程", "参考", "原稿"):
+            for category in ("预览", "过程", "原稿"):
                 for entry in images:
                     if entry["category"] == category:
                         return entry["url"]
@@ -397,6 +464,47 @@ class Library:
             raise RuntimeError("清风未确认新主题已安装，请刷新列表核对。")
         return state
 
+    def picture_marks(self):
+        name = "pictureFavorites:" + os.path.normcase(str(self.project))
+        return name, set(self.get(name, []))
+
+    def manage_photo(self, op, args):
+        relative = args["path"]
+        token = args["id"]
+        entry = (relative, token)
+        if not self.workspace() or entry not in self.photo_paths:
+            raise ValueError("图片目录已变化，请刷新。")
+        name, marks = self.picture_marks()
+        if op == "recyclePhoto":
+            source = self.photo_paths[entry]
+            if not source:
+                raise ValueError("不能单独删除主题包内的封面。")
+            path = Path(source)
+            if (path != self.layout.resolve(relative)
+                    or path.resolve(strict=True) != path or not path.is_file()
+                    or path.suffix.lower() not in works.IMAGES | {".svg", ".bmp", ".ico"}):
+                raise ValueError("图片路径已变化，请刷新。")
+            stat = path.stat()
+            # 作品图和原稿目录分别使用自己的索引前缀。
+            owner = args.get("owner")
+            prefixes = [(owner, relative)]
+            role = self.layout.role(relative)
+            if role == "originals" or role.startswith("extra"):
+                prefixes.append((role, relative.split("/", 1)[1]))
+            if not any(hashlib.sha256(f"{prefix}:{rel}:{stat.st_mtime_ns}:{stat.st_size}".encode()).hexdigest()
+                       == token for prefix, rel in prefixes):
+                raise ValueError("图片已更改，请刷新后重新选择。")
+            recycle(path)
+            self.media.clear()
+            self.photo_paths = {k:v for k,v in self.photo_paths.items() if v != source}
+        if op == "favoritePhoto" and args.get("favorite") is True:
+            marks.add(relative)
+        else:
+            marks.discard(relative)
+        with self.db:
+            self.put(name, sorted(marks))
+        return relative in marks
+
     def request(self, op, args):
         key = args.get("key")
         if self.preview_mode:
@@ -411,6 +519,8 @@ class Library:
             if (op not in ("refresh", "cancelExamples", "native", "preview", "album", "fonts")
                     and (self.room.original or self.get(JOURNAL))):
                 raise ValueError("请先退出试打室或刷新以恢复试打设置。")
+        if op == "detectDirectories":
+            return detect(args["root"], self.layout)
         if op == "sortGroup":
             return self.sort_group(**args)
         if op == "preparePhrase":
@@ -429,6 +539,10 @@ class Library:
         if op == "navigation":
             section, sort = args.get("section"), args.get("sort")
             order, folded = args.get("order"), args.get("folded")
+            if section == "main":
+                with self.db:
+                    self.put("nav.main", validate_main_order(order))
+                return True
             if (section not in ("authors", "series") or sort not in ("most","least","recent","oldest","manual")
                     or not isinstance(folded, bool) or not isinstance(order, list)
                     or not all(isinstance(key, str) and key.startswith("a:" if section=="authors" else "s:")
@@ -437,16 +551,27 @@ class Library:
             with self.db:
                 self.put("nav."+section, dict(sort=sort, order=order, folded=folded))
             return True
+        if op == "paneWidth":
+            width = args.get("width")
+            if type(width) is not int or (width != 0 and not 264 <= width <= 760):
+                raise ValueError("无效的详情栏宽度。")
+            with self.db:
+                self.put("paneWidth", width)
+            return True
         if op == "sidebar":
             width, collapsed = args["width"], args["collapsed"]
-            if type(width) is not int or (width!=0 and not 156<=width<=360) or type(collapsed) is not bool:
+            if type(width) is not int or (width!=0 and not 88<=width<=360) or type(collapsed) is not bool:
                 raise ValueError("无效的侧栏宽度。")
+            # 0.5.0 与预览版共用个人库，给旧版保留它能够显示的最小宽度。
+            prefs = dict(width=width, collapsed=collapsed)
+            if 0 < width < 156:
+                prefs.update(width=156, narrowWidth=width)
             with self.db:
-                self.put("sidebar",dict(width=width,collapsed=collapsed))
+                self.put("sidebar", prefs)
             return True
         if op == "settings":
             return self.configure(args)
-        if not self.creator and op in ("album","photoIndex","compare","record","project","folder","addImages","keepImage"):
+        if not self.creator and op in ("album","photoIndex","favoritePhoto","recyclePhoto","compare","record","project","folder","addImages","keepImage"):
             raise ValueError("请先启用制作模式。")
         if self.preview_mode and op == "apply" and args.get("intent")!="pane":
             raise ValueError("WTM 仅允许通过详情面板的使用按钮切换主题。")
@@ -460,24 +585,78 @@ class Library:
                 raise ValueError("预览参数无效。")
             image = self.wind.render(key, layout, style, count)
             return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+        if op in ("projectMeta","saveProjectMeta","sourceIndex"):
+            if not self.creator or not self.workspace():
+                raise ValueError("请先在制作模式下选择工程根目录。")
+            if op == "sourceIndex":
+                return works.source_index(self.layout,self.items)
+            if key not in self.items:
+                raise ValueError("找不到当前工程，请刷新。")
+            if op == "projectMeta":
+                return project_meta.read(self.layout,self.items[key])[2]
+            return project_meta.save(self.profile,self.layout,self.items[key],args["revision"],
+                                     args["description"],args["tags"])
         if op == "album":
             return self.media_for(key)[0]
+        if op in ("favoritePhoto", "recyclePhoto"):
+            return self.manage_photo(op, args)
         if op == "photoIndex":
-            result, skipped = [], []
-            for item in self.items.values():
+            result, skipped, files, paths = [], [], {}, set()
+            if not self.workspace():
+                return dict(images=[], skipped=[], files={})
+            if key is not None and key not in self.items:
+                raise ValueError("当前作品已移除，请刷新。")
+            entries = [self.items[key]] if key else self.items.values()
+            for item in entries:
+                owner = item["id"]
                 try:
-                    for entry in self.media_for(item["id"])[0]["images"]:
-                        result.append(dict(entry, owner=item["id"]))
+                    if args.get("reload"):
+                        self.media.pop(owner,None)
+                    album, registered, _, _ = self.media_for(owner)
+                    files.update(registered)
+                    for entry in album["images"]:
+                        path = entry["path"].casefold()
+                        if path not in paths:
+                            result.append(dict(entry, owner=owner))
+                            paths.add(path)
                 except (OSError, ValueError, RuntimeError):
-                    skipped.append(item["id"])
-            return dict(images=result, skipped=skipped)
+                    skipped.append(owner)
+            # 图集已有的原稿保留主题、版本、标题。另收录未关联作品及同内容不同路径的源文件。
+            layout = self.layout
+            for role, root in layout.roots.items():
+                if role!="originals" and (key or not role.startswith("extra")):
+                    continue
+                if not root.is_dir() or root.resolve()!=root or layout.ignored(root):
+                    continue
+                try:
+                    assets = (works.source_index(layout, self.items, key) if role=="originals" else
+                              works._walk_assets(root, {}, "图片", role, layout=layout))
+                    if assets["skipped"]:
+                        skipped.append(role)
+                    for image in assets["images"]:
+                        if key and image["owner"] != key:
+                            continue
+                        path = layout.relative(root / image["path"])
+                        if path.casefold() in paths:
+                            continue
+                        result.append(dict(image, path=path, category="原稿" if role=="originals" else "图片",
+                                           saved=False, version=""))
+                        files[image["id"]] = assets["files"][image["id"]]
+                        paths.add(path.casefold())
+                except (OSError, ValueError, RuntimeError):
+                    skipped.append(role)
+            _, marks = self.picture_marks()
+            for image in result:
+                self.photo_paths[image["path"], image["id"]] = files.get(image["id"])
+                image["favorite"] = image["path"] in marks
+            return dict(images=result, skipped=skipped, files=files, managePhotos=True)
         if op == "compare":
             if not self.current or not self.installed(key):
                 raise ValueError("请先连接清风。")
-            return works.compare(self.items[key], self.wind.user)
+            return works.compare(self.items[key], self.wind.user, self.layout)
         if op == "record":
             file = self.media_for(key)[3].get(args["name"])
-            if not file or not works.safe_file(file, self.project / self.items[key]["project"]["path"]):
+            if not file or not works.safe_file(file, self.layout.resolve(self.items[key]["project"]["path"])):
                 raise ValueError("没有找到这份记录。")
             return file.read_text("utf-8-sig", errors="replace")
         if op in ("addImages", "keepImage"):
@@ -485,7 +664,7 @@ class Library:
                 raise ValueError("请先选择作品并退出试打。")
             item = self.items[key]
             project = item.get("project")
-            works.preview_folder(key, project)
+            works.preview_folder(key, project, self.layout)
             version = project["version"]
             if op == "keepImage":
                 album, files, _, _ = self.media_for(key)
@@ -504,8 +683,8 @@ class Library:
             saved, failed = [], []
             for file in paths:
                 try:
-                    dest = works.preserve(key, version, category, Path(file), project)
-                    saved.append(dest.relative_to(self.project).as_posix())
+                    dest = works.preserve(key, version, category, Path(file), project, self.layout)
+                    saved.append(self.layout.relative(dest))
                 except (ValueError, OSError) as e:
                     failed.append(str(e))
             self.media.pop(key, None)
@@ -516,29 +695,18 @@ class Library:
                 project = self.items.get(key, {}).get("project")
                 if key not in self.items or not project:
                     raise ValueError("未找到对应工程。")
-                path = (self.project / project["path"]).resolve()
+                path = self.layout.resolve(project["path"])
                 if project.get("packageOnly"):
-                    if not path.is_file() or path.parent != self.project / "dist":
+                    if not path.is_file() or self.layout.role(project["path"])!="packages":
                         raise ValueError("工程包已移动，请刷新。")
                     path = path.parent
-                elif not path.is_dir() or not any(path.is_relative_to(self.project / name) for name in ("themes", "shelved")):
+                elif not path.is_dir() or self.layout.role(project["path"]) not in ("projects","archive"):
                     raise ValueError("工程路径无效。")
             else:
                 path = self.media_for(key)[2].get(args["name"])
-                if not path or not path.is_dir() or path.resolve() != path or not path.is_relative_to(self.project):
+                if not path or not path.is_dir() or path.resolve() != path or not self.layout.contains(path):
                     raise ValueError("该目录已移动，请刷新。")
-            opener = self.opener()
-            app = Path(opener)
-            if not opener or not app.is_file():
-                os.startfile(path)
-                return True
-            if not app.is_absolute() or app.suffix.lower()!=".exe":
-                raise ValueError("文件管理器路径无效。")
-            params = ["-o",str(path),"-newtab"] if app.name.lower()=="onecommander.exe" else [str(path)]
-            subprocess.Popen([str(app), *params],
-                             cwd=app.parent, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True
+            return self._launch_folder(path)
         if op == "trial":
             self.examples.cancel()
             return self.try_theme(**args)
@@ -616,8 +784,12 @@ def _protocol(library):
             reply["data"] = library.request(msg["op"], msg.get("args", {}))
             if msg["op"] in ("refresh", "settings"):
                 write({"clearGallery": True})
-            if msg["op"] == "photoIndex":
-                write({"galleryFiles": {k: v for group in library.media.values() for k, v in group[1].items()}})
+            if msg["op"] in ("sourceIndex","photoIndex"):
+                files = reply["data"].pop("files")
+                # 分批登记图片，避免大目录触及宿主单条 JSON 消息大小限制。
+                entries = list(files.items())
+                for start in range(0,len(entries),256):
+                    write({"galleryFiles": dict(entries[start:start+256])})
             if msg["op"] in ("album", "preview"):
                 key = msg["args"]["key"]
                 if key in library.media:

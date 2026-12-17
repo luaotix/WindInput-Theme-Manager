@@ -6,12 +6,13 @@ function syncMode(s){
   creator=s.creator;preview=s.preview;
   document.body.classList.toggle('reader',!creator);
   document.body.classList.toggle('previewBuild',preview);
-  const version='{{WTM_VERSION}}';
-  $('.brand small').textContent=(creator?'制作模式':'浏览模式')+' · '+(version.endsWith('-preview')?'Preview':version);
-  initSidebar(s.sidebar);
+  $('#brandMode').textContent=creator?'制作模式':'浏览模式';
+  $('.brand').title='{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}}) · {{WTM_VERSION}}';
+  initSidebar(s.sidebar,s.paneWidth);
+  if(settingsPane.hidden)applyUiTheme(s.uiTheme);
   styleText(document.documentElement,s.font);
   $('#stage').hidden=!creator;
-  $('#worksPanel').hidden=!creator||!s.workspace;
+  $('#worksPanel').hidden=!creator||!hasLocal(s);
   $('#settings').disabled=!!data.trial;
   if(!creator){
     if(['mine','local','shelf'].includes(scope)||scope.startsWith('s:'))scope='all';
@@ -38,7 +39,7 @@ function stepTheme(direction){
   let i=rows.findIndex(t=>t.id===selected);
   i=(i+direction+rows.length)%rows.length;
   const item=rows[i];
-  if(big.open&&view==='names')selected=item.id;
+  if(big.open&&view==='names'){remember();selected=item.id;}
   else details(item);
   const target=$$('#gallery [data-key]').find(a=>a.dataset.key===item.id);
   (target?.closest('.nameRow')||target)?.scrollIntoView({block:'nearest'});
@@ -103,7 +104,7 @@ function renderStage(){
 function openStage(){
   if(data.trial||!selected||big.open)return;
   if(contrast){contrast=false;drawPane(true);}
-  big.showModal();renderStage();
+  remember();big.showModal();renderStage();
 }
 $('#stageQuantity').innerHTML=countOptions;
 function redrawStage(){
@@ -147,7 +148,7 @@ big.onclose=()=>{
 };
 big.onclick=e=>{if(e.target===big)big.close();};
 function previewState(){
-  if(!room.hidden||roomPending)return null;
+  if(!room.hidden||roomPending||metaDrafts.size)return null;
   if(!initialized||busy||modal.open||big.open||!settingsPane.hidden||data.trial||!albumView.hidden||navDrag||groupDrag||$('#groupDraft'))return null;
   return {selected,scope,paneOpen,layout,style,sort:sort.value,stage:stage.value,quantity:quantity.value,
           tags:[...tags],q:q.value,scroll:$('#scroll').scrollTop,right:$('#paneBody').scrollTop};
