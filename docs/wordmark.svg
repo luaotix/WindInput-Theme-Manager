@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="32" viewBox="0 0 540 32">
+  <style>
+    text { fill: #176e64 }
+    @media (prefers-color-scheme: dark) { text { fill: #85d9c7 } }
+  </style>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#248e81" stroke-width="2" d="M5 20C35 -3 68 37 103 12M437 20C472 -5 505 35 535 12"/>
+    <path stroke="#69baa5" stroke-width="1.5" d="M21 23C49 12 67 37 94 22M446 10C473 -5 491 20 519 9"/>
+    <path stroke="#eab35e" stroke-width="2" d="M63 10Q85 16 96 7M444 25Q455 16 477 22"/>
+  </g>
+  <text x="270" y="22" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="17" font-weight="600" letter-spacing="1">WTM · WindInput Theme Manager</text>
+</svg>
