@@ -24,9 +24,9 @@
 
 在主题库里并排比较配色，勾选「浅色」和「动态」，就能筛出同时满足两项的主题。双击放大，用左右键逐款翻看，切换横竖排，细看字距和选中效果。还拿不准，就去试打室，用同一段话试几款。
 
-<img src="docs/stage.png" alt="Nord 界面的大图浏览，深色背景下展示 Rosé Pine·烟晶的八个候选字">
+<img src="docs/stage.png" alt="Nord 界面的大图浏览，深色背景下展示 Rosé Pine·浮光的八个候选字">
 
-<p align="center"><sub>Nord　/　大图浏览　·　Rosé Pine·烟晶</sub></p>
+<p align="center"><sub>Nord　/　大图浏览　·　Rosé Pine·浮光</sub></p>
 
 <h2>收藏与制作</h2>
 
