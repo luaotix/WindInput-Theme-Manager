@@ -1,0 +1,598 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Wtm.Core;
+
+/// <summary>
+/// Port of theme_actions.py. Builds confirmation plans and executes install, overwrite,
+/// backup, and uninstall operations with SHA-256 verification before destructive steps.
+/// </summary>
+public sealed class ThemeActions
+{
+    private static readonly Regex SafeVerRegex = new(@"[^0-9a-zA-Z.+_-]", RegexOptions.Compiled);
+
+    private sealed record ReplacementState(string Folder, Dictionary<string, byte[]> Files, string Version)
+    {
+        public bool Matches(ReplacementState other)
+        {
+            if (!string.Equals(Folder, other.Folder, StringComparison.OrdinalIgnoreCase)) return false;
+            if (Version != other.Version || Files.Count != other.Files.Count) return false;
+            foreach (var kv in Files)
+            {
+                if (!other.Files.TryGetValue(kv.Key, out var ob) || !PathUtil.BytesEqual(kv.Value, ob))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    private sealed record Job(string Key, string? Source, byte[]? Stamp, ReplacementState? Previous);
+
+    private readonly Manager _lib;
+    private readonly Dictionary<string, Job> _jobs = new(StringComparer.Ordinal);
+    private string _action = "";
+    private WindClient? _wind;
+    private string? _folder;
+
+    public ThemeActions(Manager lib) => _lib = lib;
+
+    public void Clear() => _jobs.Clear();
+
+    private void Guard()
+    {
+        if (_lib.Room.Original != null || _lib.GetPref("trial") != null)
+            throw new InvalidOperationException("请先退出临时试打。");
+    }
+
+    public static (string Name, string Version) PackageMeta(string path)
+    {
+        if (!File.Exists(path) || !path.EndsWith(".wtheme", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("请选择 .wtheme 文件。");
+        using var zip = ZipFile.OpenRead(path);
+        var matches = zip.Entries.Where(e => e.FullName == "theme.toml").ToList();
+        if (matches.Count != 1 || matches[0].Length > 4L * 1024 * 1024)
+            throw new InvalidDataException("主题配置缺失、重复或过大。");
+        using var s = matches[0].Open();
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(ms.ToArray()));
+        var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("主题配置格式无效。");
+        var name = TomlMini.GetString(meta, "name");
+        if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("缺少主题名。");
+        var version = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
+        return (name!, version);
+    }
+
+    private static IEnumerable<string> AssetPaths(object? value)
+    {
+        if (value is Dictionary<string, object?> dict)
+        {
+            foreach (var v in dict.Values)
+                foreach (var p in AssetPaths(v)) yield return p;
+        }
+        else if (value is List<object?> list)
+        {
+            foreach (var item in list)
+                foreach (var p in AssetPaths(item)) yield return p;
+        }
+        else if (value is string s && s.StartsWith("assets/", StringComparison.Ordinal))
+        {
+            foreach (var part in s.Split('/')) PathUtil.SafePart(part);
+            yield return s;
+        }
+    }
+
+    public static void BuildProject(string folder, string targetZip)
+    {
+        var raw = File.ReadAllBytes(Path.Combine(folder, "theme.toml"));
+        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
+        var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
+
+        var manifest = new StringBuilder("[package]\nformat_version = 1\nkind = \"theme\"\n");
+        foreach (var field in new[] { "name", "author", "version" })
+        {
+            var val = meta.TryGetValue(field, out var v) ? v?.ToString() ?? "" : "";
+            manifest.Append(field).Append(" = ").Append(TomlMini.FormatString(val)).Append('\n');
+        }
+
+        var refs = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var kv in config)
+        {
+            if (kv.Key == "meta") continue;
+            foreach (var p in AssetPaths(kv.Value)) refs.Add(p);
+        }
+        if (File.Exists(Path.Combine(folder, "preview.png"))) refs.Add("preview.png");
+
+        using var zip = ZipFile.Open(targetZip, ZipArchiveMode.Create);
+        WriteEntry(zip, "package.toml", new UTF8Encoding(false).GetBytes(manifest.ToString()));
+        WriteEntry(zip, "theme.toml", raw);
+        foreach (var r in refs.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            var file = Path.Combine(folder, r.Replace('/', '\\'));
+            if (!File.Exists(file) || !PathUtil.IsDirectPath(file) || !PathUtil.IsRelativeTo(file, folder))
+                throw new InvalidDataException($"素材缺失或路径无效：{r}");
+            zip.CreateEntryFromFile(file, r, CompressionLevel.Optimal);
+        }
+    }
+
+    private static void WriteEntry(ZipArchive zip, string name, byte[] data)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var s = entry.Open();
+        s.Write(data, 0, data.Length);
+    }
+
+    private string ProjectSource(Dictionary<string, object?> item)
+    {
+        var pr = item.TryGetValue("project", out var po) ? po as Dictionary<string, object?> : null;
+        if (!_lib.Creator || string.IsNullOrEmpty(_lib.WorkspacePath()) || pr == null)
+            throw new InvalidOperationException("没有可用的主题工程，请从文件导入。");
+        var targetVer = pr.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
+        if (pr.TryGetValue("packages", out var pkObj) && pkObj is List<Dictionary<string, object?>> list)
+        {
+            var pkg = list.FirstOrDefault(p => p["version"]?.ToString() == targetVer);
+            if (pkg != null)
+            {
+                bool shelved = pr.TryGetValue("shelved", out var sh) && sh is true;
+                var path = _lib.Layout.Resolve(pkg["path"]!.ToString()!, shelved ? "archive" : "packages");
+                if (PackageMeta(path) != (item["id"]!.ToString()!, targetVer))
+                    throw new InvalidOperationException("留存包与主题或版号不符，请刷新。");
+                return path;
+            }
+        }
+        return Works.ProjectFolder(item["id"]!.ToString()!, pr, _lib.Layout);
+    }
+
+    private static string ExportStem(string key,string version) =>
+        key + (version.Length > 0 ? "-v" + SafeVerRegex.Replace(version, "_") : "");
+
+    internal static bool MatchesExportName(string path,string key,string version)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        var stem = ExportStem(key,version);
+        return name == stem || (name.StartsWith(stem,StringComparison.Ordinal) &&
+            Regex.IsMatch(name.Substring(stem.Length),@"\A \([0-9]+\)\z"));
+    }
+
+    private static string ExportOne(WindClient wind, string key, string folder, bool removal = false)
+    {
+        PathUtil.SafePart(key);
+        var tempDir = Path.Combine(folder, $".wtm-exp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var path = Path.Combine(tempDir, "export.wtheme");
+            wind.Cli("theme", "export", key, path);
+            var (_, version) = PackageMeta(path);
+            VerifyZipIntegrity(path);
+            if (removal) wind.Cli("theme", "preview", path);
+            var stem = ExportStem(key,version);
+            var dest = Path.Combine(folder, stem + ".wtheme");
+            int i = 1;
+            while (File.Exists(dest))
+            {
+                i++;
+                dest = Path.Combine(folder, $"{stem} ({i}).wtheme");
+            }
+            File.Move(path, dest);
+            return dest;
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static readonly uint[] Crc32Table = BuildCrc32Table();
+
+    private static uint[] BuildCrc32Table()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int j = 0; j < 8; j++)
+                c = (c & 1) != 0 ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            table[i] = c;
+        }
+        return table;
+    }
+
+    private static List<(string Name, uint Crc32)> ReadCentralDirectoryCrcs(string zipPath)
+    {
+        using var fs = File.Open(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        long len = fs.Length;
+        if (len < 22) throw new InvalidDataException("导出包校验失败：不是有效的 ZIP 文件。");
+
+        int searchLen = (int)Math.Min(len, 65557);
+        var tail = new byte[searchLen];
+        fs.Position = len - searchLen;
+        int read = fs.Read(tail, 0, searchLen);
+        int eocdIdx = -1;
+        for (int i = read - 22; i >= 0; i--)
+        {
+            if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06
+                && i + 22 + BitConverter.ToUInt16(tail, i + 20) == read)
+            {
+                eocdIdx = i;
+                break;
+            }
+        }
+        if (eocdIdx < 0) throw new InvalidDataException("导出包校验失败：缺少 ZIP 目录结尾。");
+
+        ulong totalEntries = BitConverter.ToUInt16(tail, eocdIdx + 10);
+        ulong cdOffset = BitConverter.ToUInt32(tail, eocdIdx + 16);
+        long eocdFilePos = len - searchLen + eocdIdx;
+
+        if (totalEntries == 0xFFFF || cdOffset == 0xFFFFFFFF)
+        {
+            if (eocdFilePos < 20) throw new InvalidDataException("导出包校验失败：ZIP64 定位器无效。");
+            var loc = new byte[20];
+            fs.Position = eocdFilePos - 20;
+            if (fs.Read(loc, 0, 20) != 20 || BitConverter.ToUInt32(loc, 0) != 0x07064b50u)
+                throw new InvalidDataException("导出包校验失败：缺少 ZIP64 定位器。");
+            long z64Pos = (long)BitConverter.ToUInt64(loc, 8);
+            var z64 = new byte[56];
+            fs.Position = z64Pos;
+            if (fs.Read(z64, 0, 56) != 56 || BitConverter.ToUInt32(z64, 0) != 0x06064b50u)
+                throw new InvalidDataException("导出包校验失败：ZIP64 目录无效。");
+            totalEntries = BitConverter.ToUInt64(z64, 32);
+            cdOffset = BitConverter.ToUInt64(z64, 48);
+        }
+
+        fs.Position = (long)cdOffset;
+        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
+        var result = new List<(string Name, uint Crc32)>((int)Math.Min(totalEntries, 100000UL));
+        for (ulong i = 0; i < totalEntries; i++)
+        {
+            uint sig = br.ReadUInt32();
+            if (sig != 0x02014b50u) throw new InvalidDataException("导出包校验失败：ZIP 目录项无效。");
+            br.ReadUInt16(); // version made by
+            br.ReadUInt16(); // version needed
+            ushort flags = br.ReadUInt16();
+            br.ReadUInt16(); // compression
+            br.ReadUInt16(); // mod time
+            br.ReadUInt16(); // mod date
+            uint crc = br.ReadUInt32();
+            br.ReadUInt32(); // compressed size
+            br.ReadUInt32(); // uncompressed size
+            ushort nameLen = br.ReadUInt16();
+            ushort extraLen = br.ReadUInt16();
+            ushort commentLen = br.ReadUInt16();
+            br.ReadUInt16(); // disk start
+            br.ReadUInt16(); // internal attrs
+            br.ReadUInt32(); // external attrs
+            br.ReadUInt32(); // local header offset
+            var nameBytes = br.ReadBytes(nameLen);
+            var enc = (flags & 0x0800) != 0 ? Encoding.UTF8 : Encoding.Default;
+            var name = enc.GetString(nameBytes);
+            fs.Position += extraLen + commentLen;
+            result.Add((name, crc));
+        }
+        return result;
+    }
+
+    public static void VerifyZipIntegrity(string zipPath)
+    {
+        var expected = ReadCentralDirectoryCrcs(zipPath);
+        using var zip = ZipFile.OpenRead(zipPath);
+        if (zip.Entries.Count != expected.Count)
+            throw new InvalidDataException("导出包校验失败：ZIP 目录项数量不一致。");
+        var buf = new byte[65536];
+        for (int i = 0; i < zip.Entries.Count; i++)
+        {
+            var entry = zip.Entries[i];
+            var (cdName, expectedCrc) = expected[i];
+            if (entry.FullName != cdName)
+                throw new InvalidDataException($"导出包校验失败：ZIP 目录项不匹配 ({entry.FullName})。");
+            uint crc = 0xFFFFFFFFu;
+            using var s = entry.Open();
+            int n;
+            while ((n = s.Read(buf, 0, buf.Length)) > 0)
+            {
+                for (int b = 0; b < n; b++)
+                    crc = Crc32Table[(crc ^ buf[b]) & 0xFF] ^ (crc >> 8);
+            }
+            uint actualCrc = ~crc;
+            if (actualCrc != expectedCrc)
+                throw new InvalidDataException($"导出包校验失败：文件已损坏 ({entry.FullName})。");
+        }
+    }
+
+    private static string InstalledFolder(Dictionary<string, object?> row)
+    {
+        var dir = Json.GetString(row, "dir") ?? "";
+        var name = Json.GetString(row, "name") ?? "";
+        if (!PathUtil.IsAbsolute(dir)
+            || PathUtil.FileName(dir) != name
+            || !PathUtil.IsDirectPath(dir)
+            || !File.Exists(Path.Combine(dir, "theme.toml")))
+            throw new InvalidOperationException("清风未确认安装目录，已保留主题。");
+        return PathUtil.TrimEndSep(dir);
+    }
+
+    private static ReplacementState GetReplacementState(WindClient wind, string key)
+    {
+        var row = wind.InstalledInfo(key);
+        if (row == null || Json.GetBool(row, "builtin") != false || Json.GetString(row, "name") != key)
+            throw new InvalidOperationException("无法确认用户主题，不能覆盖。");
+        var folder = InstalledFolder(row);
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            if (!PathUtil.IsDirectPath(file))
+                throw new InvalidOperationException("安装目录含重定向，不能覆盖。");
+            files[PathUtil.RelativePath(folder, file)] = PathUtil.Sha256File(file);
+        }
+        var config = TomlMini.Parse(PathUtil.ReadUtf8Lenient(Path.Combine(folder, "theme.toml")));
+        var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
+        if (TomlMini.GetString(meta, "name") != key)
+            throw new InvalidOperationException("主题名与安装 ID 不符，保留原版。");
+        var ver = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
+        return new ReplacementState(folder, files, ver);
+    }
+
+    private static void VerifyInstalled(Dictionary<string, object?> row, string backupZip)
+    {
+        var folder = InstalledFolder(row);
+        using var zip = ZipFile.OpenRead(backupZip);
+        var entries = zip.Entries.ToDictionary(e => e.FullName, StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            var rel = PathUtil.RelativePath(folder, file);
+            if (!PathUtil.IsDirectPath(file))
+                throw new InvalidOperationException("安装目录含重定向，已保留主题。");
+            if (entries.TryGetValue(rel, out var entry))
+            {
+                using var zs = entry.Open();
+                if (PathUtil.BytesEqual(PathUtil.Sha256Stream(zs), PathUtil.Sha256File(file)))
+                    continue;
+            }
+            throw new InvalidOperationException($"备份未完整包含 {rel}，已保留主题。");
+        }
+    }
+
+    private static void Check(string action, string key, Dictionary<string, Dictionary<string, object?>> rows, string current)
+    {
+        if (action == "install")
+        {
+            if (rows.Keys.Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("已安装，不覆盖。");
+            return;
+        }
+        if (!rows.TryGetValue(key, out var row))
+            throw new InvalidOperationException("未安装。");
+        if (action == "remove")
+        {
+            if (row["builtin"] is true) throw new InvalidOperationException("内置主题不能卸载。");
+            if (current == key) throw new InvalidOperationException("正在使用，请先换用其他主题。");
+        }
+    }
+
+    public Dictionary<string, object?> Plan(string action, List<string>? keys = null, List<string>? files = null, string? folder = null)
+    {
+        _jobs.Clear();
+        Guard();
+        bool hasFiles = files is { Count: > 0 };
+        bool hasKeys = keys is { Count: > 0 };
+        if (action is not ("install" or "remove" or "backup") || (hasFiles && (hasKeys || action != "install")))
+            throw new ArgumentException("无效的主题操作。");
+
+        _action = action;
+        _wind = _lib.Wind;
+        _folder = null;
+        if (action == "backup")
+        {
+            if (!PathUtil.IsAbsolute(folder) || !Directory.Exists(folder!))
+                throw new ArgumentException("请选择备份目录。");
+            _folder = PathUtil.TrimEndSep(folder!);
+        }
+        else if (action == "remove")
+        {
+            _folder = Path.Combine(_lib.Profile, "Backups", "Uninstalled", DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff"));
+        }
+
+        var (rows, current) = _wind.Listing();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<Dictionary<string, object?>>();
+        var skipped = new List<Dictionary<string, object?>>();
+
+        var requestedList = (hasFiles ? files! : (keys ?? new())).Distinct(StringComparer.Ordinal);
+        foreach (var requested in requestedList)
+        {
+            var label = hasFiles ? Path.GetFileName(requested) : requested;
+            try
+            {
+                string? source = null;
+                string key, version;
+                Dictionary<string, object?>? item = null;
+                if (hasFiles)
+                {
+                    source = requested;
+                    (key, version) = PackageMeta(source);
+                }
+                else
+                {
+                    if (!_lib.Items.TryGetValue(requested, out item))
+                        throw new InvalidOperationException("主题列表已变化，请刷新。");
+                    key = item["id"]!.ToString()!;
+                    version = item.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
+                    bool isInst = item.TryGetValue("installed", out var ins) && ins is true;
+                    if (action == "install" && isInst) throw new InvalidOperationException("已安装，不覆盖。");
+                    if (action != "install" && !isInst) throw new InvalidOperationException("未安装。");
+                }
+                if (!seen.Add(key)) throw new InvalidOperationException("已选择同名主题。");
+
+                ReplacementState? previous = null;
+                if (hasFiles && rows.TryGetValue(key, out var existingRow))
+                {
+                    if (existingRow["builtin"] is true) throw new InvalidOperationException("内置主题不能覆盖。");
+                    previous = GetReplacementState(_wind, key);
+                }
+                else
+                {
+                    Check(action, key, rows, current);
+                }
+                if (action == "install" && !hasFiles)
+                    source = ProjectSource(item!);
+
+                var token = GroupPhrase.RandomHex16();
+                byte[]? stamp = null;
+                if (source != null)
+                    stamp = PathUtil.Sha256File(File.Exists(source) ? source : Path.Combine(source, "theme.toml"));
+                _jobs[token] = new Job(key, source, stamp, previous);
+
+                var origin = source != null ? (Directory.Exists(source) ? "工程临时制包" : Path.GetFileName(source)) : "";
+                var entry = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["token"] = token,
+                    ["key"] = key,
+                    ["version"] = version,
+                    ["origin"] = origin
+                };
+                if (previous != null)
+                {
+                    _folder ??= Path.Combine(_lib.Profile, "Backups", "Overwritten", DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff"));
+                    entry["replace"] = true;
+                    entry["previous"] = previous.Version;
+                    entry["active"] = current == key;
+                }
+                entries.Add(entry);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                           or InvalidDataException or InvalidOperationException or TimeoutException)
+            {
+                skipped.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["key"] = label,
+                    ["error"] = ex.Message
+                });
+            }
+        }
+
+        return new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entries"] = entries,
+            ["skipped"] = skipped,
+            ["folder"] = _folder ?? ""
+        };
+    }
+
+    public string Execute(string token, bool overwrite = false)
+    {
+        if (!_jobs.TryGetValue(token, out var job) || !ReferenceEquals(_wind, _lib.Wind))
+            throw new InvalidOperationException("请重新确认主题清单。");
+        _jobs.Remove(token);
+        Guard();
+        var (rows, current) = _wind!.Listing();
+        if (job.Previous != null)
+        {
+            if (!overwrite) throw new InvalidOperationException("未确认覆盖，已保留原版。");
+            if (!rows.TryGetValue(job.Key, out var r) || r["builtin"] is true || !GetReplacementState(_wind, job.Key).Matches(job.Previous))
+                throw new InvalidOperationException("已安装的主题有变化，请重新确认。");
+        }
+        else
+        {
+            Check(_action, job.Key, rows, current);
+        }
+
+        if (_action == "install")
+        {
+            var tmp = Path.Combine(Path.GetTempPath(), $"wtm-inst-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                var pkg = Path.Combine(tmp, "install.wtheme");
+                byte[] actual;
+                if (Directory.Exists(job.Source!))
+                {
+                    if (!PathUtil.IsDirectPath(job.Source!) || !PathUtil.IsDirectPath(Path.Combine(job.Source!, "theme.toml")))
+                        throw new InvalidOperationException("工程路径已变化。");
+                    BuildProject(job.Source!, pkg);
+                    using var zip = ZipFile.OpenRead(pkg);
+                    using var s = zip.GetEntry("theme.toml")!.Open();
+                    actual = PathUtil.Sha256Stream(s);
+                }
+                else
+                {
+                    File.Copy(job.Source!, pkg, overwrite: true);
+                    actual = PathUtil.Sha256File(pkg);
+                }
+                if (job.Stamp == null || !PathUtil.BytesEqual(actual, job.Stamp) || PackageMeta(pkg).Name != job.Key)
+                    throw new InvalidOperationException("待安装内容已变化，请重新确认。");
+                _wind.Cli("theme", "preview", pkg);
+                if (job.Previous != null)
+                    return Replace(job.Key, pkg, job.Previous);
+                _wind.Cli("theme", "import", pkg);
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, recursive: true); } catch { }
+            }
+            var (after, _) = _wind.Listing();
+            if (!after.Any(kv => !rows.ContainsKey(kv.Key) && (kv.Key == job.Key || kv.Value["display_name"]?.ToString() == job.Key)))
+                throw new InvalidOperationException("清风未确认安装结果，请刷新。");
+            return "";
+        }
+
+        if (_action == "backup")
+            return ExportOne(_wind, job.Key, _folder!);
+
+        Directory.CreateDirectory(_folder!);
+        var backup = ExportOne(_wind, job.Key, _folder!, removal: true);
+        var info = _wind.InstalledInfo(job.Key);
+        if (info == null || Json.GetBool(info, "builtin") != false)
+            throw new InvalidOperationException("未能确认用户主题。");
+        VerifyInstalled(info, backup);
+        Guard();
+        var (r2, cur2) = _wind.Listing();
+        Check("remove", job.Key, r2, cur2);
+        _wind.RemoveTheme(job.Key);
+        if (_wind.Listing().Items.ContainsKey(job.Key))
+            throw new InvalidOperationException("清风列表中仍存在该主题，请刷新核对。");
+        return backup;
+    }
+
+    private string Replace(string key, string pkgPath, ReplacementState previous)
+    {
+        Directory.CreateDirectory(_folder!);
+        var backup = ExportOne(_wind!, key, _folder!, removal: true);
+        if (PackageMeta(backup).Name != key)
+            throw new InvalidOperationException("备份的主题 ID 不匹配，已取消覆盖。");
+        var info = _wind!.InstalledInfo(key);
+        if (info == null || Json.GetBool(info, "builtin") != false)
+            throw new InvalidOperationException("未能确认原版，已取消覆盖。");
+        VerifyInstalled(info, backup);
+        Guard();
+        if (!GetReplacementState(_wind, key).Matches(previous))
+            throw new InvalidOperationException("安装内容已变化，已取消覆盖。");
+        try
+        {
+            _wind.Cli("theme", "import", pkgPath, "--id", key, "--force");
+            var after = GetReplacementState(_wind, key);
+            using var zip = ZipFile.OpenRead(pkgPath);
+            var expected = zip.Entries
+                .Where(e => e.FullName == "theme.toml" || (e.FullName.StartsWith("assets/", StringComparison.Ordinal) && !e.FullName.EndsWith("/", StringComparison.Ordinal)))
+                .ToList();
+            if (!string.Equals(after.Folder, previous.Folder, StringComparison.OrdinalIgnoreCase)
+                || expected.Any(e => !after.Files.ContainsKey(e.FullName)))
+                throw new InvalidOperationException("主题文件不完整。");
+            foreach (var e in expected)
+            {
+                using var s = e.Open();
+                if (!PathUtil.BytesEqual(PathUtil.Sha256Stream(s), after.Files[e.FullName]))
+                    throw new InvalidOperationException("安装内容与主题包不一致。");
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"未能确认覆盖结果。{ex.Message} 原版备份在 {backup}", ex);
+        }
+        return "已覆盖，原版备份在 " + backup;
+    }
+}

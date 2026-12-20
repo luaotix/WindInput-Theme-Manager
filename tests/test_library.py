@@ -1,6 +1,7 @@
 from pathlib import Path
 import sqlite3
 import io
+import json
 from queue import Queue
 from threading import Event
 from unittest.mock import patch
@@ -9,9 +10,31 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from manager import Library, serve
+from manager import Library, serve, latest_release
 from examples import MODES
-from wind import parse_list, Wind, stage_of
+from wind import parse_list, Wind, stage_of, theme_name
+
+
+class SeriesNames(unittest.TestCase):
+    def test_series_and_title(self):
+        for label, author, series, title in [
+            ("fillyitm·格物·绿狮吞日", "fillyitm", "格物", "绿狮吞日"),
+            ("fillyitm·Palette·Gruvbox·交弦", "fillyitm", "Palette", "Gruvbox·交弦"),
+            ("fillyitm·游戏·星际·虫族", "fillyitm", "游戏", "星际·虫族"),
+            (" Alice · 幻彩 · 甲 · 乙 ", "alice", "幻彩", "甲 · 乙"),
+            ("Alice·雨天", " ALICE ", "", "雨天"),
+            ("木同古韵·缃叶", "木同的梦想", "木同古韵", "缃叶"),
+            ("清风·蓝", "清风输入法", "清风", "蓝"),
+            ("山水·烟波", "", "山水", "烟波"),
+            ("未分组", "作者", "", "未分组"),
+            ("甲·乙·丙", "丁", "", "甲·乙·丙"),
+            ("甲·乙·丙·丁", "戊", "", "甲·乙·丙·丁"),
+            ("甲··丙", "甲", "", "甲··丙"),
+            ("甲·乙·", "甲", "", "甲·乙·"),
+            (" ·乙", "", "", " ·乙"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(theme_name(label, author), (series, title))
 
 
 class MockWind(Wind):
@@ -87,6 +110,26 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.lib.current, "msime")
         self.assertIsNone(self.lib.snapshot()["previous"])
 
+    def test_batch_members_preserve_order_and_skip_duplicates(self):
+        add = lambda **args: self.lib.request("addMembers", args)
+        first = add(name=" 动态 ", keys=["msime", "微软风格", "msime"])
+        self.assertEqual((first["name"], first["added"]), ("动态", 2))
+        gid = first["state"]["groups"][0]["id"]
+        self.lib.sort_group(gid, "custom", ["微软风格", "msime"])
+        self.wind.offline = True
+        result = add(gid=gid, keys=["msime", "Tokyo Night"])
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(add(gid=gid, keys=["Tokyo Night"])["added"], 0)
+        self.assertEqual(self.open().snapshot()["groups"][0]["members"], ["微软风格", "msime", "Tokyo Night"])
+        self.assertFalse(self.wind.writes)
+
+    def test_batch_members_validate_whole_selection(self):
+        for args in [dict(keys=[], name="空"), dict(keys=["msime", "不存在"], name="无效"),
+                     dict(keys=["msime"], gid=999), dict(keys=["msime"], name="  ")]:
+            with self.assertRaises(ValueError):
+                self.lib.request("addMembers", args)
+        self.assertEqual(self.lib.snapshot()["groups"], [])
+
     def test_organization(self):
         self.lib.edit("favorite", dict(key="msime", on=True))
         self.lib.edit("create", dict(name="写作", key="msime"))
@@ -99,6 +142,78 @@ class Cases(unittest.TestCase):
         self.assertEqual(state["favorites"], ["msime"])
         self.assertEqual(len(state["groups"]), 1)
         self.assertCountEqual(state["groups"][0]["members"], ["msime", "微软风格"])
+        self.assertFalse(self.wind.writes)
+
+    def test_release_check(self):
+        for current, remote, expected in (
+            ("0.6.1-preview", "0.6.0", "current"),
+            ("0.6.1-preview", "0.6.1", "stable"),
+            ("0.6.1", "0.6.1", "current"),
+            ("0.6.9", "0.6.10", "new"),
+            ("0.6.1-preview", "0.7.0", "new"),
+        ):
+            reply = json.dumps(dict(tag_name="v"+remote, body=" 更新说明 ")).encode()
+            with patch("manager.urlopen", return_value=io.BytesIO(reply)) as get:
+                self.assertEqual(latest_release(current), dict(version=remote, state=expected, notes="更新说明"))
+                self.assertEqual(get.call_args.args[0].full_url,
+                                 "https://api.github.com/repos/luaotix/WindInput-Theme-Manager/releases/latest")
+        for info in (dict(tag_name="v1.0.0", draft=True), dict(tag_name="v3.0.0", prerelease=True),
+                     dict(tag_name="1.0.0-alpha"), {}):
+            with patch("manager.urlopen", return_value=io.BytesIO(json.dumps(info).encode())):
+                with self.assertRaises(ValueError):
+                    latest_release("0.6.1-preview")
+
+    def test_about_links(self):
+        with patch("manager.os.startfile") as launch:
+            self.lib.request("aboutLink", {"key": "guide"})
+            launch.assert_called_once_with("https://github.com/luaotix/WindInput-Theme-Manager/blob/main/docs/guide.md")
+            with self.assertRaises(ValueError):
+                self.lib.request("aboutLink", {"key": "https://example.org/"})
+        with patch.object(self.lib, "_launch_folder") as folder:
+            self.lib.request("aboutLink", {"key": "data"})
+            folder.assert_called_once_with(self.root)
+
+    def test_remove_search_term(self):
+        for scope in ("themes", "photos", "room"):
+            for term in ("雪", "Nord", "海"):
+                self.lib.request("searchHistory", dict(scope=scope, term=term))
+        def remove(term, scope="themes"):
+            return self.lib.request("removeSearchTerm", dict(scope=scope, term=term))
+        expected = dict(themes=["海", "雪"], photos=["海", "Nord", "雪"], room=["海", "Nord", "雪"])
+        self.assertEqual(remove(" nord "), expected)
+        self.assertEqual(remove("Nord"), expected)
+        for term in ("", "  ", None):
+            with self.assertRaises(ValueError):
+                remove(term)
+        self.assertEqual(self.open().settings()["searchHistory"], expected)
+        remove("海")
+        self.assertNotIn("themes", remove("雪"))
+        self.assertEqual(remove("Nord", "room")["photos"], expected["photos"])
+
+    def test_search_history(self):
+        def record(term, scope="themes"):
+            return self.lib.request("searchHistory", dict(scope=scope, term=term))
+
+        self.assertEqual(self.lib.settings()["searchLimit"], 5)
+        for term in ("旧", "松", "海", "风", "雪", "Nord", " 松 ", "NORD"):
+            record(term)
+        self.assertEqual(record("山景", "photos")["themes"], ["NORD", "松", "雪", "风", "海"])
+        record("试打", "room")
+        opts = dict(creator=False, quantity=5)
+        self.lib.configure(dict(opts, searchLimit=2))
+        again = self.open().settings()
+        self.assertEqual(again["searchLimit"], 2)
+        self.assertEqual(again["searchHistory"], dict(themes=["NORD", "松"], photos=["山景"], room=["试打"]))
+        self.assertEqual(record("", "photos"), dict(themes=["NORD", "松"], room=["试打"]))
+        for invalid in (-1, True, 31, "5"):
+            with self.assertRaises(ValueError):
+                self.lib.configure(dict(opts, searchLimit=invalid))
+        with self.assertRaises(ValueError):
+            record("x", "other")
+        self.lib.configure(dict(opts, searchLimit=0))
+        self.assertEqual(record("关闭后"), {})
+        self.lib.configure(dict(opts, searchLimit=5))
+        self.assertEqual(self.open().settings()["searchHistory"], {})
         self.assertFalse(self.wind.writes)
 
     def test_ui_theme(self):

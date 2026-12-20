@@ -23,7 +23,7 @@ static class Wtm {
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.6.0";
+    public const string Release = "0.6.1";
 #if WTM_PREVIEW || UITEST
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
@@ -31,7 +31,9 @@ static class Wtm {
     public const string Version = Release;
     public const string Channel = "Stable";
 #endif
-    public const string Summary = "WTM 是清风输入法的主题浏览与管理工具。你可以搜索、筛选和试打主题，用收藏和分组整理常用主题，也可以批量安装、备份或卸载。开启制作模式后，还能浏览素材、修改工程描述和标签，对比安装版与工程版。";
+    public const string Tagline = "为清风输入法打造的主题画廊与管理工具。";
+    public const string Features = "集主题浏览、预览、试打与收藏管理于一体，支持批量安装、备份与卸载。内置制作模式，为主题制作者提供工程管理、素材浏览、版本对照与主题信息编辑功能。";
+    public const string Summary = Tagline + Features;
 }
 
 static class Program {
@@ -70,6 +72,27 @@ partial class MainWindow : Form {
     readonly Dictionary<string,string> photos = new Dictionary<string,string>();
     const string imageHost = "https://photos.invalid/";
     class MediaList { public Dictionary<string,string> galleryFiles {get; set;} }
+    class PhotoDrag { public string dragPhoto {get;set;} public int id {get;set;} }
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    // 从后台收到已核对的文件后，在 UI 线程启动 Windows 文件拖放。
+    void DragPhoto(PhotoDrag request) {
+        try {
+            if(!File.Exists(request.dragPhoto))throw new IOException("图片已移除，请刷新。");
+            var data=new DataObject();
+            data.SetFileDropList(new System.Collections.Specialized.StringCollection {request.dragPhoto});
+#if UITEST
+            CheckPhotoDrop(data);
+#else
+            // WebView2 在独立线程接收鼠标消息，按键若已松开则放弃迟到的请求。
+            if(GetAsyncKeyState(0x01)<0)
+                DoDragDrop(data,DragDropEffects.Copy);
+#endif
+            if(!closing)web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,data=true}));
+        } catch(Exception ex) {
+            if(!closing)web.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(new {id=request.id,error=ex.Message}));
+        }
+    }
 
     // 路径只来自本机后端。网页只能用索引中登记的标识读取图片。
     void OnPhoto(object sender, CoreWebView2WebResourceRequestedEventArgs e) {
@@ -221,7 +244,7 @@ partial class MainWindow : Form {
             .Replace("/*APP_JS*/",Read("app.js").Replace("/*ROOM_JS*/",Read("room.js")).Replace("/*GROUP_JS*/",Read("group.js")).Replace("/*NAVIGATION_JS*/",Read("navigation.js")).Replace("/*BATCH_JS*/",Read("batch.js")).Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
         page = page.Replace("{{WTM_NAME}}", Wtm.Name).Replace("{{WTM_EN}}", Wtm.EnglishName)
             .Replace("{{WTM_SHORT}}", Wtm.ShortName).Replace("{{WTM_VERSION}}", Wtm.Version)
-            .Replace("{{WTM_SUMMARY}}", Wtm.Summary);
+            .Replace("{{WTM_SUMMARY}}", Wtm.Tagline + "<br>" + Wtm.Features);
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
         navigating=false;
         web.CoreWebView2.NavigateToString(page.Replace("/*APP_CSS*/",Styles()).Replace("RESTORE_STATE",encoded));
@@ -272,6 +295,10 @@ partial class MainWindow : Form {
                 try {
                     BeginInvoke(new Action(() => {
                         if (a.Data.StartsWith("{\"clearGallery\":")) {photos.Clear();return;}
+                        if (a.Data.StartsWith("{\"dragPhoto\":")) {
+                            if(!closing && shutdown==null)DragPhoto(serializer.Deserialize<PhotoDrag>(a.Data));
+                            return;
+                        }
                         if (a.Data.StartsWith("{\"galleryFiles\":")) {
                             foreach (var item in serializer.Deserialize<MediaList>(a.Data).galleryFiles)
                                 photos[imageHost+item.Key]=item.Value;

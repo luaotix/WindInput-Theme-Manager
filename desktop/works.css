@@ -16,7 +16,8 @@
 .photo{background:var(--panel);border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column;align-items:stretch;gap:0;justify-content:flex-start;text-align:left;color:var(--ink);min-width:0}
 .photo:hover{border-color:var(--accent);box-shadow:0 3px 8px #233d3610}
 .photo img,#canvas{background:linear-gradient(145deg,var(--paper),var(--inset))}
-.photo img{display:block;height:clamp(135px,15vw,216px);width:100%;object-fit:contain;padding:6px}
+.photo img{display:block;height:clamp(135px,15vw,216px);width:100%;object-fit:contain;padding:6px;cursor:grab;-webkit-user-drag:none}
+.photo{user-select:none}
 .photo span,.photo small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:9px 12px 2px;font-size:1rem}
 .photo small{padding:2px 12px 10px;color:var(--muted);font-size:var(--type-meta)}
 #strip .photo img{height:clamp(54px,7.6vh,84px);padding:2px}
@@ -87,17 +88,48 @@
 #photoFilters{flex:none;max-width:53%;font-size:.87rem;--field-min:30px}
 #folderColumn,#albumContent{container-type:inline-size}
 #sourceTree{overflow:auto;overscroll-behavior:contain;padding:4px 0;flex:1}
-.srcRow{display:flex;align-items:center;padding-left:min(calc(var(--level)*14px),45cqw)}
+.srcRow{
+  --tier:min(var(--level),3);
+  display:flex;align-items:center;padding-left:min(calc(var(--level)*14px),45cqw);
+  color:color-mix(in srgb,var(--ink),var(--muted) calc(var(--tier)*26%));
+  font-size:calc(1.05rem - var(--tier)*.05rem)
+}
+/* 两个筛选入口共用一条下分隔线，来源保留各自的标识色。 */
+.srcRow:is([data-dir=""],[data-dir="@favorites"]){font-size:1rem;color:var(--text)}
+.srcRow:is([data-dir=""],[data-dir="@favorites"]) + [data-source]{position:relative;margin-top:9px}
+.srcRow:is([data-dir=""],[data-dir="@favorites"]) + [data-source]::before{
+  content:"";position:absolute;inset:-5px 10px auto;height:1px;background:var(--line)
+}
+:is(.srcRow,.workspaceRow)[data-source="art"]{--source:#197363}
+:is(.srcRow,.workspaceRow)[data-source="draft"]{--source:#905623}
+:is(.srcRow,.workspaceRow)[data-source="project"]{--source:#3b6196}
+:is(.srcRow,.workspaceRow)[data-source="package"]{--source:#705795}
+:is(.srcRow,.workspaceRow)[data-source="extra"]{--source:#346c7a}
+:is(.srcRow,.workspaceRow)[data-source="archive"]{--source:#865661}
+.srcRow[data-source]{color:var(--source);font-weight:600}
 .srcRow:hover{background:var(--hover)}
-.srcRow[aria-current=true]{color:var(--accent);font-weight:600;background:var(--pale)}
-.srcName,.srcExpand{border-radius:0;min-height:max(28px,2em);padding:2px 0;color:inherit;font-size:.94rem}
-.srcName{min-width:0;display:flex;justify-content:flex-start;gap:5px;flex:1;text-align:left;padding-right:6px}
-.srcName svg{width:1.12em;height:1.12em;color:var(--accent)}
+.srcRow[aria-current=true]{color:var(--accent-hover);background:var(--pale)}
+.srcRow[data-source][aria-current=true]{
+  color:var(--source);background:color-mix(in srgb,var(--source) 10%,var(--card))
+}
+.srcRow button{border-radius:0;min-height:max(28px,1.9rem);padding:2px 0;color:inherit;font:inherit;background:none}
+.srcRow .srcName{min-width:0;display:flex;justify-content:flex-start;gap:6px;flex:1;text-align:left;padding-right:7px}
+.srcName svg{width:1.12rem;height:1.12rem;color:var(--muted)}
+.srcRow:not([data-source]) .srcName svg{margin-inline:.1rem}
+.srcRow[data-source] .srcName svg{width:1.32rem;height:1.32rem;color:inherit}
+.srcRow[data-dir="@favorites"] .srcName svg{color:#b48232}
+/* 同级用小面积的彩色图标，正文保持一致，深一层回到线框。 */
+.srcRow[data-color="0"]{--folder:#598f9a}
+.srcRow[data-color="1"]{--folder:#c38b49}
+.srcRow[data-color="2"]{--folder:#8a7cb1}
+.srcRow[data-color="3"]{--folder:#649680}
+.srcRow[data-color="4"]{--folder:#bd7880}
+.srcRow[data-color] .srcName svg{color:var(--folder);fill:currentColor;fill-opacity:.4}
 .srcName small{margin-left:auto;font-weight:400}
 .srcExpand,.srcRow i{width:19px;flex:none}
-.srcExpand svg{width:14px;transition:transform .12s}
+.srcExpand svg{width:14px;color:var(--muted);transition:transform .12s}
 .srcExpand[aria-expanded=true] svg{transform:rotate(90deg)}
-.srcExpand:hover{background:var(--hover)}
+.srcRow .srcExpand:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
 #photoWall{display:grid;gap:5px;grid-template-columns:repeat(auto-fill,minmax(min(137px,100%),1fr));grid-auto-rows:max-content;align-content:start;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px;scroll-padding:6px}
 #photoWall .photo{position:relative;border-radius:2px;background:var(--card);padding:2px 2px 0;min-width:0;contain:layout paint;gap:0}
 #photoWall .photo:hover{box-shadow:none;background:var(--hover)}
@@ -147,10 +179,11 @@
 #photoTitle,#imagePath{user-select:text}
 @container(max-width:225px){
   .srcRow{padding-left:min(calc(var(--level)*9px),36cqw)}
-  .srcName{gap:3px;padding-right:4px}
+  .srcRow .srcName{gap:3px;padding-right:4px}
   .srcName svg{width:15px;height:15px}
+  .srcRow:not([data-source]) .srcName svg{margin-inline:1px}
+  .srcRow[data-source] .srcName svg{width:17px;height:17px}
   .srcExpand,.srcRow i{width:16px}
-  .srcName .dirAlias{display:none}
   #albumContent .imageHead{flex-wrap:wrap}
   #albumContent .imageHead .space{display:none}
   #photoFilters{max-width:100%}

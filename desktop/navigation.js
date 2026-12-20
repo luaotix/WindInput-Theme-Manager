@@ -10,7 +10,7 @@ const authorKey=t=>'a:'+(t.author||'').trim().toLowerCase();
 function categoryItems(kind,items,prefs){
   const authors=kind==='authors', entries=new Map();
   for(const t of items){
-    if(!authors&&(!t.mine||!t.series))continue;
+    if(!authors&&!t.series)continue;
     const name=authors?(t.author||'').trim()||'未署名':t.series;
     const key=authors?authorKey(t):'s:'+name;
     if(!entries.has(key))entries.set(key,{key,name,count:0,time:0});
@@ -133,17 +133,62 @@ function saveRowOrder(list){
   saveCategory(kind,{sort:'manual',order:order.concat(keys.slice(i))});
 }
 let navDrag=null;
+function folderDrag(row){
+  const group=groupById(+row.dataset.scope.slice(2));
+  const parent=group.parent;
+  const previous=data.groups.filter(g=>g.parent===parent).map(g=>g.id);
+  const nodes=new Map([...nav.querySelectorAll('.groupNode .navItem')].map(b=>[+b.dataset.scope.slice(2),b.parentElement]));
+  const blocks=[];
+  for(const g of data.groups){
+    const node=nodes.get(g.id);
+    if(!node)continue;
+    if(g.parent===parent)blocks.push({id:g.id,first:node,last:node});
+    else if(blocks.length&&g.ancestors.includes(blocks.at(-1).id))blocks.at(-1).last=node;
+  }
+  return {parent,previous,blocks,index:previous.indexOf(group.id)};
+}
+function locateFolderDrop(d){
+  const f=d.folder;
+  let target=f.index;
+  for(const [i,block] of f.blocks.entries()){
+    const r=block.first.getBoundingClientRect();
+    if(i<f.index&&d.y<r.top+r.height/2){target=i;break;}
+    if(i>f.index&&d.y>=r.top+r.height/2)target=i;
+  }
+  if(target===f.target)return;
+  f.marker?.classList.remove('dropAbove','dropBelow');
+  f.target=target;
+  if(target===f.index)return;
+  const above=target<f.index;
+  f.marker=above?f.blocks[target].first:f.blocks[target].last;
+  f.marker.classList.add(above?'dropAbove':'dropBelow');
+}
+function saveFolderOrder(f){
+  const order=f.previous.slice(),[gid]=order.splice(f.index,1);
+  order.splice(f.target,0,gid);
+  run(async()=>{
+    const state=await send('orderGroups',{parent:f.parent,previous:f.previous,order});
+    data.groups=state.groups;
+    renderNav();
+    if(activeGroup()?.id===f.parent&&$('.childLinks'))render();
+    groupButton(gid)?.scrollIntoView({block:'nearest'});
+  });
+}
 function sortableRow(target){
+  const folder=target.closest('.groupNode .navItem');
+  if(folder)return !busy&&!$('#groupDraft')?folder:null;
   return target.closest(data.settings.mainOrder?'.categoryRows .navItem,#mainNav .navItem':'.categoryRows .navItem');
 }
 nav.addEventListener('pointerdown',e=>{
   const row=sortableRow(e.target);
   if(!row||e.button!==0||navDrag||e.pointerType==='touch')return;
   navDrag={row,list:row.parentElement,next:row.nextElementSibling,id:e.pointerId,y:e.clientY,start:e.clientY};
+  if(row.parentElement.matches('.groupNode'))navDrag.folder=folderDrag(row);
   if(e.isTrusted)row.setPointerCapture(e.pointerId);
 });
 function moveNavRow(){
   const d=navDrag;
+  if(d.folder)return locateFolderDrop(d);
   const before=[...d.list.children].find(el=>{
     if(el===d.row)return false;
     const r=el.getBoundingClientRect();
@@ -154,7 +199,8 @@ function moveNavRow(){
 function scrollNavDrag(){
   const d=navDrag;
   if(!d?.active)return;
-  const box=nav.getBoundingClientRect(), bounds=d.list.getBoundingClientRect();
+  const box=nav.getBoundingClientRect(), blocks=d.folder?.blocks;
+  const bounds=blocks?{top:blocks[0].first.getBoundingClientRect().top,bottom:blocks.at(-1).last.getBoundingClientRect().bottom}:d.list.getBoundingClientRect();
   const delta=d.y<box.top+25&&bounds.top<box.top?-7:d.y>box.bottom-25&&bounds.bottom>box.bottom?7:0;
   if(delta){nav.scrollTop+=delta;moveNavRow();}
   d.frame=requestAnimationFrame(scrollNavDrag);
@@ -179,12 +225,24 @@ function endNavDrag(e,cancel){
   if(!d.active)return;
   cancelAnimationFrame(d.frame);
   d.row.classList.remove('moving');
+  if(d.folder){
+    const f=d.folder;
+    f.marker?.classList.remove('dropAbove','dropBelow');
+    if(!cancel&&d.list.isConnected&&f.target!==f.index)saveFolderOrder(f);
+    return;
+  }
   if(!d.list.isConnected)return;
   if(cancel)d.list.insertBefore(d.row,d.next);
   else if(d.row.nextElementSibling!==d.next)saveRowOrder(d.list);
 }
 nav.addEventListener('pointerup',e=>endNavDrag(e,false));
 nav.addEventListener('pointercancel',e=>endNavDrag(e,true));
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&navDrag?.folder&&navDrag.active){
+    e.preventDefault();e.stopImmediatePropagation();
+    endNavDrag({pointerId:navDrag.id},true);
+  }
+},true);
 nav.addEventListener('lostpointercapture',e=>{
   if(e.target===nav||!navDrag?.active)endNavDrag(e,true);
 });
@@ -200,12 +258,133 @@ nav.addEventListener('keydown',e=>{
   [...nav.querySelectorAll('[data-scope]')].find(el=>el.dataset.scope===row.dataset.scope)?.focus();
 });
 
+const foldedGroups=new Set();
+const groupButton=gid=>nav.querySelector('[data-scope="g:'+gid+'"]');
+function revealGroup(group){
+  if(group)for(const id of group.ancestors)foldedGroups.delete(id);
+}
+function groupNavigation(){
+  const parents=new Set(data.groups.map(g=>g.parent));
+  const selectedGroup=activeGroup();
+  if(selectedGroup)$('#heading').textContent=selectedGroup.name;
+  return data.groups.map(g=>{
+    if(g.ancestors.some(id=>foldedGroups.has(id)))return '';
+    const hasChildren=parents.has(g.id),folded=foldedGroups.has(g.id);
+    const current=albumView.hidden&&selectedGroup===g, activeBelow=folded&&selectedGroup?.ancestors.includes(g.id);
+    const count=g.members.filter(key=>byId.has(key)).length;
+    const toggle=hasChildren?`<button class="branchToggle" data-branch="${g.id}" aria-expanded="${!folded}" aria-label="${folded?'展开':'收起'}${esc(g.name)}">${icon('right')}</button>`:'';
+    return `<div class="groupNode${activeBelow?' activeBelow':''}" style="--indent:${g.ancestors.length}">
+      ${toggle}<button class="navItem${current?' selected':''}" data-scope="g:${g.id}" aria-haspopup="menu"
+        title="${esc(groupPath(g))} · 本文件夹 ${count} 款 · 右键管理">
+        ${groupIcon(g.icon)}<span>${esc(g.name)}</span><small>${count}</small>
+      </button></div>`;
+  }).join('');
+}
+function toggleBranch(gid){
+  const draft=$('#groupDraft');
+  if(draft&&!foldedGroups.has(gid)){
+    const owner=groupById(+(draft.dataset.gid||draft.dataset.parent));
+    if(owner&&(owner.id===gid||owner.ancestors.includes(gid))){
+      draft.querySelector('input').focus();
+      return;
+    }
+  }
+  if(foldedGroups.has(gid))foldedGroups.delete(gid);else foldedGroups.add(gid);
+  renderNav();
+  groupButton(gid)?.focus({preventScroll:true});
+}
+function renameGroup(group){
+  if(!group)return toast('请先选择要重命名的分组。');
+  revealGroup(group);
+  if(!groupButton(group.id))renderNav();
+  startGroup(null,group);
+}
+const groupMenu=$('#groupMenu');
+let menuAnchor=null;
+function closeGroupMenu(){
+  if(groupMenu.matches(':popover-open'))groupMenu.hidePopover();
+}
+function showGroupMenu(e,group,anchor,keyboard=false){
+  e.preventDefault();
+  if(!group||busy||$('#groupDraft')||modal.open)return;
+  closeSortMenu();closeGroupMenu();
+  menuAnchor=anchor;
+  const canNest=groupDepth(group)<groupLimit;
+  const canMove=!!group.parent||possibleParents(group).length>0;
+  const shortcut=data.settings.shortcuts.rename;
+  groupMenu.innerHTML=`<button role="menuitem" data-folder-action="create" ${canNest?'':'disabled title="已到第三级"'}>${icon('group')}新建子文件夹</button>
+    <button role="menuitem" data-folder-action="rename">${icon('edit')}重命名<small>${esc(shortcut)}</small></button>
+    <button role="menuitem" data-folder-action="icon">${groupIcon(group.icon)}修改图标</button>
+    <button role="menuitem" data-folder-action="move" ${canMove?'':'disabled title="没有可用的上级文件夹"'}>${icon('undo')}移动到…</button>
+    <button role="menuitem" data-folder-action="delete">${icon('trash')}删除分组</button>`;
+  groupMenu.onclick=event=>{
+    const button=event.target.closest('button');
+    if(!button||button.disabled)return;
+    closeGroupMenu();
+    switch(button.dataset.folderAction){
+      case 'create':startGroup(null,null,group);break;
+      case 'rename':renameGroup(group);break;
+      case 'icon':editGroupIcon(group);break;
+      case 'move':moveGroupFolder(group);break;
+      case 'delete':removeGroup(group);break;
+    }
+  };
+  const rect=anchor.getBoundingClientRect();
+  groupMenu.showPopover();
+  const x=keyboard?rect.right: e.clientX, y=keyboard?rect.top:e.clientY;
+  groupMenu.style.left=Math.max(6,Math.min(x,innerWidth-groupMenu.offsetWidth-8))+'px';
+  groupMenu.style.top=Math.max(6,Math.min(y,innerHeight-groupMenu.offsetHeight-8))+'px';
+  (keyboard?groupMenu.querySelector('button:enabled'):groupMenu).focus({preventScroll:true});
+}
+groupMenu.addEventListener('keydown',e=>{
+  const items=[...groupMenu.querySelectorAll('button:enabled')],n=items.length,i=items.indexOf(e.target);
+  const next={ArrowUp:i<0?n-1:(i+n-1)%n,ArrowDown:(i+1)%n,Home:0,End:n-1}[e.key];
+  if(next!==undefined){e.preventDefault();items[next].focus();}
+  if(e.key==='Escape'||e.key==='Tab'){
+    e.preventDefault();closeGroupMenu();menuAnchor?.focus({preventScroll:true});
+  }else if(shortcutAction(e)==='rename'){
+    e.preventDefault();groupMenu.querySelector('[data-folder-action=rename]').click();
+  }
+  e.stopPropagation();
+});
+nav.addEventListener('contextmenu',e=>{
+  const row=e.target.closest('.groupNode');
+  if(!row)return;
+  const button=row.querySelector('[data-scope]');
+  showGroupMenu(e,groupById(+button.dataset.scope.slice(2)),button,!e.clientX&&!e.clientY);
+});
+$('#heading').oncontextmenu=e=>{
+  if(activeGroup())showGroupMenu(e,activeGroup(),$('#heading'));
+};
+nav.addEventListener('keydown',e=>{
+  const row=e.target.closest('.groupNode .navItem');
+  if(!row)return;
+  const g=groupById(+row.dataset.scope.slice(2));
+  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){
+    e.stopPropagation();showGroupMenu(e,g,row,true);return;
+  }
+  if(e.altKey||e.ctrlKey||e.shiftKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;
+  e.preventDefault();e.stopPropagation();
+  const child=data.groups.find(item=>item.parent===g.id);
+  const right=e.key==='ArrowRight';
+  if(child&&foldedGroups.has(g.id)===right)toggleBranch(g.id);
+  else groupButton(right?child?.id:g.parent)?.focus();
+});
+nav.addEventListener('scroll',closeGroupMenu);
+window.addEventListener('resize',closeGroupMenu);
+window.addEventListener('blur',closeGroupMenu);
+
 function mountGroupDraft(draft){
+  if(draft.dataset.parent){
+    const parent=groupButton(draft.dataset.parent)?.closest('.groupNode');
+    if(parent)parent.after(draft);
+    return;
+  }
   if(!draft.dataset.gid){$('#newGroup').parentElement.after(draft);return;}
-  const row=nav.querySelector('[data-scope="g:'+draft.dataset.gid+'"]');
+  const row=groupButton(draft.dataset.gid)?.closest('.groupNode');
   if(row){row.hidden=true;row.after(draft);}
 }
-function startGroup(theme=null,group=null){
+function startGroup(theme=null,group=null,parent=null){
   const host=theme?modal:nav;
   if(!theme&&sidebar.collapsed)$('#collapseNav').click();
   const current=host.querySelector('.groupDraft input');
@@ -214,18 +393,27 @@ function startGroup(theme=null,group=null){
   draft.className='groupDraft';
   draft.id=theme?'pickerDraft':'groupDraft';
   if(group)draft.dataset.gid=group.id;
+  if(parent){
+    if(foldedGroups.delete(parent.id))renderNav();
+    draft.dataset.parent=parent.id;
+    draft.title='在「'+groupPath(parent)+'」中新建';
+  }
   draft.innerHTML='<input maxlength="32" placeholder="分组名称" aria-label="分组名称">'+
     '<button title="保存分组">'+icon('check')+'</button><button title="取消">'+icon('close')+'</button>';
   const add=theme?$('#addGroup'):$('#newGroup');
-  if(theme){add.parentElement.before(draft);add.hidden=true;}
+  if(theme){
+    draft.insertAdjacentHTML('afterbegin',parentSelector('pickerParent'));
+    add.parentElement.before(draft);add.hidden=true;
+  }
   else mountGroupDraft(draft);
   const input=draft.querySelector('input'), [save,cancel]=draft.querySelectorAll('button');
+  if(parent)input.placeholder='子文件夹名称';
   if(group){input.value=group.name;input.setAttribute('aria-label','重命名分组');}
   function close(){
     draft.remove();add.hidden=false;
     if(group){
-      const row=nav.querySelector('[data-scope="g:'+group.id+'"]');
-      if(row){row.hidden=false;row.focus({preventScroll:true});}
+      const row=groupButton(group.id);
+      if(row){row.closest('.groupNode').hidden=false;row.focus({preventScroll:true});}
     }
   }
   cancel.onclick=close;
@@ -238,12 +426,17 @@ function startGroup(theme=null,group=null){
     }
     input.disabled=save.disabled=cancel.disabled=true;
     try{
-      const state=group?await send('rename',{gid:group.id,name}):await send('create',{key:theme?.id,name});
+      const parentId=parent?.id||Number($('#pickerParent')?.value)||null;
+      const state=group?await send('rename',{gid:group.id,name}):await send('create',{key:theme?.id,name,parent:parentId});
       const showPicker=theme&&modal.open&&draft.isConnected;
       close();
       setState(state);
       if(showPicker)groups(theme);
-      else if(!theme&&!group)choose('g:'+state.groups.at(-1).id);
+      else if(!theme&&!group){
+        const created=state.groups.find(item=>item.name===name);
+        choose('g:'+created.id);
+        groupButton(created.id)?.scrollIntoView({block:'nearest'});
+      }
     }finally{
       input.disabled=save.disabled=cancel.disabled=false;
       if(draft.isConnected)input.focus();

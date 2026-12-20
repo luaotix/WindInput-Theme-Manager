@@ -1,5 +1,7 @@
 const room=$('#room'),roomText=$('#roomText'),roomList=$('#roomList');
 let roomState=null,roomPending=false,roomClosing=false;
+const roomMessage=$('#roomMessage'),roomRetry=$('#roomRetry');
+let roomSyncTimer,roomSyncing=false;
 
 // 按稿纸上的可见行编号，输入和自动折行仍由原生文本框处理。
 const paper=$('#roomPaper'),rules=$('#roomRules'),roomSplit=$('#roomSplit');
@@ -73,6 +75,10 @@ function roomThemes(reveal=false){
   const themes=data.items.filter(t=>t.installed!==false&&
     (scope!=='fav'||fav(t))&&(!group||group.members.includes(t.id))&&
     words.every(word=>searchTerms.get(t.id).some(field=>field.includes(word))));
+  // 清风可能在本次试打期间新安装并切换了主题。退出后刷新完整主题库。
+  const current=roomState.values.theme;
+  if(scope==='all'&&(!byId.has(current)||byId.get(current).installed===false)&&
+      words.every(word=>normalize(current).includes(word)))themes.unshift({id:current,title:current});
   if(group)themes.sort(themeOrder(group,group.sort));
   const scroll=roomList.scrollTop;
   roomList.innerHTML=themes.map(t=>'<button data-theme="'+esc(t.id)+'" aria-pressed="'+(t.id===roomState.values.theme)+
@@ -88,42 +94,77 @@ function roomNumbers(el,start,end,value){
   if(!options.includes(value))options.unshift(value);
   el.replaceChildren(...options.map(n=>new Option(n?String(n):'随主题',String(n),false,n===value)));
 }
-function paintRoom(state,reveal=false){
+function paintRoom(state,reveal=false,sync=false){
+  const previous=roomState;
   roomState=state;
   const {values,original,paused}=state;
+  roomMessage.hidden=true;
   $('#roomName').textContent=roomTitle(values.theme);
-  $('#roomReturn').textContent='退出后恢复「'+roomTitle(original.theme)+'」及原设置';
+  $('#roomReturn').textContent='退出后恢复「'+roomTitle(original.theme)+'」及日用设置';
   $('#roomReturn').title=$('#roomReturn').textContent;
   $('#roomStatus').textContent=paused?'已暂停 · 已恢复日用设置':'日用清风 · 切出窗口自动暂停';
-  roomText.readOnly=paused;
-  $('.roomSide').inert=paused;
+  if(!sync){
+    roomText.readOnly=paused;
+    $('.roomSide').inert=paused;
+  }
   room.classList.toggle('paused',paused);
   for(const button of $$('#roomControls [data-value]')){
     button.setAttribute('aria-pressed',String(values[button.parentElement.dataset.roomField]===button.dataset.value));
   }
-  roomNumbers($('#roomCount'),2,10,values.count);
-  roomNumbers($('#roomSize'),10,72,values.size);
-  roomThemes(reveal);
+  if(!sync||previous.values.count!==values.count)roomNumbers($('#roomCount'),2,10,values.count);
+  if(!sync||previous.values.size!==values.size)roomNumbers($('#roomSize'),10,72,values.size);
+  if(!sync||previous.values.theme!==values.theme||previous.original.theme!==original.theme)roomThemes(reveal);
 }
 function roomError(message){
-  $('#roomMessage').textContent=message;
-  $('#roomMessage').hidden=false;
-  $('#roomStatus').textContent='试打已停止';
+  $('#roomReason').textContent=message;
+  roomMessage.hidden=false;
+  $('#roomStatus').textContent='已暂停 · 继续时将重新核对清风设置';
   $('#roomReturn').textContent='';
+  $('#roomReturn').title='';
   $('.roomSide').inert=true;
   roomText.readOnly=true;
 }
+// 只在前台试打时核对设置，不读取稿纸内容，也不打断正在进行的输入法组合。
+async function syncRoom(){
+  if(room.hidden||roomClosing||roomPending||roomSyncing||roomState?.paused||!roomMessage.hidden||!document.hasFocus())return;
+  roomSyncing=true;
+  try{
+    const state=await send('roomSync');
+    if(state&&!roomClosing&&!room.hidden&&!roomPending&&roomMessage.hidden)paintRoom(state,state.values.theme!==roomState.values.theme,true);
+  }catch(error){
+    if(!roomClosing&&!room.hidden)roomError(error.message);
+  }finally{roomSyncing=false;}
+}
+roomRetry.onclick=async()=>{
+  if(roomPending||roomClosing||room.hidden||roomMessage.hidden)return;
+  roomPending=true;
+  roomRetry.disabled=true;
+  roomRetry.textContent='正在核对…';
+  try{
+    const state=await send('roomRetry');
+    if(roomClosing||room.hidden)return;
+    paintRoom(state);
+    if(!state.paused)roomText.focus({preventScroll:true});
+  }catch(error){
+    if(!roomClosing)roomError(error.message);
+  }finally{
+    roomPending=false;
+    roomRetry.disabled=false;
+    roomRetry.textContent='继续试打';
+  }
+};
 async function openRoom(){
   if(busy||roomPending||!room.hidden||!data.current)return;
   roomPending=true;
   try{
     const state=await send('roomOpen');
-    $('#roomMessage').hidden=true;
+    roomMessage.hidden=true;
     $('#roomQuery').value=roomText.value='';
     $('#roomGroup').replaceChildren(new Option('全部主题','all'),new Option('我的收藏','fav'),
-      ...data.groups.map(g=>new Option(g.name,'g:'+g.id)));
+      ...data.groups.map(g=>new Option(groupPath(g),'g:'+g.id)));
     document.body.classList.add('inRoom');
     room.hidden=false;
+    roomSyncTimer=setInterval(syncRoom,1200);
     sizeRoom();
     rulePaper();
     paintRoom(state,true);
@@ -154,8 +195,9 @@ async function leaveRoom(){
   $('#roomExit').disabled=true;
   $('#roomStatus').textContent='正在核对清风设置…';
   try{
-    const stopped=!$('#roomMessage').hidden;
+    const stopped=!roomMessage.hidden;
     const notice=await send('roomExit');
+    clearInterval(roomSyncTimer);
     roomText.value=$('#roomQuery').value='';
     roomState=null;
     roomList.replaceChildren();
@@ -163,10 +205,10 @@ async function leaveRoom(){
     document.body.classList.remove('inRoom');
     await refresh();
     if(notice)toast(notice,true);
-    else if(data.current)toast(stopped?'已结束试打':'已恢复试打前的设置');
+    else if(data.current)toast(stopped?'已结束试打':'已恢复日用设置');
     $('#openRoom')?.focus({preventScroll:true});
   }catch(error){
-    roomError('尚未确认恢复，请连接清风后再次点击「退出试打」。'+error.message);
+    roomError('日用设置尚未确认恢复。'+error.message);
   }finally{roomClosing=false;$('#roomExit').disabled=false;}
 }
 bridge.addEventListener('message',({data:reply})=>{

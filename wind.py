@@ -168,6 +168,19 @@ def project_index(layout):
     return projects
 
 
+def theme_name(label, author):
+    """按显示名识别系列，主题名中的后续中点原样保留。"""
+    parts = [part.strip() for part in label.split("·")]
+    if len(parts) < 2 or not all(parts):
+        return "", label
+    by_author = parts[0].casefold() == author.strip().casefold()
+    if len(parts) == 2:
+        return ("" if by_author else parts[0]), parts[1]
+    if by_author:
+        return parts[1], label.split("·", 2)[2].strip()
+    return "", label
+
+
 def describe(row, root, pinyin, engine, *, folder=None, metadata=None):
     key = row["name"]
     label = row.get("display_name") or key
@@ -193,11 +206,7 @@ def describe(row, root, pinyin, engine, *, folder=None, metadata=None):
         pass  # 损坏的单款仍可展示在线名称
     meta = config.get("meta", metadata or {})
     author = str(row.get("author") or meta.get("author") or "")
-    title = (label.removeprefix(author + "·") or label) if author else label
-    parts = title.split("·")
-    series = parts[0] if len(parts) > 1 else ""
-    if series:
-        title = "·".join(parts[1:])
+    series, title = theme_name(label, author)
     tags = meta.get("tags") or []
     if isinstance(tags, str):
         tags = re.split("[,，、]", tags)

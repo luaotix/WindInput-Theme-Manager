@@ -1,0 +1,4 @@
+# Preserve the byte-for-byte originals checked by the packager.
+LICENSES/*-LICENSE.txt -text
+LICENSES/*-NOTICE.txt -text
+LICENSES/Microsoft-* -text

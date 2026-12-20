@@ -116,11 +116,10 @@ function runShortcut(e){
   if(e.repeat||roomPending||busy)return true;
   closeSortMenu();
   switch(id){
-    case 'search':q.focus();q.select();break;
+    case 'search':q.focus();q.select();showSearchHistory(q);break;
     case 'refresh':$('#refresh').click();break;
     case 'rename':
-      if(activeGroup())$('#rename').click();
-      else toast('请先选择要重命名的分组。');
+      renameGroup(activeGroup());
       break;
     case 'room':
       if(data.current)$('#openRoom').click();
@@ -141,7 +140,8 @@ function syncShortcutHints(){
   $('#searchKey').textContent=keys.search;
   hint(q,'search','搜索主题');
   hint($('#refresh'),'refresh','重新读取清风主题列表');
-  hint($('#rename'),'rename','重命名分组');
+  if(activeGroup())hint($('#heading'),'rename','右键管理分组 · 重命名');
+  else $('#heading').removeAttribute('aria-keyshortcuts');
   hint($('#openRoom'),'room','试打室 · 使用日用清风，退出后恢复设置');
   hint($('#settings'),'settings','设置 · '+(creator?'制作模式':'浏览模式'));
 }
@@ -234,6 +234,7 @@ function leaveSettings(){
   applyUiTheme(data.settings.uiTheme);
   if(draftMainOrder){draftMainOrder=null;arrangeMainNav();}
   settingsPane.hidden=true;
+  delete settingsPane.hasDraft;
   settingsPane.replaceChildren();
   $('main').hidden=false;
   $('#settings').setAttribute('aria-expanded','false');
@@ -252,20 +253,23 @@ function styleText(node,f){
   node.style.fontSize=f.size+'px';
 }
 function setupDirectories(saved){
-  const roles={projects:'主题工程',originals:'原稿图片',packages:'成品包',archive:'停做作品',drafts:'试作图片'};
+  const roles={originals:'原稿素材',drafts:'试作图片',projects:'主题工程',packages:'成品包',archive:'已停做'};
   if(!saved){
-    $('#workspacePrefs').textContent='请重新启动 WTM 以载入工作区设置。';
+    $('#folderPrefs').textContent='请重新启动 WTM 以载入工作区设置。';
     return ()=>{throw new Error('请先重新启动 WTM。');};
   }
   function addRow(role,value=''){
     const row=document.createElement('div'),single=!!roles[role];
     const title=roles[role]||(role==='extras'?'附加图片':'排除目录');
     row.className='workspaceRow';row.dataset.role=role;
-    row.innerHTML='<span>'+title+'</span><input type="text" spellcheck="false" aria-label="'+title+
+    const kind=sourceKinds.get(title);
+    if(kind)row.dataset.source=kind;
+    row.innerHTML='<span>'+(kind?sourceIcon(kind):'')+title+'</span><input type="text" spellcheck="false" aria-label="'+title+
       '" placeholder="未设置"><button class="secondary">选择</button>'+
       (single?'<label><input type="checkbox">忽略</label>':'<button class="removeDir">移除</button>');
     const field=row.querySelector('input'),pick=row.querySelector('.secondary');
     field.value=value;
+    field.onmouseenter=()=>{field.title=field.value;};
     if(role==='projects')field.id='workspacePath';
     if(single){
       const ignore=row.querySelector('[type=checkbox]');
@@ -305,8 +309,157 @@ function setupDirectories(saved){
     return dirs;
   };
 }
+function setupAbout(){
+  const check=$('#checkUpdate'),status=$('#updateStatus'),details=$('#updateDetails');
+  for(const button of $$('#aboutPrefs [data-site]')){
+    button.onclick=e=>{
+      if(e.isTrusted||button.dataset.site==='data')send('aboutLink',{key:button.dataset.site}).catch(err=>toast(err.message,true));
+    };
+  }
+  check.onclick=async e=>{
+    if(!e.isTrusted||check.disabled)return;
+    check.disabled=true;
+    details.hidden=true;status.hidden=false;
+    status.textContent='正在向 GitHub 查询最新正式版…';
+    try{
+      const result=await send('checkUpdate',{version:$('#currentRelease').textContent});
+      if(!check.isConnected)return;
+      const v=result.version;
+      status.textContent=result.state==='new'?'发现新版本 '+v:
+        result.state==='stable'?'当前预览版对应的正式版 '+v+' 已发布。':
+        '最新正式版为 '+v+'，没有更高版本。';
+      details.hidden=false;
+      details.querySelector('button').hidden=result.state==='current';
+      const notes=details.querySelector('details');
+      notes.hidden=!result.notes;notes.open=false;
+      notes.querySelector('summary').textContent=v+' 更新说明';
+      $('#releaseNotes').textContent=result.notes;
+    }catch(err){status.textContent=err.message;}
+    finally{check.disabled=false;}
+  };
+}
+function setupStorage(initial){
+  const box=$('#storagePrefs'),list=$('#storageList'),total=$('#storageTotal'),status=$('#storageStatus');
+  const refresh=$('#storageRefresh'),root=$('#storageRoot');
+  const size=bytes=>{
+    const unit=Math.min(4,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
+    return +(bytes/1024**unit).toFixed(2)+' '+['B','KB','MB','GB','TB'][unit];
+  };
+  const describe=g=>g.count+' 个文件 · '+size(g.bytes);
+  const mode=$('#activityMode'),limit=$('#activityLimit'),unit=$('#activityUnit'),help=$('#activityHelp');
+  const approval=$('#activityConsent'),confirm=$('#activityConfirm');
+  let stats=null;
+  const drafts={count:100,size:10};
+  if(initial.mode!=='forever')drafts[initial.mode]=initial.limit;
+  mode.value=initial.mode;
+  const changed=()=>mode.value!==initial.mode||(mode.value!=='forever'&&limit.valueAsNumber!==initial.limit);
+  function explain(){
+    const count=mode.value==='count',permanent=mode.value==='forever';
+    limit.hidden=unit.hidden=permanent;
+    unit.textContent=count?'条':'MB';
+    limit.setAttribute('aria-label',count?'保留条数':'容量上限（MB）');
+    help.textContent=permanent?'保留全部执行记录，空间占用会随使用增加。':
+      count?'所有方案合计保留最近的记录，超出后从最早的开始清理。':
+      '按记录正文的大小计算，不含数据库索引。超出上限时优先清理最早的记录。';
+    const excess=stats&&!permanent&&limit.validity.valid&&changed()&&
+      (count?stats.count>limit.valueAsNumber:stats.bytes>limit.valueAsNumber*1024**2);
+    help.classList.toggle('error',!permanent&&!limit.validity.valid);
+    if(!permanent&&!limit.validity.valid)help.textContent=limit.validity.rangeOverflow?'数值过大，请调低上限或选择永久保留。':'请填写大于零的整数。';
+    approval.hidden=!excess;confirm.checked=false;
+    if(excess)approval.querySelector('span').textContent='确认保存时删除'+(count?'最早的 '+(stats.count-limit.valueAsNumber)+' 条':'超出上限的早期')+'执行记录，删除后无法恢复。';
+  }
+  mode.onchange=()=>{limit.value=drafts[mode.value]??'';explain();};
+  limit.oninput=()=>{drafts[mode.value]=limit.value;explain();};
+  mode.onchange();
+  function readPolicy(){
+    if(!changed())return null;
+    if(mode.value!=='forever'&&!limit.validity.valid)return false;
+    if(!approval.hidden&&!confirm.checked)return false;
+    return mode.value==='forever'?{mode:'forever'}:{mode:mode.value,limit:limit.valueAsNumber,confirmed:!approval.hidden&&confirm.checked};
+  }
+  let request=0,clearing=false;
+  function report(message,error=false){
+    status.textContent=message;
+    status.classList.toggle('error',error);
+    if(message)status.scrollIntoView({block:'nearest'});
+  }
+  async function load(message='',error=false){
+    if(clearing)return;
+    const current=++request;
+    refresh.disabled=true;
+    list.replaceChildren();total.textContent='正在统计…';report('');
+    try{
+      const usage=await send('activityStorage');
+      if(!box.isConnected||request!==current)return;
+      if(!stats||stats.count!==usage.count||stats.bytes!==usage.bytes){
+        stats=usage;explain();
+      }
+      $('#activityUsage').textContent=usage.count.toLocaleString('zh-CN')+' 条 · '+size(usage.bytes);
+      const info=await send('backupStorage');
+      if(!box.isConnected||request!==current)return;
+      total.textContent=describe(info);
+      root.textContent=info.path;
+      const labels={
+        Phrases:['用户短语','保留最近 '+info.phrases+' 条'],
+        ThemeMetadata:['主题描述与标签','每款主题保留最近 '+info.versions+' 个版本'],
+        Uninstalled:['卸载前的主题包','保留 '+info.days+' 天'],
+        Overwritten:['覆盖前的主题包','保留 '+info.days+' 天'],
+        Other:['数据库迁移与其他备份','单独保留，仅通过文件夹管理']
+      };
+      list.innerHTML=info.groups.map(g=>{
+        const [name,rule]=labels[g.key];
+        return `<div class="backupRow" data-kind="${g.key}">
+          <div class="backupName"><strong>${name}</strong><small>${rule}</small></div>
+          <div class="backupSize">${size(g.bytes)}<small>${g.count} 个文件</small></div>
+          <button data-folder title="${esc(g.path)}" aria-label="打开${name}目录" ${g.exists?'':'disabled'}>${icon('folder')}</button>
+          ${g.key==='Other'?'<small class="backupKeep">保留</small>':`<button data-clear ${g.token?'':'disabled'} aria-label="清理${name}">清理</button>`}
+          ${g.warning?'<small class="backupWarning">部分文件未能清理，请检查文件格式、占用或访问权限。</small>':''}
+        </div>`;
+      }).join('');
+      list.onclick=e=>{
+        const row=e.target.closest('.backupRow'),button=e.target.closest('button');
+        if(!row||!button||clearing)return;
+        const group=info.groups.find(g=>g.key===row.dataset.kind),name=labels[group.key][0];
+        if(button.hasAttribute('data-folder')){
+          send('openBackupFolder',{key:group.key}).catch(err=>report(err.message,true));
+          return;
+        }
+        if(!button.hasAttribute('data-clear')||!group.token)return;
+        list.querySelector('.backupConfirm')?.remove();
+        report('');
+        const panel=document.createElement('div');
+        panel.className='backupConfirm';
+        panel.innerHTML=`<span>永久删除「${name}」的全部备份（${describe(group)}）？包括保留期内的文件，清理后无法撤销。</span>
+          <button class="secondary" id="cancelClearBackups">取消</button>
+          <button class="danger" id="confirmClearBackups">确认清理</button>`;
+        row.append(panel);
+        const cancel=panel.querySelector('#cancelClearBackups');
+        cancel.onclick=()=>{panel.remove();button.focus({preventScroll:true});};
+        cancel.focus({preventScroll:true});
+        panel.scrollIntoView({block:'nearest'});
+        panel.querySelector('#confirmClearBackups').onclick=()=>run(async()=>{
+          clearing=true;settingsPane.inert=true;
+          let text,failed;
+          try{
+            const result=await send('clearBackups',{token:group.token});
+            failed=result.skipped>0;
+            text='已清理 '+result.removed+' 个文件，合计 '+size(result.bytes)+'。'+
+              (failed?result.skipped+' 个文件未通过核对或无法删除，已保留。':'');
+          }catch(err){text=err.message;failed=true;}
+          finally{clearing=false;settingsPane.inert=false;}
+          if(box.isConnected)await load(text,failed);
+        });
+      };
+      report(message,error);
+    }catch(err){
+      if(box.isConnected&&request===current){total.textContent='';report([message,err.message].filter(Boolean).join(' '),true);}
+    }finally{if(request===current)refresh.disabled=false;}
+  }
+  refresh.onclick=()=>load();
+  return {load,readPolicy};
+}
 function showSettings(){
-  if(!data.settings||data.trial||busy||modal.open||big.open||!settingsPane.hidden)return;
+  if(!data.settings||busy||modal.open||big.open||!settingsPane.hidden)return;
   if(!albumView.hidden)leaveAlbum();
   const s=data.settings, prefs=structuredClone(s.font), shortcuts={...s.shortcuts};
   let enabled=s.creator;
@@ -318,63 +471,95 @@ function showSettings(){
   <div class="prefHeading">
     <button class="icon" id="exitSettings" title="返回主题库 (Esc)" aria-label="返回主题库">${icon('left')}</button>
     <h2>设置</h2>
-    <div class="settingsTabs"><button id="generalTab" class="selected">常规</button><button id="themeTab">主题</button><button id="fontTab">字体与字号</button><button id="keyTab">快捷键</button></div>
+    <div class="settingsTabs" role="group" aria-label="设置分类">
+      <button id="generalTab">常规</button><button id="themeTab">外观</button>
+      <button id="workspaceTab">工作区</button><button id="keyTab">快捷键</button>
+      <button id="storageTab">存储管理</button><button id="aboutTab">关于</button>
+    </div>
   </div>
   <div id="prefScroll">
     <div id="generalPrefs">
-      <div id="wtmInfo">
-        <div class="wtmTitle"><img alt="" src="${$('.brand img').src}">
-          <div><strong>{{WTM_NAME}}</strong><div lang="en">{{WTM_EN}}（{{WTM_SHORT}}）</div></div>
-          <small>{{WTM_VERSION}}</small>
-        </div>
-        <p>{{WTM_SUMMARY}}</p>
-      </div>
+      <h3>使用模式</h3>
       <div class="modeChoice">
-        <button id="reader"><span>${icon('grid')}浏览模式</span><small>浏览和管理主题</small></button>
-        <button id="creator"><span>${icon('work')}制作模式</span><small>管理工程和素材</small></button>
+        <button id="reader">${icon('grid')}<span>浏览模式<small>浏览和管理主题</small></span></button>
+        <button id="creator">${icon('work')}<span>制作模式<small>管理工程和素材</small></span></button>
       </div>
-      <section id="sourcePanel">
-        <label for="authorName">制作者名字</label>
-        <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
-        <div id="workspacePrefs">
-          <div class="prefLabel"><strong>工作区</strong><button id="detectDirs">从目录识别…</button></div>
-          <small>各项均可留空。勾选「忽略」会保留路径并停用该项。</small>
-          <div id="workspaceRows"></div>
-          <details id="moreDirs"><summary>图片目录与排除项</summary>
-            <div id="extrasRows"></div><button data-add-dir="extras">＋ 添加图片目录</button>
-            <div id="excludeRows"></div><button data-add-dir="exclude">＋ 排除文件夹</button>
-            <p>附加图片目录只在图片库中展示。排除的文件夹及其子目录不参与收录。</p>
-            <label for="previewName">单款预览图子目录</label>
-            <input id="previewName" type="text" placeholder="留空不启用图片留存">
-            <label for="archiveSource">停做作品的原稿子目录</label>
-            <input id="archiveSource" type="text" placeholder="可选">
-          </details>
+      <section class="commonPrefs">
+        <h3>常用选项</h3>
+        <div class="settingRow">
+          <label for="searchLimit">${icon('history')}<span>搜索历史<small id="historyHelp"></small></span></label>
+          <select id="searchLimit" aria-describedby="historyHelp">
+            <option value="0">关闭并清空</option>
+            ${Array.from({length:s.maxSearchLimit},(_,i)=>`<option value="${i+1}">${i+1} 条</option>`).join('')}
+          </select>
+        </div>
+        <div class="settingRow">
+          <label for="defaultCount">${icon('keyboard')}默认候选数</label>
+          <select id="defaultCount">${countOptions}</select>
+        </div>
+        <div class="settingRow noticeSetting">
+          <label for="planNotices" title="关联短语执行失败时，5 分钟内同类问题只提示一次。执行记录照常保留。">${icon('shuffle')}<span>关联短语失败提示<small>关联短语执行失败时，5 分钟内同类问题只提示一次。执行记录照常保留。</small></span></label>
+          <select id="planNotices"><option value="on">开启</option><option value="off" ${s.planNotices===false?'selected':''}>关闭</option></select>
+        </div>
+        <div class="settingRow" ${s.mainDefaults?'':'hidden'}>
+          <div class="settingName" title="拖动左栏菜单即可排序，两个模式共用顺序。">${icon('list')}<span>左侧主菜单顺序<small>拖动左栏菜单即可排序，两个模式共用顺序。</small></span></div>
+          <button id="resetMainNav">${icon('undo')}恢复默认</button>
         </div>
       </section>
-      <label class="defaultCount">默认候选数<select id="defaultCount">${countOptions}</select></label>
       <section>
-        <div class="prefLabel"><label for="resetMainNav">左侧主菜单顺序</label><button id="resetMainNav">全部恢复默认</button></div>
-        <small>上下拖动左栏顶部的菜单项即可调整顺序。恢复默认时也会重置制作模式下的菜单项。</small>
-      </section>
-      <section>
-        <div class="prefLabel"><label for="opener">文件管理器</label><button id="resetManager">恢复默认</button></div>
-        <div class="pathRow"><input id="opener" type="text" placeholder="系统默认" spellcheck="false" value="${esc(s.opener)}"><button class="secondary" id="pickManager">选择程序</button></div>
-      </section>
-      <section>
-        <label for="programPath">清风输入法</label>
-        <div class="pathRow"><input type="text" id="programPath" title="${esc(s.detected)}" spellcheck="false" placeholder="自动识别正在运行的清风" value="${esc(s.program)}"><button class="secondary" id="pickApp">选择程序</button></div>
-      </section>
-      <section>
-        <label for="dataDir">个人数据目录</label>
-        <div class="pathRow"><input id="dataDir" type="text" readonly value="${esc(s.dataDir)}" title="${esc(s.dataDir)}"></div>
+        <h3>程序与文件</h3>
+        <div class="settingRow pathSetting">
+          <label for="opener">${icon('folder')}文件管理器</label>
+          <div class="pathRow"><input id="opener" type="text" placeholder="系统默认" spellcheck="false" value="${esc(s.opener)}"><button id="resetManager" aria-label="恢复系统默认文件管理器" title="恢复系统默认">${icon('undo')}</button><button class="secondary" id="pickManager">选择程序</button></div>
+        </div>
+        <div class="settingRow pathSetting">
+          <label for="programPath">${icon('keyboard')}清风输入法</label>
+          <div class="pathRow"><input type="text" id="programPath" title="${esc(s.detected)}" spellcheck="false" placeholder="自动识别正在运行的清风" value="${esc(s.program)}"><button class="secondary" id="pickApp">选择程序</button></div>
+        </div>
       </section>
     </div>
+    <div id="workspacePrefs" hidden>
+      <div id="sourcePanel">
+        <h3>制作者</h3>
+        <div class="settingRow pathSetting"><label for="authorName">${icon('work')}作者名</label>
+          <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
+        </div>
+        <section id="folderPrefs">
+          <div class="prefLabel"><h3>工作目录</h3><button id="detectDirs">${icon('folder')}从目录识别…</button></div>
+          <small>所有目录均可留空。勾选「忽略」会保留路径，暂停收录。</small>
+          <div id="workspaceRows"></div>
+          <details id="moreDirs"><summary>附加图片与排除目录</summary>
+            <p>附加目录仅用于图片库。排除目录及其子目录中的图片不会收录。</p>
+            <div id="extrasRows"></div><button data-add-dir="extras">＋ 添加图片目录</button>
+            <div id="excludeRows"></div><button data-add-dir="exclude">＋ 排除文件夹</button>
+          </details>
+          <details><summary>预览图与停做原稿子目录</summary>
+            <label class="subPath">单款预览图<input id="previewName" type="text" placeholder="留空不启用图片留存"></label>
+            <label class="subPath">停做作品的原稿<input id="archiveSource" type="text" placeholder="可选"></label>
+          </details>
+        </section>
+      </div>
+    </div>
     <div id="themePrefs" hidden>
-      <h3 id="themeLabel">管理器主题</h3>
-      <p>选择配色即可预览。只改变 WTM 界面，不影响清风输入法和试打室稿纸。</p>
+      <h3 id="themeLabel">界面配色</h3>
+      <p>选择后即时预览，取消时恢复原配色。</p>
       <div id="themeChoices" role="radiogroup" aria-labelledby="themeLabel">
         ${themeChoice('nord','Nord 浅色')}
         ${themeChoice('green','青绿')}
+      </div>
+      <div id="fontPrefs">
+        <p id="fontLoading">正在读取已安装字体…</p>
+        <section id="fontsReady" hidden>
+          <h3>界面字体</h3>
+          <div class="fontLine"><select id="uiFamily" aria-label="界面字体"></select><label for="uiSize">字号</label><input type="number" id="uiSize" min="12" max="18" aria-label="界面字号" title="12 至 18"> px</div>
+          <div id="axisList"></div>
+          <div id="sampleText">清风拂过山间 · Wind 123</div>
+          <h3>候选窗字体</h3>
+          <div class="fontLine"><select id="candidateFont" aria-label="候选字体"></select><label for="points">字号</label><input type="number" id="points" min="10" max="72" aria-label="候选字号" title="字号 10 至 72"></div>
+          <label class="axisRow">字重<input type="range" id="weight" min="1" max="950" step="1"><output id="weightValue"></output></label>
+          <p>只影响 WTM 内的候选窗预览，不改变清风的日用字体。</p>
+          <button id="fontReset">恢复默认字体设置</button>
+        </section>
       </div>
     </div>
     <div id="keyPrefs" hidden>
@@ -383,19 +568,62 @@ function showSettings(){
       <div id="keyList"></div>
       <p>快捷键仅在 WTM 内生效。输入文字时，单个字母和数字仍用于打字。</p>
     </div>
-    <div id="fontPrefs" hidden>
-      <p id="fontLoading">正在读取已安装字体…</p>
-      <section id="fontsReady" hidden>
-        <h3>管理器界面</h3>
-        <div class="fontLine"><select id="uiFamily" aria-label="界面字体"></select><input type="number" id="uiSize" min="12" max="18" aria-label="界面字号" title="12 至 18"> px</div>
-        <div id="axisList"></div>
-        <div id="sampleText">清风拂过山间 · Wind 123</div>
-        <h3>清风候选窗</h3>
-        <div class="fontLine"><select id="candidateFont" aria-label="候选字体"></select><input type="number" id="points" min="10" max="72" aria-label="候选字号" title="字号 10 至 72"></div>
-        <label class="axisRow">字重<input type="range" id="weight" min="1" max="950" step="1"><output id="weightValue"></output></label>
-        <p>候选窗设置仅影响管理器内的原生预览。清风支持字体、字号与字重，其他可变轴仅用于界面。</p>
-        <button id="fontReset">恢复默认字体设置</button>
-      </section>
+    <div id="storagePrefs" hidden>
+      <div id="activityPrefs">
+        <div class="activitySetting">
+          <h3>主题方案执行记录 <span id="activityUsage"></span></h3>
+          <div class="activityControls">
+            <select id="activityMode" aria-label="执行记录保留方式">
+              <option value="count">按条数</option><option value="size">按容量</option><option value="forever">永久保留</option>
+            </select>
+            <input id="activityLimit" type="number" required min="1" max="2147483647" step="1" aria-describedby="activityHelp">
+            <span id="activityUnit"></span>
+          </div>
+        </div>
+        <p id="activityHelp"></p>
+        <label id="activityConsent" hidden><input type="checkbox" id="activityConfirm"><span></span></label>
+      </div>
+      <div class="prefLabel"><h3>本地备份 <span id="storageTotal"></span></h3>
+        <button id="storageRefresh">${icon('refresh')}刷新</button></div>
+      <div id="storageRoot"></div>
+      <div id="storageList"></div>
+      <p id="storageNote">打开主窗口时自动整理过期备份。手动清理会立即生效，无需保存设置。</p>
+      <p id="storageStatus" role="status"></p>
+    </div>
+    <div id="aboutPrefs" hidden>
+      <div id="wtmInfo">
+        <div class="wtmTitle">
+          <img alt="" src="${$('.brand img').src}">
+          <strong>{{WTM_NAME}}</strong>
+          <div lang="en">{{WTM_EN}} · {{WTM_SHORT}}</div>
+        </div>
+        <p>为清风输入法打造的主题画廊与管理工具。</p>
+        <div class="wtmDivider" aria-hidden="true">
+          <svg viewBox="0 0 108 32" fill="none" stroke-linecap="round">
+            <path stroke="#248e81" stroke-width="2" d="M5 20C35 -3 68 37 103 12"/>
+            <path stroke="#69baa5" stroke-width="1.5" d="M21 23C49 12 67 37 94 22"/>
+            <path stroke="#eab35e" stroke-width="2" d="M63 10Q85 16 96 7"/>
+          </svg>
+        </div>
+      </div>
+      <div class="settingRow releaseRow">
+        <div>当前版本 <strong id="currentRelease">{{WTM_VERSION}}</strong></div>
+        <button id="checkUpdate" class="secondary">${icon('refresh')}检查更新</button>
+      </div>
+      <div id="updateStatus" role="status" hidden></div>
+      <div id="updateDetails" hidden>
+        <button data-site="latest" hidden>前往下载 ${icon('external')}</button>
+        <details><summary>更新说明</summary><div id="releaseNotes"></div></details>
+      </div>
+      <div class="aboutLinks">
+        ${[['github','code','GitHub 项目主页'],['releases','time','版本记录'],['guide','book','使用手册'],['issues','phrase','问题反馈']].map(([key,glyph,title])=>
+          `<button data-site="${key}">${icon(glyph)}${title}${icon('external')}</button>`).join('')}
+      </div>
+      <div class="settingRow"><label for="dataDir">个人数据目录</label>
+        <input id="dataDir" type="text" readonly value="${esc(s.dataDir)}" title="${esc(s.dataDir)}">
+        <button data-site="data" title="打开个人数据目录" aria-label="打开个人数据目录">${icon('folder')}</button>
+      </div>
+      <div class="settingRow">开源许可<button data-site="license">LGPL-3.0-only ${icon('external')}</button></div>
     </div>
   </div>
   <div class="actions"><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`;
@@ -407,12 +635,18 @@ function showSettings(){
       $('#'+id).setAttribute('aria-pressed',String(selected));
     }
     $('#sourcePanel').hidden=!enabled;
+    $('#workspaceTab').disabled=!enabled;
+    $('#workspaceTab').title=enabled?'配置制作目录':'选择制作模式后可配置工作区';
   }
   $('#reader').onclick=()=>mode(false);
   $('#creator').onclick=()=>mode(true);
   mode(enabled);
   $('#defaultCount').value=s.quantity;
-  $('#resetMainNav').closest('section').hidden=!s.mainDefaults;
+  $('#searchLimit').value=s.searchLimit??0;
+  const history=$('#searchLimit');
+  history.onchange=()=>$('#historyHelp').textContent=+history.value===0?'保存后将清空三个搜索框的记录。':
+    +history.value<s.searchLimit?'保存后只保留最近 '+history.value+' 条记录。':'主题库、图片库和试打室分别记录。';
+  history.onchange();
   $('#resetMainNav').onclick=()=>{
     draftMainOrder=[...s.mainDefaults];arrangeMainNav();nav.scrollTop=0;
     toast('已预览默认顺序，保存设置后生效');
@@ -431,31 +665,55 @@ function showSettings(){
     radio.checked=radio.value===(s.uiTheme||'nord');
     radio.onchange=()=>applyUiTheme(radio.value);
   }
-  function tab(name){
-    for(const id of ['general','theme','font','key']){
+  const pages=['general','theme','workspace','key','storage','about'];
+  const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100});
+  // Compare only editable values. Opening a tab can populate font options and
+  // storage statistics asynchronously without changing any saved preference.
+  const settingsValues=()=>JSON.stringify([
+    enabled,$('#defaultCount').value,$('#searchLimit').value,$('#planNotices').value,
+    $('#authorName').value,exe.value,opener.value,choices.querySelector(':checked')?.value,
+    s.directories?readDirectories():null,prefs,shortcuts,draftMainOrder||s.mainOrder,
+    !$('#fontsReady').hidden&&$$('#fontPrefs input[type=number]').some(el=>!el.value||!el.validity.valid)
+  ]);
+  const initialValues=settingsValues();
+  settingsPane.hasDraft=()=>storage.readPolicy()!==null||settingsValues()!==initialValues;
+  let loadingFonts=false;
+  async function tab(name){
+    for(const id of pages){
       $('#'+id+'Prefs').hidden=id!==name;
-      $('#'+id+'Tab').classList.toggle('selected',id===name);
+      const button=$('#'+id+'Tab');
+      button.classList.toggle('selected',id===name);
+      button.setAttribute('aria-pressed',String(id===name));
     }
     $('#prefScroll').scrollTop=0;
-  }
-  $('#generalTab').onclick=()=>tab('general');
-  $('#themeTab').onclick=()=>tab('theme');
-  $('#keyTab').onclick=()=>tab('key');
-  $('#fontTab').onclick=async()=>{
-    tab('font');
-    if(!$('#fontsReady').hidden)return;
+    if(name==='storage')return storage.load();
+    if(name!=='theme'||loadingFonts||!$('#fontsReady').hidden)return;
+    loadingFonts=true;
     try{
-      fontList??=await send('fonts');
+      const inventory=await send('fonts',{includeSaved:true});
       if(fontBox.isConnected){
+        fontList=inventory.families||inventory;
         $('#fontLoading').hidden=true;$('#fontsReady').hidden=false;
-        setupFonts(prefs);
+        setupFonts(prefs,inventory.saved);
       }
-    }catch(err){toast(err.message,true);}
-  };
+    }catch(err){
+      if(fontBox.isConnected)$('#fontLoading').textContent='暂时无法读取字体，重新打开外观页可重试。';
+    }finally{loadingFonts=false;}
+  }
+  for(const name of pages)$('#'+name+'Tab').onclick=()=>tab(name);
+  tab('general');
+  setupAbout();
   $('#saveOptions').onclick=()=>run(async()=>{
+    const activityPolicy=storage.readPolicy();
+    if(activityPolicy===false){
+      if($('#storagePrefs').hidden)await tab('storage');
+      $('#activityPrefs').scrollIntoView({block:'nearest'});
+      $($('#activityConsent').hidden?'#activityLimit':'#activityConfirm').focus();
+      return;
+    }
     for(const field of $$('#fontPrefs input[type=number]')){
       if(!$('#fontsReady').hidden&&(!field.value||!field.validity.valid)){
-        tab('font');field.reportValidity();return;
+        tab('theme');field.reportValidity();return;
       }
     }
     const uiTheme=choices.querySelector(':checked').value;
@@ -465,6 +723,9 @@ function showSettings(){
     back.disabled=discard.disabled=true;
     try{
       const next=await send('settings',{creator:enabled,quantity:+$('#defaultCount').value,author:$('#authorName').value,
+        ...(s.maxSearchLimit?{searchLimit:+$('#searchLimit').value}:{}),
+        planNotices:$('#planNotices').value==='on',
+        ...(activityPolicy?{activityPolicy}:{}),
         ...(enabled?{directories:readDirectories()}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
       photoIndexCache=null;clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
       $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();
@@ -479,17 +740,27 @@ function showSettings(){
     }finally{choices.inert=button.disabled=back.disabled=discard.disabled=false;}
   });
 }
-function setupFonts(f){
+function setupFonts(f,saved={}){
   const names=Object.keys(fontList).sort((a,b)=>a.localeCompare(b,'zh-CN'));
   const options=[true,false].map(variable=>'<optgroup label="'+(variable?'可变字体':'常规字体')+'">'+
     names.filter(n=>!!fontList[n].length===variable).map(n=>'<option value="'+esc(n)+'">'+esc(n)+'</option>').join('')+'</optgroup>').join('');
   const ui=$('#uiFamily'), cand=$('#candidateFont'), weight=$('#weight');
-  ui.innerHTML='<option value="">系统默认</option>'+options;
-  cand.innerHTML='<option value="">跟随清风</option>'+options;
+  function choices(select,name,empty){
+    select.innerHTML='<option value="">'+empty+'</option>'+options;
+    if(name&&!Object.hasOwn(fontList,name)){
+      const caption=Object.hasOwn(saved,name)?name:name+'（未安装）';
+      // A numeric option index would put the alias inside the first optgroup.
+      select.firstElementChild.after(new Option(caption,name));
+    }
+    select.value=name;
+  }
+  const axesFor=name=>Object.hasOwn(fontList,name)?fontList[name]:Object.hasOwn(saved,name)?saved[name]:[];
+  choices(ui,f.ui,'系统默认');
+  choices(cand,f.candidate,'跟随清风');
   const sample=()=>styleText($('#sampleText'),f);
   function axes(){
     $('#axisList').replaceChildren();
-    for(const a of fontList[f.ui]||[]){
+    for(const a of axesFor(f.ui)){
       const label=document.createElement('label');
       label.className='axisRow';
       const name=({wght:'字重',wdth:'字宽',opsz:'光学尺寸',slnt:'倾斜',ital:'斜体'})[a.tag]||a.name;
@@ -504,13 +775,12 @@ function setupFonts(f){
     sample();
   }
   function weightRange(){
-    const axis=fontList[f.candidate]?.find(a=>a.tag==='wght');
+    const axis=axesFor(f.candidate).find(a=>a.tag==='wght');
     weight.min=axis?Math.max(1,Math.ceil(axis.min)):100;
     weight.max=axis?Math.min(950,Math.floor(axis.max)):900;
     weight.value=f.weight||400;
     $('#weightValue').textContent=f.weight||'默认';
   }
-  ui.value=f.ui;cand.value=f.candidate;
   ui.onchange=()=>{f.ui=ui.value;f.axes={};axes();};
   cand.onchange=()=>{f.candidate=cand.value;f.weight=0;weightRange();};
   weight.oninput=()=>{$('#weightValue').textContent=weight.value;f.weight=+weight.value;};

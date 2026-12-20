@@ -7,6 +7,9 @@
 #batchBar button,#themeActions button{font-size:.9rem;color:var(--accent);padding:4px 9px}
 #batchBar select{font-size:.9rem;--field-min:30px}
 #batchCount{color:var(--muted);font-size:.86rem}
+#batchTarget,#batchName{display:block;width:100%;margin:8px 0 12px}
+#batchName{padding:7px 10px;border-radius:var(--radius-control);border:1px solid var(--control-line);background:var(--card)}
+#groupBatchForm .groupRow input{accent-color:var(--accent)}
 #batchBar [data-batch=remove],#themeActions [data-single=remove]{color:#a54739}
 #batchBar [data-batch=remove]:hover,#themeActions [data-single=remove]:hover{background:#fff0ec}
 #themeActions{flex-wrap:nowrap;gap:2px}

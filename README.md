@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>
+  <a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="docs/路线规划.md">路线规划</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>
 </p>
 
 <img src="docs/gallery.png" alt="青绿配色的主题库，右侧为 Gruvbox·交弦的横排预览">
@@ -31,6 +31,8 @@
 <h2>收藏与制作</h2>
 
 <strong>日常使用</strong>　给喜欢的主题点亮星标，按习惯分组、拖动排序。成套的主题可以批量安装、备份或卸载。
+
+<strong>短语换肤</strong>　在清风里选中一条短语，就能从收藏或分组中随机换一款主题。用「主题方案」设置单轮不重复，也能让同一条短语在白天和夜间选用不同的主题。
 
 <strong>制作模式</strong>　把本地工程和清风里安装的版本放在一起对照。翻看原稿与历次预览，在主题详情里修改描述和标签，保存回工程。
 

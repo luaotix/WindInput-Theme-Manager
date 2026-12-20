@@ -8,10 +8,12 @@ import re
 from pathlib import Path
 import sqlite3
 import subprocess
+import tempfile
 import sys
 import time
 import threading
 import tomllib
+from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
 from wind import Wind, PROJECT, PIPE, LOCAL, PROGRAM
@@ -25,10 +27,35 @@ from wtm_data import PROFILE, open_library
 from theme_actions import Batch
 from trial_room import TrialRoom, JOURNAL
 from group_phrase import GroupPhrase, SORTS, DEFAULTS
+from group_folders import GroupFolders
 
 ONE_COMMANDER = Path(LOCAL.get("fileManager") or "OneCommander.exe")
 ERRORS = (OSError, ValueError, RuntimeError, BadZipFile, subprocess.TimeoutExpired)
 MAIN_NAV = ["all", "openRoom", "allPhotos", "fav", "recent", "mine", "local", "shelf"]
+SEARCH_SCOPES = ("themes", "photos", "room")
+SEARCH_LIMIT = 5
+MAX_SEARCH_LIMIT = 30
+REPOSITORY = "luaotix/WindInput-Theme-Manager"
+PROJECT_LINKS = {"github": "", "releases": "/releases", "latest": "/releases/latest",
+                 "guide": "/blob/main/docs/guide.md", "issues": "/issues", "license": "/blob/main/LICENSE"}
+
+
+def latest_release(current):
+    """只比较公开正式版。预览版只在同版转正或已有更高版本时提示。"""
+    request = Request(f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
+                      headers={"User-Agent": "WindInput-Theme-Manager", "Accept": "application/vnd.github+json"})
+    with urlopen(request, timeout=8) as response:
+        release = json.loads(response.read(512 * 1024))
+    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+        raise ValueError("无效的发布信息")
+    version = re.fullmatch(r"v?(\d+\.\d+\.\d+)", str(release.get("tag_name", "")))
+    local = re.fullmatch(r"(\d+\.\d+\.\d+)(-preview)?", current)
+    if not version or not local:
+        raise ValueError("无法识别版本号")
+    remote = version[1]
+    newer = tuple(map(int, remote.split("."))) > tuple(map(int, local[1].split(".")))
+    state = "new" if newer else "stable" if local[2] and remote == local[1] else "current"
+    return dict(version=remote, state=state, notes=(release.get("body") or "").strip()[:4000])
 
 
 def validate_main_order(order):
@@ -89,6 +116,7 @@ class Library:
         self.examples = Examples()
         self.media = {}
         self.photo_paths = {}
+        self._drag_dir = None
         self.trial = None if preview else self.get("trial")
         self.trial_notice = ""
         self.room = TrialRoom(self)
@@ -123,6 +151,25 @@ class Library:
         prefs = self.get("sidebar", dict(width=0, collapsed=False))
         return dict(width=prefs.get("narrowWidth", prefs["width"]), collapsed=prefs["collapsed"])
 
+    def search_history(self, scope, term, *, remove=False):
+        if scope not in SEARCH_SCOPES or not isinstance(term, str) or len(term) > 512:
+            raise ValueError("搜索记录无效。")
+        term = term.strip()
+        if remove and not term:
+            raise ValueError("请选择要删除的搜索记录。")
+        with self.db:
+            history = self.get("searchHistory", {})
+            limit = self.get("searchLimit", SEARCH_LIMIT)
+            previous = [s for s in history.get(scope, []) if s.casefold() != term.casefold()]
+            if remove and previous:
+                history[scope] = previous
+            elif not remove and term and limit:
+                history[scope] = [term, *previous[:limit-1]]
+            else:
+                history.pop(scope, None)
+            self.put("searchHistory", history)
+        return history
+
     def settings(self):
         opener = self.opener()
         theme = self.get("uiTheme")
@@ -138,6 +185,8 @@ class Library:
         local = bool(roles & {"projects", "packages", "archive"})
         pictures = local or "originals" in roles or any(k.startswith("extra") for k in roles)
         return dict(uiTheme=theme if theme in UI_THEMES else UI_THEMES[0],
+                    searchLimit=self.get("searchLimit", SEARCH_LIMIT), maxSearchLimit=MAX_SEARCH_LIMIT,
+                    searchHistory=self.get("searchHistory", {}),
                     directories=directories, folderLabels=layout.labels, hasProjects=local, hasPictures=pictures,
                     dataDir=str(self.profile), creator=self.creator, workspace=self.workspace(), author=self.author, font=self.font,
                     shortcuts=self.get("shortcuts", SHORTCUTS.copy()), shortcutDefaults=SHORTCUTS.copy(),
@@ -164,6 +213,10 @@ class Library:
             raise ValueError("制作者名字过长。")
         if "uiTheme" in args and args["uiTheme"] not in UI_THEMES:
             raise ValueError("请选择有效的管理器主题。")
+        if "searchLimit" in args:
+            limit = args["searchLimit"]
+            if type(limit) is not int or not 0 <= limit <= MAX_SEARCH_LIMIT:
+                raise ValueError("请选择有效的搜索历史条数。")
         font = typography.validate(args.get("font",self.font))
         shortcuts = validate_shortcuts(args["shortcuts"]) if "shortcuts" in args else None
         opener = args.get("opener",self.opener()).strip().strip('"')
@@ -202,6 +255,10 @@ class Library:
             self.put("font",font)
             if "uiTheme" in args:
                 self.put("uiTheme", args["uiTheme"])
+            if "searchLimit" in args:
+                self.put("searchLimit", limit)
+                history = self.get("searchHistory", {})
+                self.put("searchHistory", {k: v[:limit] for k, v in history.items()} if limit else {})
             if "mainOrder" in args:
                 self.put("nav.main", validate_main_order(args["mainOrder"]))
             if shortcuts is not None:
@@ -274,14 +331,37 @@ class Library:
 
     def snapshot(self):
         previous = self.get("previous") if self.current == self.get("last") else None
-        groups = [self.group(gid, name) for gid, name in
-            self.db.execute("SELECT id,name FROM groups ORDER BY id")]
+        groups = [node | self.group(node["id"], node["name"]) for node in GroupFolders(self).walk()]
         note, self.trial_notice = self.trial_notice, ""
         return dict(settings=self.settings(), items=list(self.items.values()), current=self.current, error=self.error,
                     trial=self.trial, notice=note, view="names" if self.get("namesOnly") else self.get("view", "compact"),
                     previous=previous if not self.trial and self.installed(previous) else None, groups=groups,
                     favorites=[r[0] for r in self.db.execute("SELECT theme FROM favorites")],
                     recent={k: [seen, uses] for k, seen, uses in self.db.execute("SELECT * FROM recent")})
+
+    def add_members(self, keys, gid=None, name="", parent=None):
+        if not isinstance(keys, list) or not keys or any(
+                not isinstance(k, str) or k not in self.items for k in keys):
+            raise ValueError("所选主题已变化，请刷新后重试。")
+        keys = list(dict.fromkeys(keys))
+        with self.db:
+            if gid is None:
+                name = name.strip()
+                if not 1 <= len(name) <= 32:
+                    raise ValueError("分组名需要 1 至 32 个字。")
+                self.db.execute("BEGIN IMMEDIATE")
+                gid = GroupFolders(self).create(name, parent)
+            else:
+                row = self.db.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+                if not row:
+                    raise ValueError("分组已不存在，请刷新。")
+                name = row[0]
+            added = self.db.executemany("INSERT OR IGNORE INTO members(gid,theme) VALUES(?,?)",
+                                        ((gid, key) for key in keys)).rowcount
+            pref = self.get(f"group.{gid}")
+            if added and pref:
+                self.put(f"group.{gid}", dict(sort=pref["sort"], order=self.group(gid, name)["members"]))
+        return dict(state=self.snapshot(), added=added, name=name)
 
     def edit(self, op, args):
         key = args.get("key")
@@ -305,15 +385,24 @@ class Library:
                 pref = self.get(f"group.{gid}")
                 if pref:
                     self.put(f"group.{gid}", dict(sort=pref["sort"], order=self.group(gid, "")["members"]))
-            elif op == "create":
-                gid = self.db.execute("INSERT INTO groups(name) VALUES(?)", (name,)).lastrowid
-                if key in self.items:
-                    self.db.execute("INSERT INTO members VALUES(?,?)", (gid, key))
+            elif op in ("create", "moveGroup", "orderGroups", "groupIcon", "remove"):
+                # 锁定后再检查整个分支，避免两个窗口同时移动造成环路。
+                self.db.execute("BEGIN IMMEDIATE")
+                folders = GroupFolders(self)
+                if op == "create":
+                    gid = folders.create(name, args.get("parent"))
+                    if key in self.items:
+                        self.db.execute("INSERT INTO members VALUES(?,?)", (gid, key))
+                elif op == "moveGroup":
+                    folders.move(gid, args["parent"])
+                elif op == "orderGroups":
+                    folders.reorder(args["parent"], args["previous"], args["order"])
+                elif op == "groupIcon":
+                    folders.change_icon(gid, args["icon"], args.get("recursive", False))
+                else:
+                    folders.remove(gid)
             elif op == "rename":
                 self.db.execute("UPDATE groups SET name=? WHERE id=?", (name, gid))
-            elif op == "remove":
-                self.db.execute("DELETE FROM groups WHERE id=?", (gid,))
-                self.db.execute("DELETE FROM prefs WHERE key=?", (f"group.{gid}",))
             else:
                 raise ValueError("不支持的操作")
         return self.snapshot()
@@ -468,6 +557,34 @@ class Library:
         name = "pictureFavorites:" + os.path.normcase(str(self.project))
         return name, set(self.get(name, []))
 
+    def photo_file(self, args, drag):
+        """只接受图片库或作品详情已登记的图片，网页不指定本机文件路径。"""
+        relative, token = args["path"], args["id"]
+        album = self.media.get(args.get("owner"))
+        if token == "cover" and album:
+            cover = next((x for x in album[0]["images"] if x["id"] == "cover" and x["path"] == relative), None)
+            if cover:
+                package = self.layout.resolve(relative.removesuffix(" / preview.png"), "packages", "archive")
+                if not package.is_file():
+                    raise ValueError("主题包已移除，请刷新。")
+                if not drag:
+                    return package
+                if self._drag_dir is None:
+                    self._drag_dir = tempfile.TemporaryDirectory(prefix="WTM-cover-", ignore_cleanup_errors=True)
+                png = base64.b64decode(cover["url"].split(",", 1)[1], validate=True)
+                file = Path(self._drag_dir.name) / ("preview-" + hashlib.sha256(png).hexdigest()[:12] + ".png")
+                if not file.exists():
+                    with file.open("xb") as stream:
+                        stream.write(png)
+                return file
+        source = self.photo_paths.get((relative, token)) or (album and album[1].get(token))
+        if source:
+            path = Path(source)
+            if (path == self.layout.resolve(relative) and path.is_file()
+                    and path.suffix.lower() in works.IMAGES | {".svg", ".bmp", ".ico"}):
+                return path
+        raise ValueError("图片已移除或位置已变化，请刷新。")
+
     def manage_photo(self, op, args):
         relative = args["path"]
         token = args["id"]
@@ -506,7 +623,11 @@ class Library:
         return relative in marks
 
     def request(self, op, args):
+        if op == "addMembers":
+            return self.add_members(**args)
         key = args.get("key")
+        if op in ("searchHistory", "removeSearchTerm"):
+            return self.search_history(args.get("scope"), args.get("term"), remove=op=="removeSearchTerm")
         if self.preview_mode:
             if op in ("shutdown", "roomExit"):
                 notice = self.room.close()
@@ -519,6 +640,13 @@ class Library:
             if (op not in ("refresh", "cancelExamples", "native", "preview", "album", "fonts")
                     and (self.room.original or self.get(JOURNAL))):
                 raise ValueError("请先退出试打室或刷新以恢复试打设置。")
+        if op == "aboutLink":
+            if key == "data":
+                return self._launch_folder(self.profile)
+            if key not in PROJECT_LINKS:
+                raise ValueError("未知的项目链接。")
+            os.startfile(f"https://github.com/{REPOSITORY}"+PROJECT_LINKS[key])
+            return True
         if op == "detectDirectories":
             return detect(args["root"], self.layout)
         if op == "sortGroup":
@@ -571,8 +699,11 @@ class Library:
             return True
         if op == "settings":
             return self.configure(args)
-        if not self.creator and op in ("album","photoIndex","favoritePhoto","recyclePhoto","compare","record","project","folder","addImages","keepImage"):
+        if not self.creator and op in ("album","photoIndex","favoritePhoto","recyclePhoto","dragPhoto","photoFolder","compare","record","project","folder","addImages","keepImage"):
             raise ValueError("请先启用制作模式。")
+        if op in ("dragPhoto", "photoFolder"):
+            file = self.photo_file(args, op == "dragPhoto")
+            return str(file) if op == "dragPhoto" else self._launch_folder(file.parent)
         if self.preview_mode and op == "apply" and args.get("intent")!="pane":
             raise ValueError("WTM 仅允许通过详情面板的使用按钮切换主题。")
         if self.preview_mode and op in ("trial","inspect","import"):
@@ -749,6 +880,8 @@ def serve(library):
             except Exception:
                 pass  # 断开时无法确认恢复，保留记录，下次启动重试。
         library.examples.close()
+        if library._drag_dir is not None:
+            library._drag_dir.cleanup()
         # 窗口进程意外退出会关闭标准输入，尽力恢复。无法确认时保留 SQLite 中的记录。
         if library.trial:
             try:
@@ -766,11 +899,23 @@ def _protocol(library):
             except (OSError, ValueError):
                 pass  # 关闭窗口后迟到的实窗图不再需要
 
+    # 等待网络时仍可退出设置、关闭窗口或继续向后台发送其他请求。
+    def check_update(request_id, version):
+        try:
+            result = latest_release(version)
+        except Exception:
+            write(dict(id=request_id, error="暂时无法获取版本信息，请稍后重试，或打开版本记录查看。"))
+        else:
+            write(dict(id=request_id, data=result))
+
     for line in sys.stdin:
         reply = {"id": None}
         try:
             msg = json.loads(line)
             reply["id"] = msg["id"]
+            if msg["op"] == "checkUpdate":
+                threading.Thread(target=check_update, args=(msg["id"], msg["args"]["version"]), daemon=True).start()
+                continue
             if msg["op"] == "examples":
                 if not library.settings()["tools"]:
                     raise ValueError("当前工程没有配置隔离预览工具。")
@@ -782,6 +927,9 @@ def _protocol(library):
                 library.examples.submit(msg["id"], library.items.get(args["key"]), args, write)
                 continue
             reply["data"] = library.request(msg["op"], msg.get("args", {}))
+            if msg["op"] == "dragPhoto":
+                write(dict(dragPhoto=reply["data"], id=reply["id"]))
+                continue
             if msg["op"] in ("refresh", "settings"):
                 write({"clearGallery": True})
             if msg["op"] in ("sourceIndex","photoIndex"):

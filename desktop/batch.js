@@ -29,6 +29,7 @@ function updateBatch(rows=matching()){
   const hidden=picks.size-n;
   $('#batchCount').textContent='已选 '+picks.size+(hidden?'（含筛选外 '+hidden+'）':'');
   $('#uncheck').hidden=!picks.size;
+  $('#batchGroup').disabled=!picks.size;
   const items=[...picks].map(key=>byId.get(key));
   const can={install:items.some(t=>t.installed===false),backup:items.some(t=>t.installed!==false),remove:items.some(removable)};
   for(const button of $$('[data-batch]')){
@@ -55,6 +56,58 @@ selectAll.onchange=()=>{
 $('#uncheck').onclick=()=>{
   picks.clear();for(const input of $$('.nameRow input'))input.checked=false;
   updateBatch();
+};
+$('#batchGroup').onclick=()=>{
+  const visible=matching().filter(t=>picks.has(t.id)).map(t=>t.id);
+  const shown=new Set(visible),outside=[...picks].filter(key=>!shown.has(key));
+  show('批量加入分组',`
+    <form id="groupBatchForm">
+      <label for="batchTarget">目标分组</label>
+      <select id="batchTarget">
+        ${data.groups.length?'<option value="" disabled selected>选择分组</option>':''}
+        ${data.groups.map(g=>`<option value="${g.id}">${esc(groupPath(g))}</option>`).join('')}
+        <option value="new">＋ 新建分组</option>
+      </select>
+      <input id="batchName" type="text" maxlength="32" placeholder="输入新分组名称" aria-label="新分组名称">
+      ${parentSelector('batchParent')}
+      ${outside.length?`<label class="groupRow"><input id="includeOutside" type="checkbox">同时加入筛选外已勾选的 ${outside.length} 款</label>`:''}
+      <p class="meta" id="groupSummary" aria-live="polite"></p>
+      <div class="actions"><button type="button" class="secondary" id="cancel">取消</button>
+        <button class="primary" id="joinGroup" type="submit">加入分组</button></div>
+    </form>`);
+  const target=$('#batchTarget'),name=$('#batchName'),include=$('#includeOutside'),join=$('#joinGroup');
+  const keys=()=>include?.checked?visible.concat(outside):visible;
+  function update(){
+    const creating=target.value==='new',selected=keys();
+    name.hidden=!creating;
+    if($('#batchParent'))$('#batchParent').parentElement.hidden=!creating;
+    const members=new Set(data.groups.find(g=>g.id===Number(target.value))?.members);
+    const skip=selected.filter(key=>members.has(key)).length;
+    $('#groupSummary').textContent='已选 '+selected.length+' 款'+(skip?'，其中 '+skip+' 款已在组内，将跳过':'');
+    join.disabled=!target.value||selected.length===skip||(creating&&!name.value.trim());
+    join.textContent=creating?'新建并加入':'加入分组';
+  }
+  target.onchange=()=>{update();if(!name.hidden)name.focus();};
+  name.oninput=update;
+  if(include)include.onchange=update;
+  $('#cancel').onclick=()=>modal.close();
+  $('#groupBatchForm').onsubmit=e=>{
+    e.preventDefault();
+    if(join.disabled)return;
+    run(async()=>{
+      const chosen=keys(),gid=target.value==='new'?null:Number(target.value);
+      join.disabled=true;
+      try{
+        const parent=gid===null?Number($('#batchParent')?.value)||null:null;
+        const result=await send('addMembers',{keys:chosen,gid,name:name.value.trim(),parent});
+        for(const key of chosen)picks.delete(key);
+        modal.close();setState(result.state);
+        toast('已加入「'+result.name+'」'+result.added+' 款'+(chosen.length>result.added?'，跳过 '+(chosen.length-result.added)+' 款':''));
+      }finally{if(modal.open)update();}
+    });
+  };
+  update();
+  (name.hidden?target:name).focus();
 };
 function showThemeActions(t){
   const box=document.createElement('div');
@@ -83,7 +136,7 @@ window.addEventListener('dragstart',e=>{
   hideDrop();
 },true);
 const fileDrag=e=>e.dataTransfer?.types.includes('Files');
-const canDrop=()=>albumView.hidden&&!groupDrag&&!navDrag&&settingsPane.hidden&&room.hidden&&!roomPending&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!data.trial&&!!data.current;
+const canDrop=()=>albumView.hidden&&!draggingPhoto&&!groupDrag&&!navDrag&&settingsPane.hidden&&room.hidden&&!roomPending&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!!data.current;
 function hideDrop(){dropHint.hidden=true;}
 for(const type of ['dragenter','dragover'])window.addEventListener(type,e=>{
   if(!fileDrag(e))return;

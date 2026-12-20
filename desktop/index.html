@@ -2,10 +2,11 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https://photos.invalid; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src 'none'; worker-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
 <title>{{WTM_NAME}} · {{WTM_VERSION}}</title>
 <style>/*APP_CSS*/</style>
-<body class="reader previewBuild" data-restore="RESTORE_STATE">
+<body class="reader" data-restore="RESTORE_STATE">
 <aside>
   <div class="brand" title="{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}})"><img alt="" src="data:image/png;base64,APP_LOGO"><div><span class="fullBrand">{{WTM_NAME}}</span><span class="shortBrand">{{WTM_SHORT}}</span><small><span id="brandMode"></span><span class="brandVersion"> · {{WTM_VERSION}}</span></small></div></div>
   <nav id="nav"></nav>
@@ -15,6 +16,7 @@
   </div>
   <div id="split" role="separator" aria-label="侧栏宽度" title="拖动调整宽度，双击恢复自动宽度，按回车切换图标栏" aria-orientation="vertical" tabindex="0"></div>
 </aside>
+<section id="phrasePage" aria-label="主题短语" hidden></section>
 <section class="options" id="settingsPane" role="main" aria-label="设置" hidden></section>
 <main>
   <header>
@@ -27,22 +29,19 @@
     <div class="topActions">
       <button id="editor" class="ghostLink" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
       <button id="market" class="ghostLink" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
-      <button id="try" class="secondary" disabled><span data-icon="keyboard"></span><span id="tryText">临时试打</span></button>
       <button id="import" class="primary" title="选择文件或将 .wtheme 主题包拖入窗口" disabled><span data-icon="upload"></span>导入主题</button>
     </div>
   </header>
   <section class="now" hidden>
     <span data-icon="check"></span><span id="activeLabel">正在使用</span>
     <button id="active" title="查看当前主题"></button>
-    <span id="returnInfo" class="truncate"></span>
-    <button id="back" class="return" hidden><span data-icon="undo"></span>上一款</button>
   </section>
   <section id="notice" hidden></section>
   <div class="workspace">
   <section class="library">
   <div class="toolbar">
     <h1 id="heading">全部主题</h1><span id="count"></span>
-    <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="edit" id="rename" title="重命名分组"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
+    <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
     <div class="space"></div>
     <button class="icon" id="random" title="从筛选结果中随机查看一款" data-icon="shuffle"></button>
     <select id="stage" aria-label="定稿状态" title="按个人作品安装版号筛选">
@@ -73,6 +72,7 @@
     </select>
     <span id="batchCount" aria-live="polite"></span>
     <button id="uncheck">清空</button><div class="space"></div>
+    <button id="batchGroup" disabled><span data-icon="folder"></span>批量加入分组</button>
     <button data-batch="install">安装</button><button data-batch="backup">备份到…</button><button data-batch="remove">卸载</button>
   </div>
   <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
@@ -84,11 +84,6 @@
       <div class="paneMeta">
         <div id="paneVersion"></div>
         <button id="project" class="secondary" hidden><span data-icon="folder"></span>打开工程</button>
-      </div>
-      <div id="typing" hidden>
-        <div class="typingHead"><strong>临时试打</strong><div class="space"></div><button id="erase">清空文字</button><button id="expandPad"><span data-icon="expand"></span><span>展开试打区</span></button></div>
-        <textarea id="pad" spellcheck="false" autocomplete="off" placeholder="在这里用清风打字，试试长句、翻页或换行…" aria-label="临时试打输入框"></textarea>
-        <p id="padHelp">点击左侧主题继续试打，退出时恢复原主题并清空文字。</p>
       </div>
       <section id="inspection">
       <div id="currentPreview">
@@ -134,12 +129,13 @@
       </section>
     </div>
     <div id="paneActions" class="actions"></div>
+    <section id="groupPhrasePane" aria-label="分组短语" hidden></section>
   </section>
   </div>
 </main>
 <section id="room" aria-label="试打室" hidden>
   <div class="roomSide" id="roomSide">
-    <div class="roomTools"><span data-icon="keyboard"></span><strong>试打室</strong><button id="roomReset" title="还原进入时的主题和参数"><span data-icon="undo"></span>还原设置</button></div>
+    <div class="roomTools"><span data-icon="keyboard"></span><strong>试打室</strong><button id="roomReset" title="撤销试打室的临时改动，保留在清风中修改的设置"><span data-icon="undo"></span>还原设置</button></div>
     <div class="roomFilter">
       <input type="search" id="roomQuery" placeholder="搜索主题或作者" aria-label="搜索已安装主题" autocomplete="off">
       <select id="roomGroup" aria-label="筛选试打主题"></select>
@@ -175,7 +171,10 @@
       <button id="roomClear" class="secondary">清空文字</button>
       <button id="roomExit" class="primary">退出试打 <kbd>Esc</kbd></button>
     </div>
-    <div id="roomMessage" role="alert" hidden></div>
+    <div id="roomMessage" hidden>
+      <span id="roomReason" role="alert"></span>
+      <button id="roomRetry" class="primary" title="重新连接清风，核对日用设置并保留试打文字">继续试打</button>
+    </div>
     <div id="roomPaper">
       <div id="roomRules" aria-hidden="true"></div>
       <textarea id="roomText" aria-label="试打区" autocomplete="off" spellcheck="false" placeholder="在这里试打…"></textarea>
@@ -190,7 +189,7 @@
     </div><button class="secondary" id="leaveAlbum">返回主题库</button>
     <h2 id="albumTitle" class="truncate">图片库</h2>
     <div class="space"></div>
-    <label id="imageSearch"><span data-icon="search"></span><input id="photoQuery" type="search" placeholder="搜索图名、路径或版本" aria-label="搜索图片"></label>
+    <label id="imageSearch"><span data-icon="search"></span><input id="photoQuery" type="search" autocomplete="off" placeholder="搜索图名、路径或版本" aria-label="搜索图片"></label>
     <button id="reloadPhotos" class="icon" data-icon="refresh" aria-label="刷新图片" title="刷新图片（F5）"></button>
     <button class="secondary" id="openSaved" hidden>打开预览目录</button>
     <button class="primary" id="addPhotos" hidden>＋ 添加预览图</button>
@@ -212,10 +211,10 @@
         <button class="icon" id="prevPhoto" aria-label="上一张" title="上一张（←）" data-icon="left"></button>
         <span id="counter"></span><button class="icon" id="nextPhoto" aria-label="下一张" title="下一张（→）" data-icon="right"></button>
         <button class="icon" id="expandPhoto" data-icon="expand" title="沉浸浏览（双击图片）" aria-label="沉浸浏览" disabled></button></div>
-      <div id="canvas" tabindex="-1" aria-label="滚轮缩放，拖动平移，长按临时放大，双击沉浸浏览"><img alt="图片预览" draggable="false"><span id="imageNotice" hidden></span></div>
+      <div id="canvas" tabindex="-1" aria-label="拖出图片文件，滚轮缩放，放大后拖动平移，Ctrl 加拖动始终拖出文件，长按临时放大，双击沉浸浏览"><img alt="图片预览" draggable="false"><span id="imageNotice" hidden></span></div>
       <div id="imageInfo">
         <div class="imageTools"><span id="imageKind"></span><button id="favoritePhoto" aria-pressed="false"><span data-icon="star"></span><span>收藏</span></button><button id="goWork">查看作品</button><button id="keepPhoto">保存至主题工程</button>
-          <span class="space"></span><span id="photoScale"></span><button id="zoom">实际尺寸</button><button id="recyclePhoto" title="将选中的图片文件移入回收站（Delete）" aria-keyshortcuts="Delete" data-icon="trash" aria-label="删除图片，移入回收站"></button></div>
+          <span class="space"></span><span id="photoScale"></span><button id="zoom">实际尺寸</button><button id="photoFolder" data-icon="folder" aria-label="打开所在文件夹"></button><button id="recyclePhoto" title="将选中的图片文件移入回收站（Delete）" aria-keyshortcuts="Delete" data-icon="trash" aria-label="删除图片，移入回收站"></button></div>
         <dl><div><dt>尺寸</dt><dd id="imageSize"></dd></div><div><dt>大小</dt><dd id="imageBytes"></dd></div>
           <div><dt id="timeLabel">修改时间</dt><dd id="imageTime"></dd></div></dl>
         <div id="imagePath"></div>
@@ -259,7 +258,13 @@
     <button id="stageReload" data-icon="refresh" title="重新绘制"></button>
   </div>
 </dialog>
+<div id="groupMenu" popover="auto" role="menu" aria-label="分组操作" tabindex="-1"></div>
 <dialog id="modal"><div id="content"></div></dialog>
+<div id="recentSearches" hidden>
+  <div class="historyHead">最近搜索<button id="clearSearches" type="button" tabindex="-1" title="清空当前搜索框的历史">清空</button></div>
+  <div id="searchEmpty" hidden>暂无记录，输入后稍作停顿或按回车即可保存。</div>
+  <div id="searchOptions" role="listbox" aria-label="最近搜索"></div>
+</div>
 <div id="toast" role="status" hidden></div>
 <div id="dropHint" hidden><span data-icon="upload"></span>松开以导入 .wtheme 主题包</div>
 <script>/*APP_JS*/</script>

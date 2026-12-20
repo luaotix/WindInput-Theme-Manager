@@ -3,6 +3,7 @@ from datetime import datetime
 import json
 import re
 import secrets
+from group_folders import GroupFolders
 
 SORTS = ("custom", "updated", "name", "series", "version", "recent", "used")
 DEFAULTS = dict(code="wtm", weight=1000, position=0, sequence="current")
@@ -65,16 +66,22 @@ class GroupPhrase:
             return old, count-1
         return None, count
 
-    def check_members(self, gid, keys):
-        members = {r[0] for r in self.lib.db.execute("SELECT theme FROM members WHERE gid=?", (gid,))}
+    def check_members(self, gid, keys, recursive):
+        if type(recursive) is not bool:
+            raise ValueError("请选择有效的导入范围。")
+        folders = GroupFolders(self.lib)
+        folders.require(gid)
+        branch = folders.branch(gid) if recursive else [gid]
+        members = {r[0] for folder in branch for r in self.lib.db.execute(
+            "SELECT theme FROM members WHERE gid=?", (folder,))}
         installed = {k for k in members if self.lib.installed(k)}
         if not installed or len(keys) != len(installed) or set(keys) != installed:
             raise ValueError("请刷新分组，确认已安装的主题后再导入。")
         if not self.lib.current or self.lib.trial:
             raise ValueError("请先连接清风并退出试打。")
-        return members
+        return members, branch
 
-    def prepare(self, gid, keys, name, code, weight, position, sequence):
+    def prepare(self, gid, keys, name, code, weight, position, sequence, recursive=False):
         self.plan = None
         name, code = name.strip(), code.strip()
         if name.startswith("【") and name.endswith("】"):
@@ -87,23 +94,25 @@ class GroupPhrase:
             raise ValueError("权重和顺序请填写整数。")
         if sequence not in ("current", *SORTS):
             raise ValueError("轮换顺序无效。")
-        self.check_members(gid, keys)
+        _, branch = self.check_members(gid, keys, recursive)
         text = command(name, keys)
         old, others = self.target(code, name)
         target = dict(code=code, text=text, enabled=True, weight=weight, position=position)
         action = "add" if old is None else "same" if all(old.get(k) == v for k,v in target.items()) else "update"
         token = secrets.token_hex(16)
         prefs = dict(code=code, weight=weight, position=position, sequence=sequence)
-        self.plan = (token, gid, keys, name, prefs, old, target, action)
+        self.plan = (token, gid, keys, name, prefs, old, target, action, recursive, branch)
         return dict(token=token, action=action, text=text, others=others)
 
     def commit(self, token, remember=False):
         plan, self.plan = self.plan, None
         if not plan or token != plan[0]:
             raise ValueError("预览已变化，请重新确认。")
-        _, gid, keys, name, prefs, old, target, action = plan
+        _, gid, keys, name, prefs, old, target, action, recursive, branch = plan
         code = prefs["code"]
-        members = self.check_members(gid, keys)
+        members, current = self.check_members(gid, keys, recursive)
+        if current != branch:
+            raise ValueError("分组层级已变化，请刷新后重新预览。")
         online, _ = self.lib.wind.listing()
         if set(keys) != members.intersection(online):
             raise ValueError("清风的安装列表已变化，请先刷新分组。")

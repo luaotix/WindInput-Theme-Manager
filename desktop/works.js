@@ -123,7 +123,24 @@ async function loadAlbum(t,force=false){
 
 // 主题详情和全库共用同一棵目录树。只挂载可视范围附近的缩略图资源。
 const treeBox=$('#sourceTree'), photoQuery=$('#photoQuery'), photoFilters=$('#photoFilters');
-let folderNames=Object.create(null);
+// 工作区提供固定的用途标签，实际路径及同名目录的后缀由用户工作区决定。
+const sourceKinds=new Map([
+  ['原稿素材','art'],['试作图片','draft'],['主题工程','project'],
+  ['成品包','package'],['图片目录','extra'],['已停做','archive']
+]);
+const sourceMarks={
+  art:'M3 17l5-5 4 4 3-3 6 6M16.5 10.5h.1',
+  draft:'M7 17l.8-3 6-6 2.2 2.2-6 6zM12 10l2.2 2.2',
+  project:'M3 10h18M9 10v10',
+  package:'M8 12l4 4 4-4M12 9v7',
+  extra:'M9 13h6m-3-3v6',
+  archive:'M9 10l6 6m0-6-6 6'
+};
+function sourceIcon(kind){
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="currentColor" fill-opacity=".13" d="M2 6q0-2 2-2h6l2 2h8q2 0 2 2v10q0 2-2 2H4q-2 0-2-2z"/>
+    <path fill="none" d="${sourceMarks[kind]}"/></svg>`;
+}
 let imageTree=new Map(), folderPath='', expandedDirs=new Set(), albumOwner=null;
 const thumbLoader=new IntersectionObserver(entries=>{
   for(const {target,isIntersecting} of entries){
@@ -137,7 +154,7 @@ const thumbLoader=new IntersectionObserver(entries=>{
 const photoFavorites='@favorites';
 let canManagePhotos=false;
 function indexFolders(images){
-  folderNames=Object.assign(Object.create(null),data.settings.folderLabels);
+  const labels=new Map(Object.entries(data.settings.folderLabels||{}));
   imageTree=new Map([['',{name:'全部图片',count:0,children:[]}]]);
   for(const image of images){
     let path='';
@@ -146,7 +163,9 @@ function indexFolders(images){
     for(const name of folders){
       const next=path?path+'/'+name:name;
       if(!imageTree.has(next)){
-        imageTree.set(next,{name:path?name:folderNames[name]||name,parent:path,count:0,children:[]});
+        const kind=path?null:sourceKinds.get(labels.get(name))||'extra';
+        const title=kind&&kind!=='extra'?labels.get(name):name;
+        imageTree.set(next,{name:title,kind,parent:path,count:0,children:[]});
         imageTree.get(path).children.push(next);
       }
       imageTree.get(next).count++;path=next;
@@ -154,32 +173,42 @@ function indexFolders(images){
     image.directory=path;
   }
   const collator=new Intl.Collator('zh-CN',{numeric:true});
+  const order=[...sourceKinds.values()];
+  const rank=path=>order.indexOf(imageTree.get(path).kind);
   for(const [dir,node] of imageTree)node.children.sort((a,b)=>dir?collator.compare(a,b):
-    Object.keys(folderNames).indexOf(a)-Object.keys(folderNames).indexOf(b));
+    rank(a)-rank(b)||collator.compare(a,b));
 }
 function drawFolders(){
   if(canManagePhotos)imageTree.set(photoFavorites,{name:'收藏夹',count:overview.filter(x=>x.favorite).length,children:[]});
   const old=treeBox.scrollTop;
-  function item(path,depth){
+  function item(path,depth,index=0){
     const node=imageTree.get(path),open=!path||expandedDirs.has(path);
-    const alias=folderNames[path]?'<span class="dirAlias"> · '+esc(path)+'</span>':'';
-    return '<div class="srcRow" style="--level:'+Math.max(0,depth)+'" data-dir="'+esc(path)+'" aria-current="'+(folderPath===path)+'">'+
-      (path&&node.children.length?'<button class="srcExpand" aria-expanded="'+open+'" aria-label="'+(open?'折叠':'展开')+'">'+icon('right')+'</button>':'<i></i>')+
-      '<button class="srcName" title="'+esc(path===photoFavorites?node.name:path||node.name)+'">'+icon(path===photoFavorites?'star':path?'folder':'photos')+'<span class="truncate">'+
-      esc(node.name)+alias+'</span><small>'+node.count+'</small></button></div>'+
+    const branch=path&&node.children.length,expanded=branch?' aria-expanded="'+open+'"':'';
+    const badge=node.kind?sourceIcon(node.kind):icon(path===photoFavorites?'star':path?'folder':'photos');
+    const type=node.kind?' data-source="'+node.kind+'"':depth===1?' data-color="'+index%5+'"':'';
+    return '<div class="srcRow" style="--level:'+Math.max(0,depth)+'"'+type+' data-dir="'+esc(path)+'" aria-current="'+(folderPath===path)+'">'+
+      (branch?'<button class="srcExpand"'+expanded+' aria-label="'+(open?'收起':'展开')+esc(node.name)+'">'+icon('right')+'</button>':'<i></i>')+
+      '<button class="srcName"'+expanded+' title="'+esc(path===photoFavorites?node.name:path||node.name)+'">'+badge+'<span class="truncate">'+
+      esc(node.name)+'</span><small>'+node.count+'</small></button></div>'+
       (!path&&canManagePhotos?item(photoFavorites,0):'')+
-      (open?node.children.map(child=>item(child,depth+1)).join(''):'');
+      (open?node.children.map((child,i)=>item(child,depth+1,i)).join(''):'');
   }
+  const focus=document.activeElement,dir=focus.closest('#sourceTree [data-dir]')?.dataset.dir;
   treeBox.innerHTML=item('',-1);treeBox.scrollTop=old;
+  if(dir!==undefined){
+    const button=focus.matches('.srcExpand')?'.srcExpand':'.srcName';
+    treeBox.querySelector('[data-dir="'+CSS.escape(dir)+'"] '+button)?.focus({preventScroll:true});
+  }
 }
 function selectFolder(path,photo=null){
   folderPath=imageTree.has(path)||(canManagePhotos&&path===photoFavorites)?path:'';
-  for(let p=folderPath;p&&p!==photoFavorites;p=imageTree.get(p).parent)expandedDirs.add(p);
+  // 显示选中项只需要展开祖先，当前分支由用户控制。
+  for(let p=imageTree.get(folderPath)?.parent;p;p=imageTree.get(p).parent)expandedDirs.add(p);
   drawFolders();renderWall(photo);
   const row=treeBox.querySelector('[aria-current=true]');
   if(row){
     row.scrollIntoView({block:'nearest'});
-    if(path&&imageTree.get(folderPath).children.length&&row.getBoundingClientRect().bottom>treeBox.getBoundingClientRect().bottom-90)
+    if(expandedDirs.has(folderPath)&&row.getBoundingClientRect().bottom>treeBox.getBoundingClientRect().bottom-90)
       row.scrollIntoView({block:'start'});
   }
 }
@@ -187,9 +216,12 @@ treeBox.onclick=e=>{
   const row=e.target.closest('[data-dir]');
   if(!row)return;
   const path=row.dataset.dir;
-  if(e.target.closest('.srcExpand')){
+  if(row.querySelector('.srcExpand')){
     if(!expandedDirs.delete(path))expandedDirs.add(path);
-    drawFolders();return;
+    // 单独收放分支时保留当前图片、缩放、筛选和浏览历史。
+    if(path===folderPath||e.target.closest('.srcExpand')){
+      drawFolders();return;
+    }
   }
   if(path!==folderPath||photoQuery.value||photoFilter!=='全部')remember();
   photoQuery.value='';photoFilter='全部';selectFolder(path);
@@ -303,11 +335,13 @@ function displayPhoto(index){
   if(!x)photoView.immersive(false);
   $('#zoom').textContent='实际尺寸';$('#zoom').disabled=true;
   $('#prevPhoto').disabled=index<=0;$('#nextPhoto').disabled=index+1>=filteredPhotos.length;
-  $('#photoTitle').textContent=x?.name||'图片预览';$('#photoTitle').title=x?.path||'';
+  $('#photoTitle').textContent=x?.name||'图片预览';
+  $('#photoTitle').title=x?x.path+'\n拖动预览图可复制文件，缩放后按住 Ctrl 拖出':'';
   $('#counter').textContent=(x?index+1:0)+' / '+filteredPhotos.length;
   $('#imageInfo').hidden=!x;
   notice.hidden=false;notice.textContent=x?'加载中…':'暂无可预览的图片';
   if(!x)return;
+  $('#photoFolder').title='在 '+data.settings.fileManager+' 中打开'+(x.id.startsWith('cover-')?'主题包':'图片')+'所在文件夹';
   const card=wall.children[index];
   card.setAttribute('aria-current','true');card.scrollIntoView({block:'nearest'});
   $('#imageKind').textContent=(x.saved?'工程留存 · ':'')+x.category+(x.version?' · v'+x.version:'');
@@ -373,6 +407,43 @@ function managePhoto(remove){
   });
 }
 $('#favoritePhoto').onclick=()=>managePhoto(false);
+let draggingPhoto=false;
+async function photoFile(action,x){
+  if(!x||draggingPhoto)return;
+  const drag=action==='dragPhoto';
+  if(drag)draggingPhoto=true;
+  try{
+    await send(action,{id:x.id.startsWith('cover-')?'cover':x.id,path:x.path,owner:x.owner??collection?.item.id});
+  }catch(err){toast(err.message,true);}
+  finally{if(drag)draggingPhoto=false;}
+}
+$('#photoFolder').onclick=()=>photoFile('photoFolder',activePhoto);
+// 缩略图保留单击选图。越过拖动阈值才把文件交给 Windows。
+for(const list of [wall,$('#strip')]){
+  let press=null,dragged=false;
+  list.addEventListener('pointerdown',e=>{
+    dragged=false;
+    const card=e.target.closest('[data-picture]');
+    if(!card||e.button!==0||e.pointerType!=='mouse')return;
+    const image=list===wall?filteredPhotos[+card.dataset.index]:collection?.images?.find(x=>x.id===card.dataset.picture);
+    if(!image)return;
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,image,card};
+    card.setPointerCapture(e.pointerId);
+  });
+  list.addEventListener('pointermove',e=>{
+    if(press?.id!==e.pointerId||!(e.buttons&1)||Math.hypot(e.clientX-press.x,e.clientY-press.y)<5)return;
+    const {card,image}=press;
+    press=null;dragged=true;
+    card.releasePointerCapture(e.pointerId);
+    photoFile('dragPhoto',image);
+  });
+  for(const event of ['lostpointercapture','pointercancel','pointerup'])
+    list.addEventListener(event,e=>{if(press?.id===e.pointerId)press=null;});
+  list.addEventListener('click',e=>{
+    if(dragged&&e.detail){e.stopImmediatePropagation();e.preventDefault();}
+    dragged=false;
+  },true);
+}
 $('#recyclePhoto').onclick=()=>managePhoto(true);
 function viewPhoto(id){
   const index=filteredPhotos.findIndex(x=>x.id===id);
@@ -559,7 +630,11 @@ const photoView=(()=>{
     const twice=click&&Math.hypot(x-click.x,y-click.y)<8;
     stop();
     const p=press={id:e.pointerId,x,y,twice,saved:pose,base:pose||fit()};
+    const r=img.getBoundingClientRect();
+    p.onImage=e.pointerType==='mouse'&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
+    p.copy=p.onImage&&e.ctrlKey;
     box.setPointerCapture(p.id);
+    if(p.copy)return;
     p.timer=setTimeout(()=>{
       p.peek=true;box.classList.add('peeking');
       anchored(p.base,p.base.scale*2.5,x,y);
@@ -572,6 +647,7 @@ const photoView=(()=>{
     if(p.peek){anchored(p.base,p.base.scale*2.5,x,y);return;}
     if(!p.drag&&Math.hypot(dx,dy)<4)return;
     clearTimeout(p.timer);p.drag=true;
+    if(p.onImage&&(!pose||p.copy||e.ctrlKey)){stop();photoFile('dragPhoto',activePhoto);return;}
     if(!pose)return;
     box.classList.add('dragging');
     paint({scale:p.base.scale,x:p.base.x+dx,y:p.base.y+dy});
@@ -600,7 +676,7 @@ function albumKey(e){
   if(photoView.open&&e.key==='Escape'){e.preventDefault();if(!e.repeat)photoView.immersive(false);return;}
   if(photoView.open&&e.ctrlKey&&e.key.toLowerCase()==='f')photoView.immersive(false);
   if(e.key==='F5'){e.preventDefault();reloadLibrary();return;}
-  if(e.ctrlKey&&e.key.toLowerCase()==='f'){e.preventDefault();photoQuery.select();return;}
+  if(e.ctrlKey&&e.key.toLowerCase()==='f'){e.preventDefault();photoQuery.select();showSearchHistory(photoQuery);return;}
   if(e.key==='Escape'){
     if(document.activeElement===photoQuery&&photoQuery.value)return;
     leaveAlbum();return;
@@ -645,6 +721,8 @@ $('#metaEdit').onclick=async()=>{
     $('#metaEdit').disabled=true;
     const meta=await send('projectMeta',{key:t.id});
     if(selected!==t.id||draftKey(t.id)!==key||!creator)return;
+    meta.originalDescription=meta.description;
+    meta.originalTags=meta.tags;
     metaDrafts.set(key,meta);showMetadata(t);descriptionField.focus();
   }catch(err){toast(err.message,true);}
   finally{$('#metaEdit').disabled=false;}
@@ -696,7 +774,7 @@ function travelButtons(){
 }
 function resetTravel(){past.length=future.length=0;travelButtons();}
 function remember(){
-  if(skipTravel||travelling||!initialized||data.trial||!room.hidden)return;
+  if(skipTravel||travelling||!initialized||!room.hidden)return;
   const state=place();
   if(state.identity!==past.at(-1)?.identity)past.push(state);
   if(past.length>100)past.shift();
@@ -708,7 +786,8 @@ async function restorePlace(s){
   if(!sameAlbum){
     if(big.open&&s.kind!=='stage')big.close();
     scope=s.scope;q.value=s.query;stage.value=s.stage;sort.value=s.sort;tags=new Set(s.tags);
-    if(scope.startsWith('g:')&&!activeGroup())scope='all';
+    validateScope();
+    revealGroup(activeGroup());
     if(view==='names'&&s.kind==='album')changeView('compact');
     installFilter.value=view==='names'?s.install:'all';
     selected=byId.has(s.selected)?s.selected:data.current||data.items[0]?.id;
@@ -731,8 +810,11 @@ async function restorePlace(s){
   }
 }
 async function travel(delta){
+  if($('#exitGuard'))return;
   if(photoView.open){photoView.immersive(false);return;}
-  if(!initialized||travelling||busy||(!albumView.hidden&&!overview)||modal.open||data.trial||roomPending||!room.hidden||navDrag||groupDrag||$('#groupDraft'))return;
+  if(!initialized||travelling||busy||(!albumView.hidden&&!overview)||modal.open||roomPending||!room.hidden||navDrag||groupDrag||$('#groupDraft'))return;
+  if(!$('#phrasePage').hidden){if(delta<0)changePhrase(leaveThemePhrases,'返回前');return;}
+  if(!$('#groupPhrasePane').hidden){if(delta<0)closeGroupPhrase();return;}
   if(!settingsPane.hidden){if(delta<0)$('#exitSettings').click();return;}
   const from=delta<0?past:future,to=delta<0?future:past,here=place();
   while(from.at(-1)?.identity===here.identity)from.pop();

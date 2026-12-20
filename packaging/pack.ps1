@@ -1,0 +1,142 @@
+﻿[CmdletBinding()]
+param(
+    [ValidateSet('Stable', 'Preview')]
+    [string]$Channel = 'Stable',
+    [ValidatePattern('^[0-9][A-Za-z0-9._-]*$')]
+    [string]$Version,
+    [string]$OutDir = '',
+    [switch]$NoRestore,
+    [switch]$StrictLicenses
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$here = $PSScriptRoot
+$root = Split-Path -Parent $here
+if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $root 'dist' }
+$exeName = if ($Channel -eq 'Preview') { '清风输入法主题管理器 Preview.exe' } else { '清风输入法主题管理器.exe' }
+
+# The originals are versioned alongside NOTICE.md. Keep -StrictLicenses for existing callers.
+$licenses = [ordered]@{
+    'Microsoft-9-THIRD-PARTY-NOTICES.TXT' = '40686C6447A7D5B5D3693068E4571B5F483D7ED335AEEE773EF662440DE4C5D5'
+    'Microsoft-MIT.txt' = 'D7A68596AB69B06F51CA278A6545148E4269A9381C26D597C13DF5D88E08CF5B'
+    'Microsoft-THIRD-PARTY-NOTICES.TXT' = '6D15E10A101C6BFFF2AB4429ED061BF76C456FC4B23AD6B03E0D0F8377148A21'
+    'SQLitePCLRaw-LICENSE.txt' = 'CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30'
+    'Tomlyn-LICENSE.txt' = '48466291C29A20294CBC70944DED1C6C623640BEF82C563026E6E86F620DDDDB'
+    'WebView2-LICENSE.txt' = '0AF8F1B807512AAE39C2AC1AA4D0CAE65CABECB6FD554B8439A5162A0D6ECA55'
+    'WebView2-NOTICE.txt' = '106423785C5B7EBA0A8E61D1837F2132E9C828E20AD530F565D981C1DF60DD90'
+}
+
+# Replace individual files on the same volume. Restore the ZIP if the checksum is locked.
+function Publish-WtmPackage([string]$Staged, [string]$Target) {
+    $backup = "$Staged.previous"
+    $hadZip = [IO.File]::Exists($Target)
+    if ($hadZip) { [IO.File]::Replace($Staged, $Target, $backup) }
+    else { [IO.File]::Move($Staged, $Target) }
+    try {
+        if ([IO.File]::Exists("$Target.sha256")) {
+            [IO.File]::Replace("$Staged.sha256", "$Target.sha256", "$backup.sha256")
+        } else {
+            [IO.File]::Move("$Staged.sha256", "$Target.sha256")
+        }
+    } catch {
+        if ($hadZip) { [IO.File]::Replace($backup, $Target, $Staged) }
+        else { [IO.File]::Delete($Target) }
+        throw
+    }
+    [IO.File]::Delete($backup)
+    [IO.File]::Delete("$backup.sha256")
+}
+
+Push-Location -LiteralPath $root
+try {
+    $entries = [ordered]@{}
+    foreach ($name in $licenses.Keys) {
+        $path = Join-Path $root "LICENSES\$name"
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $licenses[$name]) {
+            throw "Missing or changed third-party license: LICENSES/$name"
+        }
+        $entries["LICENSES/$name"] = $path
+    }
+    $buildArgs = @('-NoProfile', '-File', (Join-Path $root 'build.ps1'))
+    if ($Channel -eq 'Preview') { $buildArgs += '-Preview' }
+    if ($NoRestore) { $buildArgs += '-NoRestore' }
+    & powershell.exe @buildArgs
+    if ($LASTEXITCODE) { throw 'Build failed' }
+
+    $bin = Join-Path $root 'src\Desktop\bin\Release\net48'
+    if (!$Version) {
+        $Version = (Get-Item -LiteralPath (Join-Path $bin $exeName)).VersionInfo.ProductVersion -replace '-preview$', ''
+        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid application version' }
+    }
+    $packageName = if ($Channel -eq 'Preview') { "WTM-$Version-preview-windows-x64" } else { "WTM-$Version-windows-x64" }
+
+    # Never ship stale files, test executables or browser data from a shared build directory.
+    foreach ($name in @(
+        $exeName, "$exeName.config", 'Wtm.Core.dll', 'Tomlyn.dll', 'e_sqlite3.dll',
+        'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll',
+        'Microsoft.Bcl.AsyncInterfaces.dll', 'System.Buffers.dll', 'System.Collections.Immutable.dll',
+        'System.IO.Pipelines.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll',
+        'System.Runtime.CompilerServices.Unsafe.dll', 'System.Text.Encodings.Web.dll',
+        'System.Text.Json.dll', 'System.Threading.Tasks.Extensions.dll'
+    )) { $entries[$name] = Join-Path $bin $name }
+    foreach ($name in @(
+        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'style.css',
+        'batch.css', 'batch.js', 'group.css', 'group.js', 'mode.css', 'mode.js',
+        'navigation.css', 'navigation.js', 'phrases.js', 'plans.js', 'plan-insights.js', 'room.css', 'room.js', 'works.css', 'works.js'
+    )) { $entries["desktop/$name"] = Join-Path $root "desktop\$name" }
+    foreach ($doc in @('LICENSE', 'LICENSES/GPL-3.0.txt', 'NOTICE.md')) {
+        $entries[$doc] = Join-Path $root $doc
+    }
+    $entries['使用说明.txt'] = Join-Path $here '使用说明.txt'
+
+    $expected = @{}
+    foreach ($key in $entries.Keys) {
+        $source = Get-Item -LiteralPath $entries[$key]
+        if (!$source.Length) { throw "Empty package input: $key" }
+        $expected["$packageName/$key"] = (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
+    }
+    $directory = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir))
+    $zipPath = Join-Path $directory.FullName "$packageName.zip"
+    $staged = "$zipPath.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $zip = [IO.Compression.ZipFile]::Open($staged, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($key in ($entries.Keys | Sort-Object)) {
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $zip, $entries[$key], "$packageName/$key", [IO.Compression.CompressionLevel]::Optimal
+                ) | Out-Null
+            }
+        } finally { $zip.Dispose() }
+
+        $verify = [IO.Compression.ZipFile]::OpenRead($staged)
+        $unpackedBytes = 0L
+        try {
+            foreach ($entry in $verify.Entries) {
+                $unpackedBytes += $entry.Length
+                $stream = $entry.Open()
+                try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+                finally { $stream.Dispose() }
+                if ($expected[$entry.FullName] -ne $actual) { throw "Invalid ZIP entry: $($entry.FullName)" }
+                $expected.Remove($entry.FullName)
+            }
+            if ($expected.Count) { throw "Missing ZIP entries: $($expected.Keys -join ', ')" }
+        } finally { $verify.Dispose() }
+
+        $zipBytes = (Get-Item -LiteralPath $staged).Length
+        $hash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$staged.sha256" -Value "$hash  $packageName.zip" -Encoding Ascii
+        Publish-WtmPackage $staged $zipPath
+    } finally {
+        [IO.File]::Delete($staged)
+        [IO.File]::Delete("$staged.sha256")
+    }
+
+    Write-Host ("Packed {0} files: {1:N2} MB zipped ({2} bytes), {3:N2} MB unpacked" -f $entries.Count, ($zipBytes / 1MB), $zipBytes, ($unpackedBytes / 1MB))
+    Write-Host "SHA256: $hash"
+    Write-Host "Output: $zipPath"
+} finally {
+    Pop-Location
+}

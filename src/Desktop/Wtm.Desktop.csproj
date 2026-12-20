@@ -1,0 +1,75 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Wtm.Desktop</RootNamespace>
+    <AssemblyName>WTM</AssemblyName>
+    <ApplicationIcon>..\..\desktop\app.ico</ApplicationIcon>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(WtmChannel)' == 'Preview'">
+    <DefineConstants>$(DefineConstants);WTM_PREVIEW</DefineConstants>
+    <AssemblyName>清风输入法主题管理器 Preview</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(WtmChannel)' == 'Stable'">
+    <AssemblyName>清风输入法主题管理器</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(WtmChannel)' == 'UiTest'">
+    <DefineConstants>$(DefineConstants);UITEST;NATIVE_PHRASES</DefineConstants>
+    <AssemblyName>ManagerUITest</AssemblyName>
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8604;CS8618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(WtmChannel)' == 'UiTest'">
+    <Compile Include="..\..\tests\UiTest.cs" Link="UiTest.cs" />
+    <Compile Include="..\..\tests\PhraseFixture.cs" Link="PhraseFixture.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wtm.Core.csproj" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>..\..\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.Web.WebView2.WinForms">
+      <HintPath>..\..\Microsoft.Web.WebView2.WinForms.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\desktop\**\*.*"
+             Exclude="..\..\desktop\*.cs;..\..\desktop\*.exe"
+             Link="desktop\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Flatten x64 native e_sqlite3.dll into output root for clean single-folder distribution -->
+  <Target Name="FlattenNativeSqlite" AfterTargets="Build">
+    <Copy SourceFiles="$(OutputPath)runtimes\win-x64\native\e_sqlite3.dll"
+          DestinationFiles="$(OutputPath)e_sqlite3.dll"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(OutputPath)runtimes\win-x64\native\e_sqlite3.dll')" />
+  </Target>
+
+</Project>

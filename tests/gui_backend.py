@@ -7,6 +7,18 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from manager import Library, Wind, serve
+import manager
+
+
+def mock_release(current):
+    if not mock_release.online:
+        mock_release.online = True
+        raise TimeoutError()
+    return dict(version="0.7.0", state="new", notes="测试版本说明 <strong>纯文本</strong>")
+
+
+mock_release.online = False
+manager.latest_release = mock_release
 
 
 class ReadOnly(Wind):

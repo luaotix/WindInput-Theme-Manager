@@ -61,6 +61,26 @@ class WorksTests(unittest.TestCase):
         path.write_bytes(content)
         return path
 
+    def test_photo_files(self):
+        source = self.path("source/带 空格/参考.png")
+        photo = next(x for x in self.lib.request("photoIndex", {})["images"] if x["path"].endswith("参考.png"))
+        self.assertEqual(self.lib.request("dragPhoto", photo), str(source))
+        app = self.path("OneCommander.exe", b"")
+        with patch.object(self.lib, "opener", return_value=str(app)), patch("manager.subprocess.Popen") as launch:
+            self.lib.request("photoFolder", photo)
+            self.assertEqual(launch.call_args.args[0], [str(app), "-o", str(source.parent), "-newtab"])
+        for change in (dict(path="../test.png"), dict(id="unregistered")):
+            with self.assertRaises(ValueError):
+                self.lib.request("dragPhoto", dict(photo, **change))
+        self.assertEqual(source.read_bytes(), PNG)
+        source.unlink()
+        with self.assertRaises(ValueError):
+            self.lib.request("dragPhoto", photo)
+        self.path("themes/测试/白桦/preview.png")
+        self.lib.refresh()
+        item = self.lib.request("album", dict(key=NAME))["images"][0]
+        self.assertEqual(self.lib.request("dragPhoto", dict(item,owner=NAME)),str(self.folder/"preview.png"))
+
     def test_photo_management(self):
         source = self.path("source/fresh.png")
         other = self.path("source/other.png")
@@ -92,7 +112,7 @@ class WorksTests(unittest.TestCase):
         self.addCleanup(lib.db.close)
         with patch("works.discover", side_effect=AssertionError("不访问工程")):
             self.assertEqual(len(lib.refresh()["items"]),1)
-        for op in ["album","photoIndex","favoritePhoto","recyclePhoto","compare","record","folder","project","keepImage","addImages"]:
+        for op in ["album","photoIndex","dragPhoto","photoFolder","favoritePhoto","recyclePhoto","compare","record","folder","project","keepImage","addImages"]:
             with self.assertRaisesRegex(ValueError, "制作模式"):
                 lib.request(op,dict(key=NAME))
         with self.assertRaises(ValueError):
@@ -261,6 +281,14 @@ class WorksTests(unittest.TestCase):
         self.assertTrue(self.lib.preview(NAME).startswith("data:image/png;"))
         self.assertFalse(self.store.exists())
         cover = self.lib.request("photoIndex", dict(key=NAME))["images"][0]
+        with patch.object(self.lib, "_launch_folder") as launch:
+            self.lib.request("photoFolder", cover)
+            launch.assert_called_once_with(folder)
+        exported = Path(self.lib.request("dragPhoto", cover))
+        self.addCleanup(self.lib._drag_dir.cleanup)
+        self.assertEqual(exported.read_bytes(), PNG)
+        self.assertEqual(Path(self.lib.request("dragPhoto", cover)), exported)
+        self.assertFalse((folder/"preview.png").exists())
         self.assertTrue(self.lib.request("favoritePhoto", dict(cover, favorite=True)))
         self.assertTrue(self.lib.request("photoIndex", {})["images"][0]["favorite"])
         with patch("manager.recycle") as send, self.assertRaises(ValueError):
