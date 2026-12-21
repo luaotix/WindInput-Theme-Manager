@@ -16,9 +16,9 @@
   <a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="docs/路线规划.md">路线规划</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>
 </p>
 
-<img src="docs/gallery.png" alt="青绿配色的主题库，右侧为 Gruvbox·交弦的横排预览">
+<img src="docs/gallery.png" alt="WTM 0.8.0 主题库，斜线左侧为 Nord 浅色，右侧为 Nord 深色，详情栏展示水上回廊的横排预览">
 
-<p align="center"><sub>青绿　/　主题库　·　Gruvbox·交弦</sub></p>
+<p align="center"><sub>Nord 浅色与深色　/　主题库　·　水上回廊</sub></p>
 
 <h2>并排挑，放大看</h2>
 
