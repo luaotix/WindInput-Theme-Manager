@@ -72,6 +72,8 @@ function toast(text,error=false){
 let data={items:[],recent:{},groups:[],favorites:[]}, byId=new Map();
 let scope='all', tags=new Set(), view='compact', searchTerms=new Map();
 let selected=null, paneOpen=true, layout='horizontal', style='light', drawNumber=0;
+// 只把主动查看的主题带入试打室，排除启动和筛选时自动选中的首项。
+let viewedTheme=null;
 let initialized=false,creator=false;
 const stage=$('#stage'), pane=$('#pane');
 const stageNames={first:'首发定稿',release:'已定稿',draft:'未定稿',candidate:'首发候选',builtin:'内置',other:'其他',unknown:'未知'};
@@ -103,14 +105,77 @@ const order={
 function hasLocal(s){return s.hasProjects??!!s.workspace;}
 function hasPhotos(s){return s.hasPictures??!!s.workspace;}
 function hasShelf(items){return items.some(t=>t.project?.shelved);}
+const marketFor=t=>data.market?.matches?.[t.id];
+const hasUpgrade=t=>marketFor(t)?.newer===true;
+function syncMarket(){
+  const count=data.items.filter(hasUpgrade).length,checked=data.market?.checkedAt;
+  const toggle=$('#marketToggle'),badge=toggle.querySelector('small'),filter=$('#marketFilter');
+  badge.hidden=!count;badge.textContent=count;
+  toggle.title=checked?'上次检查 '+when(checked)+' · '+count+' 款可更新':'查看主题市场版本';
+  $('#marketPanel').hidden=!data.current||toggle.getAttribute('aria-expanded')!=='true';
+  $('#marketSummary').textContent=$('#marketCheck').disabled?'正在查询清风主题市场…':
+    !checked?'尚未检查主题更新':count?count+' 款主题可更新':'未发现可更新的主题';
+  $('#marketTime').textContent=checked?'上次检查 '+when(checked):'点击检查更新时才会联网';
+  filter.hidden=!count&&scope!=='updates';
+  $('#marketUpdateAll').hidden=!count;
+  $('#marketUpdateAll').disabled=$('#marketUpdate').disabled=$('#marketCheck').disabled;
+  filter.textContent=scope==='updates'?'查看全部主题':'查看可更新';
+}
+$('#marketToggle').onclick=()=>{
+  const toggle=$('#marketToggle');
+  toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'));
+  syncMarket();
+};
+$('#marketFilter').onclick=()=>{
+  installFilter.value='all';
+  choose(scope==='updates'?'all':'updates');
+};
+$('#marketCheck').onclick=async e=>{
+  const button=$('#marketCheck'),error=$('#marketError');
+  if(!e.isTrusted||button.disabled||busy)return;
+  button.disabled=true;error.hidden=true;syncMarket();
+  try{
+    const market=await send('checkThemeUpdates');
+    data.market=market;
+    render(false,true);
+    showMarketDetail(byId.get(selected));
+  }catch(err){
+    error.textContent=err.message+(data.market?.checkedAt?' 仍显示上次结果。':'');
+    error.hidden=false;
+  }finally{button.disabled=false;syncMarket();}
+};
+function showMarketDetail(t){
+  const box=$('#marketDetail'),entry=t&&marketFor(t);
+  $('#marketRow').hidden=box.hidden=!entry;
+  $('#marketUpdate').hidden=!entry?.newer;
+  if(!entry){box.open=false;return;}
+  if(box.dataset.key!==t.id){box.open=false;box.dataset.key=t.id;}
+  box.querySelector('summary').textContent=(entry.newer?'有更新 · ':'')+'市场版本 '+entry.version;
+  box.querySelector('div').textContent=[
+    entry.published>0?'发布于 '+when(entry.published,true):'',
+    entry.bytes>0?(entry.bytes>=1048576?(entry.bytes/1048576).toFixed(2)+' MiB':Math.ceil(entry.bytes/1024)+' KiB'):'',
+    '检查于 '+when(data.market.checkedAt)
+  ].filter(Boolean).join(' · ');
+  box.querySelector('p').textContent=entry.notes||'暂无更新说明';
+}
 function validateScope(){
+  if(scope==='updates'&&!data.current)scope='all';
+  if(scope==='recent')scope='all'; // 兼容旧预览窗口恢复的浏览位置。
+  if((scope==='mine'&&!data.settings.themeSources.mine)||(!creator&&['local','shelf'].includes(scope)))scope='all';
   if(scope.startsWith('g:')&&!activeGroup()||(scope==='local'&&!hasLocal(data.settings))||(scope==='shelf'&&!hasShelf(data.items)))scope='all';
   if(scope.startsWith('s:')&&!data.items.some(t=>t.series&&'s:'+t.series===scope))scope='all';
   if(scope.startsWith('a:')&&!data.items.some(t=>authorKey(t)===scope))scope='all';
 }
 function setState(state,reset=false){
-  if(data.settings&&(JSON.stringify(data.settings.directories)!==JSON.stringify(state.settings.directories)||data.settings.workspace!==state.settings.workspace||data.settings.creator!==state.settings.creator))resetTravel();
-  if(!initialized){view=state.view||'compact';initialized=true;q.focus({preventScroll:true});}
+  if(data.settings&&(JSON.stringify(data.settings.directories)!==JSON.stringify(state.settings.directories)||data.settings.workspace!==state.settings.workspace||data.settings.creator!==state.settings.creator)){
+    reading.leave();
+    resetTravel();
+  }
+  if(!initialized){
+    view=state.view||'compact';
+    initDetailSections(state.settings);
+    initialized=true;q.focus({preventScroll:true});
+  }
   data=state;
   for(const group of data.groups)group.ancestors??=[];
   for(const button of $$('.searchHistoryButton'))button.hidden=!state.settings.searchLimit;
@@ -121,8 +186,9 @@ function setState(state,reset=false){
   syncPicks();
   validateScope();
   document.body.classList.toggle('online',!!state.current);
-  $('#status').textContent=state.current?'清风已连接':'清风未连接';
-  $('.connection i').title=$('#status').textContent;
+  $('#connectionState').textContent=state.current?'已连接':'未连接';
+  $('.connection').title=$('#status').textContent;
+  $('.connection').setAttribute('aria-label',$('#status').textContent);
   $('.now').hidden=!state.current;
   $('#notice').hidden=!!state.current;
   $('#notice').textContent=state.items.length?'清风未连接，正在浏览本地工程。':'请打开清风输入法，或在设置中选择程序路径后刷新。';
@@ -138,6 +204,8 @@ function setState(state,reset=false){
 }
 /*NAVIGATION_JS*/
 function renderNav(){
+  syncMarket();
+  if(scope==='updates')$('#heading').textContent='可更新主题';
   closeGroupMenu();
   const old=nav.scrollTop;
   const draft=nav.querySelector('#groupDraft'), focused=draft?.contains(document.activeElement);
@@ -150,10 +218,9 @@ function renderNav(){
       '<button class="navItem" id="openRoom" title="试打室 · 使用日用清风，退出后恢复设置" '+(data.current?'':'disabled')+'>'+icon('keyboard')+'<span>试打室</span></button>'+
       (!creator||!hasPhotos(data.settings)?'':'<button class="navItem '+(albumView.hidden?'':'selected')+'" id="allPhotos" title="图片库">'+icon('photos')+'<span>图片库</span></button>')+
       link('fav','我的收藏',all.filter(fav).length,'star')+
-      link('recent','最近使用',all.filter(seen).length,'time')+
-      (creator?link('mine','我的作品',all.filter(t=>t.mine).length,'work')+
-      (hasLocal(data.settings)?link('local','未安装',all.filter(t=>t.installed===false).length,'folder'):'')+
-      (hasShelf(all)?link('shelf','已停做',all.filter(t=>t.project?.shelved).length,'time'):''):'');
+      (data.settings.themeSources.mine?link('mine',data.settings.themeSources.mine,all.filter(t=>t.mine).length,'work'):'')+
+      (creator&&hasLocal(data.settings)?link('local','未安装',all.filter(t=>t.installed===false).length,'folder'):'')+
+      (creator&&hasShelf(all)?link('shelf','已停做',all.filter(t=>t.project?.shelved).length,'time'):'');
   if(typeof openThemePhrases==='function')
     html+='<button class="navItem" id="themePhrases" title="清风原生主题短语">'+icon('phrase')+'<span>主题短语</span><small></small></button>';
   if(typeof openThemePlans==='function')
@@ -182,17 +249,18 @@ function renderNav(){
 function choose(key){
   closeGroupPhrase();
   remember();
+  reading.leave();
   scope=key; tags.clear(); q.value='';stage.value='all';
   revealGroup(activeGroup());
-  if(key==='recent') sort.value='recent';
   renderNav();render(true);
 }
 // 标签数量取自左栏所选范围，搜索、状态和多选只进一步过滤结果。
 function scopeItems(){
   if(scope==='all')return data.items;
+  if(scope==='updates')return data.items.filter(hasUpgrade);
   const group=activeGroup();
   return data.items.filter(t=>{
-    if(scope==='fav'&&!fav(t)||scope==='mine'&&!t.mine||scope==='recent'&&!seen(t)) return false;
+    if(scope==='fav'&&!fav(t)||scope==='mine'&&!t.mine) return false;
     if(scope==='local'&&t.installed!==false||scope==='shelf'&&!t.project?.shelved)return false;
     if(scope.startsWith('s:')&&t.series!==scope.slice(2))return false;
     if(scope.startsWith('a:')&&authorKey(t)!==scope)return false;
@@ -273,12 +341,15 @@ function card(t){
   const tag=s=>'<span class="themeText">'+esc(s)+'</span>';
   const tags=t.tags.filter(s=>s!==t.series).slice(0,3).map(tag).join('');
   const origin=t.series||(t.builtin?'内置':t.author||'用户');
-  const extra=sort.value==='used'?used(t)+' 次':when(t.updated,true);
-  const mark=`<span class="version themeText ${isFinal(t)?'final':t.mine?'draft':''}" title="${stageNames[t.stage]||'未分类'}">${esc(versionOf(t))}</span>`;
+  const recent=sort.value==='recent',date=recent?seen(t):t.updated;
+  const extra=sort.value==='used'?used(t)+' 次':when(date,true);
+  const dateHint=(recent?'最近使用 ':'更新于 ')+when(date);
+  const newer=hasUpgrade(t);
+  const mark=`<span class="version themeText ${newer?'hasUpgrade':isFinal(t)?'final':t.mine?'draft':''}" title="${newer?'可更新至 '+esc(marketFor(t).version):stageNames[t.stage]||'未分类'}">${esc(versionOf(t))}${newer?' ↑':''}</span>`;
 
   return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}" aria-label="${esc(t.label)}">
     <div class="preview waiting" style="--tint:${t.bg}"><img draggable="false" alt="">${t.installed===false?'<small class="onlyLocal">未安装</small>':''}${active?'<span class="using">'+icon('check')+'使用中</span>':''}</div>
-    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageNames[t.stage])+" · ":""}更新于 ${esc(when(t.updated))}"><strong class="truncate"><span class="themeText">${esc(t.title)}</span></strong>
+    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageNames[t.stage])+" · ":""}${esc(dateHint)}"><strong class="truncate"><span class="themeText">${esc(t.title)}</span></strong>
     <small><span class="truncate"><span class="themeText">${esc(origin)}</span></span>${mark}<time class="themeText">${extra}</time></small></div>
     <div class="detailTags">${tags}</div>${star(t)}
     <button class="icon" data-do="group" title="加入或移出分组">${icon('group')}</button>
@@ -363,8 +434,8 @@ function render(reset=false,refreshTags=false){
       updateSteps(rows);
       return;
     }
-    const title=filtered?'没有匹配的主题':scope==='fav'?'还没有收藏':activeGroup()?'这个分组还没有主题':'暂无主题';
-    const text=filtered?'试试更短的关键词，或清除筛选。':scope==='fav'?'点击主题卡片上的星标收藏。':activeGroup()?'点击主题卡片的文件夹图标即可加入。':'确认清风正在运行，然后刷新主题库。';
+    const title=filtered?'没有匹配的主题':scope==='updates'?'暂无可更新的主题':scope==='fav'?'还没有收藏':activeGroup()?'这个分组还没有主题':'暂无主题';
+    const text=filtered?'试试更短的关键词，或清除筛选。':scope==='updates'?'上次检查 '+when(data.market?.checkedAt):scope==='fav'?'点击主题卡片上的星标收藏。':activeGroup()?'点击主题卡片的文件夹图标即可加入。':'确认清风正在运行，然后刷新主题库。';
     if(scope==='mine'&&!data.settings.author&&!filtered){
       $('#empty').innerHTML='<h2>设置制作者名字</h2><p>填写主题中的作者名，自动找到你的作品。</p><button id="setAuthor" class="secondary">前往设置</button>';
       $('#setAuthor').onclick=showSettings;
@@ -391,11 +462,13 @@ async function run(task,{readOnly=false}={}){
   }
 }
 async function scan(reset=false){
+  const doc=reading.snapshot();
   const state=await send('refresh');
   photoIndexCache=null;
   for(const t of state.items)if(t.installed===false)images.delete(imageKey(t,'horizontal','light'));
   lastScan=Date.now();
   setState(state,reset);
+  if(doc&&reading.active&&doc.key===selected)await reading.display(doc);
 }
 let refreshing=null;
 function refresh(manual=false){
@@ -403,7 +476,7 @@ function refresh(manual=false){
   refreshing=run(async()=>{
     $('#refresh').disabled=true;
     try{
-      if(manual){images.clear();clearPaneFrames();}
+      if(manual){images.clear();sceneCache.clear();clearPaneFrames();}
       await scan();
       if(typeof refreshThemeCounts==='function')refreshThemeCounts();
       if(manual)toast(data.current?'主题库已刷新':data.error||'未能连接清风',!data.current);
@@ -449,6 +522,8 @@ modal.addEventListener('click',e=>{
   }
 });
 function showPane(){
+  reading.sync();
+  if(selected!==viewedTheme||!paneOpen||view==='names')viewedTheme=null;
   if(!$('#groupPhrasePane').hidden){
     pane.hidden=false;
     $('#togglePane').classList.add('selected');
@@ -460,18 +535,27 @@ function showPane(){
   $$('#gallery article').forEach(el=>el.classList.toggle('focused',!pane.hidden&&el.dataset.key===selected));
   if(pane.hidden){clearPaneFrames();return;}
   $('#paneTitle').textContent=titleOf(t);
+  showMarketDetail(t);
   const badge=!creator?(t.builtin?'内置':'已安装'):t.project?.shelved?'已停做':stageNames[t.stage]||'未分类';
   $('#paneVersion').innerHTML=`<span class="statusTag ${isFinal(t)?'final':t.mine?'draft':''}">${badge}</span> ${esc(versionOf(t))}`;
   $('#paneTags').innerHTML=t.tags.map(s=>'<span>'+esc(s)+'</span>').join('');
   $('#description').textContent=t.description;
+  showWorkSummary(t);
   showMetadata(t);
+  const usage=$('#paneUsage'),size=$('#paneSize');
+  usage.querySelector('b').textContent=used(t);
+  usage.title='最近使用 · '+when(seen(t));
+  size.hidden=!data.current||t.installed===false||!(t.bytes>0);
+  if(!size.hidden){
+    const mib=t.bytes>=1048576;
+    size.querySelector('b').textContent=mib?(t.bytes/1048576).toFixed(2):Math.ceil(t.bytes/1024);
+    size.querySelector('span').textContent=mib?'MiB':'KiB';
+    size.title='安装体积 · '+t.bytes.toLocaleString('zh-CN')+' 字节';
+  }
   const facts=[['作者',t.author||'未署名'],['最近更新',when(t.updated)],['最近使用',when(seen(t))],
-    ['使用记录',used(t)+' 次'],['主题 ID',t.id]];
-  if(t.bytes)facts.push(['安装体积',t.bytes>=1048576?(t.bytes/1048576).toFixed(2)+' MiB':Math.ceil(t.bytes/1024)+' KiB']);
-  if(t.project)facts.push(['工程路径',t.project.path]);
+    ['主题 ID',t.id]];
+  if(t.project)facts.push([t.project.packageOnly?'成品路径':'工程路径',t.project.path]);
   $('#facts').innerHTML=facts.map(([key,value])=>`<dt>${key}</dt><dd>${esc(value)}</dd>`).join('');
-  $('#project').hidden=!t.project;
-  $('#project').title=t.project?'在 '+data.settings.fileManager+' 打开 '+t.project.path:'';
   $('#paneActions').innerHTML=star(t)+'<button class="secondary" data-do="group" title="分组">'+icon('folder')+'<span>分组</span></button><div class="space"></div>'+
       (t.installed===false?'<button class="secondary" id="localAlbum">图片库</button>':
         '<button class="primary" data-do="use" id="useTheme" '+(!data.current||t.id===data.current?'disabled':'')+'>'+(t.id===data.current?'使用中':'使用主题')+'</button>');
@@ -493,14 +577,19 @@ function drawPane(force=false){
   const t=byId.get(selected);
   if(!t||pane.hidden)return;
   if(caseId!==t.id||!data.current||!data.settings.tools){caseId=t.id;contrast=false;}
-  $('#currentPreview').hidden=t.installed===false;
-  if(t.installed===false){clearPaneFrames();return;}
+  const windows=data.settings.windows;
+  $('#currentPreview').hidden=t.installed===false&&!windows;
+  if($('#currentPreview').hidden){clearPaneFrames();return;}
+  $('[data-layout=expanded]').hidden=!windows;
+  if(layout==='expanded'||t.installed===false)contrast=false;
+  auxWindows.hidden=!windows;
+  drawAux(t);
   $('#contrast').setAttribute('aria-pressed',String(contrast));
   $('#contrast').textContent=contrast?'返回原生预览':'编码对照';
-  $('#currentPreview .sectionHead strong').textContent=contrast?'隔离对照 · 5 候选':data.current?'清风预览':'离线缩略图';
-  $('#contrast').hidden=!creator||!data.settings.tools;
+  $('#currentPreview .sectionHead strong').textContent=contrast?'隔离对照 · 5 候选':t.installed===false?'工程预览':data.current?'清风预览':'离线缩略图';
+  $('#contrast').hidden=!creator||!data.settings.tools||layout==='expanded'||t.installed===false;
   $('#contrast').disabled=!data.current;
-  $('#quantity').disabled=contrast||!data.current;
+  $('#quantity').disabled=contrast||(!data.current&&!windows);
   $('#quantity').hidden=contrast;
   $('#examples').hidden=!contrast;$('#nativeImage').hidden=contrast;
   if(contrast)return drawComparison(force);
@@ -519,7 +608,7 @@ function drawComparison(force){
   examples.classList.toggle('vertical',layout==='vertical');
   status.hidden=false;
   $('#retry').hidden=true;
-  $('#sampleStatus span').textContent='正在渲染三种编码位置…';
+  $('#sampleStatus span').textContent='正在渲染三种编码位置……';
   for(const el of cells){
     el.style.setProperty('--tint',t.bg);
     el.classList.toggle('vertical',layout==='vertical');
@@ -548,16 +637,17 @@ function drawComparison(force){
 }
 function clearPaneFrames(){
   stopDraw();
+  stopAux();
   ++drawNumber;
   shownCase='';
   $('#nativeImage img').removeAttribute('src');
   $$('#examples img').forEach(el=>el.removeAttribute('src'));
 }
 $('#retry').onclick=()=>drawPane(true);
-$('#redraw').onclick=()=>drawPane(true);
+$('#redraw').onclick=()=>{drawPane(true);if(auxWindows.open)drawAux(byId.get(selected),true);};
 $$('.tabs button').forEach(btn=>btn.onclick=()=>{
   if(btn.dataset.style)style=btn.dataset.style;
-  if(btn.dataset.layout)layout=btn.dataset.layout;
+  if(btn.dataset.layout){layout=btn.dataset.layout;drawStrip();}
   btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('selected',b===btn));
   drawPane();
 });
@@ -566,7 +656,8 @@ function details(t){
   closeGroupPhrase(false);
   if(view==='names')changeView('compact');
   if(selected!==t.id||!paneOpen)remember();
-  selected=t.id;paneOpen=true;showPane();$('#paneBody').scrollTop=0;
+  reading.leave();
+  viewedTheme=selected=t.id;paneOpen=true;showPane();$('#paneBody').scrollTop=0;
 }
 $('#project').onclick=()=>run(()=>send('project',{key:selected}));
 $('#togglePane').onclick=$('#hidePane').onclick=()=>{
@@ -607,7 +698,7 @@ function removeGroup(g){
   const children=data.groups.filter(child=>child.parent===g.id);
   const note=children.length?`其下的 ${children.length} 个直接子文件夹将连同内容上移一级。`:'';
   box.innerHTML=`<strong>删除「${esc(groupPath(g))}」分组？</strong><div>${note}主题本身不会被删除。</div>
-    <div class="groupImpact" role="status">正在核对方案引用…</div>
+    <div class="groupImpact" role="status">正在核对方案引用……</div>
     <div class="actions"><button id="keepGroup" class="secondary">取消</button><button id="confirmGroup" class="danger" disabled>确认删除</button></div>`;
   const confirm=$('#confirmGroup'),cancel=$('#keepGroup'),impact=box.querySelector('.groupImpact');
   cancel.onclick=()=>{box.remove();groupButton(g.id)?.focus({preventScroll:true});};
@@ -887,6 +978,11 @@ window.addEventListener('keydown',e=>{
   if(e.target.closest?.('#metaEditor'))return;
   if(modal.open||e.isComposing||e.keyCode===229||big.open||e.defaultPrevented)return;
   if(e.key==='Escape'&&$('#keepGroup')){e.preventDefault();$('#keepGroup').click();return;}
+  if(settingsPane.hidden&&shortcutAction(e)==='settings'){
+    e.preventDefault();
+    if(!e.repeat)requestSettings();
+    return;
+  }
   if(!$('#phrasePage').hidden){
     if(e.key==='Escape'){
       e.preventDefault();
@@ -910,6 +1006,7 @@ window.addEventListener('keydown',e=>{
     }
     return;
   }
+  if(albumView.hidden&&reading.key(e))return;
   if(albumView.hidden&&!navDrag&&!$('#groupDraft')&&runShortcut(e))return;
   if(view==='names'&&albumView.hidden&&e.target.tagName!=='INPUT'&&e.ctrlKey&&e.key.toLowerCase()==='a'){
     e.preventDefault();$('#allNames').checked=true;$('#allNames').onchange();return;
@@ -923,7 +1020,7 @@ window.addEventListener('keydown',e=>{
 window.addEventListener('focus',()=>{
   if(!busy&&!phrasePage.hidden&&phrasePage.dataset.nav==='themePlans')$('#pmDetail')?.syncPlan?.();
   if(!room.hidden||roomPending||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return;
-  if(lastScan&&!busy&&dropHint.hidden&&!modal.open&&!big.open&&settingsPane.hidden&&!navDrag&&!groupDrag&&!$('#groupDraft')&&$('#album').hidden&&Date.now()-lastScan>3000)refresh();
+  if(lastScan&&!busy&&dropHint.hidden&&!modal.open&&!big.open&&settingsPane.hidden&&!navDrag&&!groupDrag&&!$('#groupDraft')&&$('#album').hidden&&!reading.active&&Date.now()-lastScan>3000)refresh();
 });
 /*WORKS_JS*/
 /*MODE_JS*/

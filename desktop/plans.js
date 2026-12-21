@@ -231,8 +231,16 @@ function drawProbe(preview){
   }
   return {place,start,show};
 }
+// 既有来源可以原样保留或换掉。不能让 select 在当前模式下悄悄选中第一个可用项。
+function retainedSource(key,label){
+  return `<option disabled hidden selected value="${esc(key)}">${esc(label)}（已保留）</option>`;
+}
+function sourceLabel(scopes,key){
+  return scopes[key]??(key==='mine'?'按制作者署名':'原有来源');
+}
 function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
   const weekdays='一二三四五六日';
+  const available=targets.filter(p=>Object.hasOwn(scopes,p.scope));
   const options=pairs=>pairs.map(([key,text])=>`<option value="${esc(key)}">${esc(text)}</option>`).join('');
   function destination(el,initial,period,backup=false){
     el.insertAdjacentHTML('beforeend',`<label class="periodPick">周期<select class="rulePeriod" aria-label="切换周期">
@@ -254,10 +262,14 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
     };
     el.readPeriod=()=>!unit.value||unit.parentElement.hidden?null:{unit:unit.value,slot:period?.slot,
       ...(unit.value==='custom'?{days:Number(days.value),anchor:anchor.value}:{})};
-    const missing=typeof initial==='string'&&initial&&!targets.some(p=>p.id===initial);
+    const original=targets.find(p=>p.id===initial);
+    const missing=typeof initial==='string'&&initial&&!original;
+    const retained=initial?.scope&&!Object.hasOwn(scopes,initial.scope);
     picker.innerHTML=`<option value="">${backup?'保持当前主题':'选择方案或来源'}</option>`+
       (missing?options([[initial,'已删除 · '+(plan.lost?.[initial]||'原方案')]]):'')+
-      (targets.length?`<optgroup label="引用普通方案">${options(targets.map(p=>[p.id,p.name]))}</optgroup>`:'')+
+      (retained?retainedSource(initial.scope,sourceLabel(scopes,initial.scope)):'')+
+      (original&&!available.includes(original)?retainedSource(initial,original.name):'')+
+      (available.length?`<optgroup label="引用普通方案">${options(available.map(p=>[p.id,p.name]))}</optgroup>`:'')+
       `<optgroup label="直接选择主题来源">${options(Object.entries(scopes))}</optgroup>`;
     picker.value=initial?.scope||initial||'';
     function paint(saved){
@@ -265,7 +277,7 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
       const scope=picker.value;
       el.classList.toggle('invalid',!!missing&&scope===initial);
       more.replaceChildren();
-      if(!Object.hasOwn(scopes,scope))return;
+      if(!Object.hasOwn(scopes,scope)&&!(retained&&scope===initial.scope))return;
       const pick=['group','author','series'].includes(scope);
       more.innerHTML=`${pick?`<select class="directValue" aria-label="${scopes[scope]}"></select>`:''}
         <select class="directMode" aria-label="切换方式">${options(Object.entries(modes))}</select>
@@ -400,7 +412,7 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
 }
 function openThemePlans(fromGroup=null){
   if(!enterPhrasePage('themePlans'))return;
-  const scopes={all:'全部已安装主题',mine:'我的作品',fav:'我的收藏',group:'我的分组',author:'主题作者',series:'主题系列'};
+  const scopes=data.settings.themeSources;
   const modes={round:'单轮随机',random:'普通随机',cycle:'顺序轮换'};
   const notes={round:'WTM 会记住本轮用过的主题，下次从还没用过的主题中随机选一款。',random:'每次都从当前主题以外的主题中抽取，之前用过的也可能再次抽中。',cycle:'按下方顺序依次切换，最后一款用完后从头开始。'};
   phrasePage.innerHTML=`
@@ -436,7 +448,7 @@ function openThemePlans(fromGroup=null){
         ${group.map(p=>`<button class="pmRow ${p.broken?'isBroken':''}" aria-pressed="${p.id===active?.id}" data-id="${p.id}">
           <strong class="truncate" title="${esc(p.name)}">${p.broken?'<em>已失效</em>':''}${esc(p.name)}</strong>
           ${conditional?`<small>${p.rules.length} 条条件</small><small>${p.broken?'暂停执行，请修复':p.targetWarning?'需检查':'按日期与时段切换'}</small>`:
-            `<small>${p.keys.length} 款</small><small>${scopes[p.scope]}<span class="planMode">${modes[p.mode]}</span></small>
+            `<small>${p.keys.length} 款</small><small>${esc(sourceLabel(scopes,p.scope))}<span class="planMode">${modes[p.mode]}</span></small>
             <small>${p.error?'需检查':p.referencedBy?.length?'被引用 '+p.referencedBy.length:''}</small>`}</button>`).join('')}
       </section>`;
     }
@@ -551,7 +563,7 @@ function openThemePlans(fromGroup=null){
     apply.onclick=()=>perform(async()=>{
       const ids=selection().map(l=>l.id);
       if(!ids.length)return;
-      apply.textContent='正在核对并备份…';
+      apply.textContent='正在核对并备份……';
       let outcome;
       try{outcome=await send('repairPlanPaths',{ids});}
       catch(e){outcome={errors:[e.message]};}
@@ -589,7 +601,7 @@ function openThemePlans(fromGroup=null){
       <div class="phraseFields planFields">
         <label>方案名称<input id="planName" maxlength="64" placeholder="例如，日常随机" value="${esc(p.name)}"></label>
         <label>切换策略<select id="planMode">${options(modes,p.mode)}</select></label>
-        <label>主题范围<select id="planScope">${options(scopes,p.scope)}</select></label>
+        <label>主题范围<select id="planScope">${p.scope&&!Object.hasOwn(scopes,p.scope)?retainedSource(p.scope,sourceLabel(scopes,p.scope)):''}${options(scopes,p.scope)}</select></label>
         <label id="planValueLabel"><span></span><select id="planValue"></select></label>
       </div>
       <label class="phRemember" hidden><input type="checkbox" id="planChildren" ${p.recursive?'checked':''}>包含子文件夹</label>

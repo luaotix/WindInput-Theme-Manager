@@ -22,9 +22,9 @@ public sealed class Manager : IDisposable
     public const int SearchLimitDefault = 5;
     public const int MaxSearchLimit = 30;
 
-    public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "recent", "mine", "local", "shelf", "themePhrases", "themePlans"];
+    public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "mine", "local", "shelf", "themePhrases", "themePlans"];
     public static readonly string[] SearchScopes = ["themes", "photos", "room"];
-    public static readonly string[] UiThemes = ["nord", "green"];
+    public static readonly string[] UiThemes = ["nord", "nord-dark", "green"];
 
     public static readonly Dictionary<string, string> ProjectLinks = new(StringComparer.Ordinal)
     {
@@ -58,7 +58,7 @@ public sealed class Manager : IDisposable
     private static readonly HashSet<string> CreatorOnlyOps = new(StringComparer.Ordinal)
     {
         "album", "photoIndex", "favoritePhoto", "recyclePhoto", "dragPhoto",
-        "photoFolder", "compare", "record", "project", "folder", "addImages", "keepImage"
+        "photoFolder", "compare", "record", "recordLinks", "recordFolder", "project", "folder", "addImages", "keepImage"
     };
 
     public string Profile { get; }
@@ -374,9 +374,12 @@ public sealed class Manager : IDisposable
             ["hasPictures"] = pictures,
             ["dataDir"] = Profile,
             ["creator"] = Creator,
+            ["themeSources"] = Plans.AvailableSources(),
             ["workspace"] = WorkspacePath(),
             ["author"] = Author,
             ["font"] = Font,
+            ["uiAxes"] = Typography.UiAxes(Font),
+            ["uiRenderName"] = Typography.UiRenderName(Font),
             ["shortcuts"] = Json.AsDict(GetPref("shortcuts")) ?? DefaultShortcuts.ToDictionary(k => k.Key, v => (object?)v.Value),
             ["shortcutDefaults"] = DefaultShortcuts.ToDictionary(k => k.Key, v => (object?)v.Value),
             ["reservedKeys"] = ReservedKeys,
@@ -386,7 +389,10 @@ public sealed class Manager : IDisposable
             ["mainDefaults"] = MainNav.ToList(),
             ["navigation"] = nav,
             ["sidebar"] = SidebarSettings(),
+            ["lightUiDarkPaper"] = GetPref("lightUiDarkPaper") is true,
             ["paneWidth"] = ToLong(GetPref("paneWidth")) ?? 0,
+            ["paneFactsExpanded"] = GetPref("paneFactsExpanded") is true,
+            ["paneFilesExpanded"] = GetPref("paneFilesExpanded") is true,
             ["phraseWidth"] = ToLong(GetPref("phraseWidth")) ?? 0,
             ["phraseExpanded"] = GetPref("phraseExpanded") is true,
             ["planNotices"] = Plans.NoticesEnabled,
@@ -394,6 +400,7 @@ public sealed class Manager : IDisposable
             ["program"] = GetPref("program") as string ?? "",
             ["detected"] = Wind.ProgramPath,
             ["tools"] = hasTools,
+            ["windows"] = ExternalPreview.Available,
             ["quantity"] = ToLong(GetPref("quantity")) ?? 5,
             ["fileManager"] = !string.IsNullOrEmpty(opener) && File.Exists(opener) ? Path.GetFileNameWithoutExtension(opener) : "系统文件管理器"
         };
@@ -428,7 +435,7 @@ public sealed class Manager : IDisposable
                 throw new ArgumentException("请选择有效的搜索历史条数。");
         }
 
-        var font = Typography.Validate(args.TryGetValue("font", out var rf) ? Json.AsDict(rf) : Font);
+        var font = Typography.Validate(args.TryGetValue("font", out var rf) ? Json.AsDict(rf) : Font, Font);
         var shortcuts = args.TryGetValue("shortcuts", out var rs) ? ValidateShortcuts(Json.AsDict(rs)) : null;
 
         var opener = (Json.GetString(args, "opener") ?? Opener()).Trim().Trim('"');
@@ -614,6 +621,15 @@ public sealed class Manager : IDisposable
         return true;
     }
 
+    private MarketCatalog? _market;
+    internal MarketCatalog Market => _market ??= MarketCatalog.Load(Db);
+    public Dictionary<string, object?> SaveMarket(MarketCatalog catalog)
+    {
+        catalog.Save(Db);
+        _market = catalog;
+        return catalog.Match(Items.Values);
+    }
+
     public Dictionary<string, object?> Snapshot()
     {
         var folders = new GroupFolders(this);
@@ -636,6 +652,7 @@ public sealed class Manager : IDisposable
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["settings"] = Settings(),
+            ["market"] = Market.Match(Items.Values),
             ["items"] = Items.Values.ToList(),
             ["current"] = Current,
             ["error"] = Error,
@@ -891,6 +908,8 @@ public sealed class Manager : IDisposable
         {
             if (string.IsNullOrEmpty(source)) throw new InvalidOperationException("不能单独删除主题包内的封面。");
             var path = PathUtil.TrimEndSep(source!);
+            if (Works.IsProjectAsset(Layout, path))
+                throw new InvalidOperationException("工程素材可能被主题引用，不能在图片库中删除。");
             if (!string.Equals(path, Layout.Resolve(rel), StringComparison.OrdinalIgnoreCase)
                 || !PathUtil.IsDirectPath(path) || !File.Exists(path)
                 || !Works.AssetExtensions.Contains(Path.GetExtension(path)))
@@ -939,6 +958,13 @@ public sealed class Manager : IDisposable
         }
         if (op is "roomFocus" or "roomUpdate" or "roomReset" or "roomSync" or "roomRetry")
             return Room.Operate(op, args);
+        if (op == "roomPaper")
+        {
+            // 仅保存 WTM 浅色界面的稿纸偏好，独立于清风试打设置及恢复记录。
+            var dark = Json.GetBool(args, "dark") ?? throw new ArgumentException("无效的稿纸背景。");
+            Db.RunInTransaction(() => PutPref("lightUiDarkPaper", dark));
+            return true;
+        }
         if (op == "roomOpen")
         {
             Examples.Cancel();
@@ -971,6 +997,10 @@ public sealed class Manager : IDisposable
             case "groupImpact": return Plans.GroupImpact(Json.GetLong(args,"gid")??-1);
             case "remove": return SwitchGate.Enter(()=>Edit(op,args));
             case "themeCounts": return Phrase.ThemeCounts();
+            case "launchPhrases": return Phrase.LaunchPhrases();
+            case "changeLaunchPhrase":
+                return Phrase.ChangeLaunchPhrase(Json.GetString(args,"id") ?? "", Json.GetString(args,"action") ?? "",
+                    Json.GetString(args,"code") ?? "");
             case "planLinks": return Phrase.ThemePage(plansOnly:true);
             case "repairPlanPaths": return Phrase.RepairPlanPaths(ToStringList(args,"ids"));
             case "previewPlan": return Plans.Preview(args);
@@ -1023,7 +1053,7 @@ public sealed class Manager : IDisposable
             case "runTheme":
                 return Batch.Execute(Json.GetString(args, "token") ?? "", Json.GetBool(args, "overwrite") == true);
             case "cancelThemes":
-                Batch.Clear();
+                Batch.Clear(args.ContainsKey("tokens") ? ToStringList(args,"tokens") : null);
                 return true;
             case "fonts":
                 return Json.GetBool(args,"includeSaved")==true ? Typography.EditorInventory(Font) : Typography.Inventory(refresh:true);
@@ -1054,10 +1084,12 @@ public sealed class Manager : IDisposable
                 }));
                 return true;
             }
+            case "paneFactsExpanded":
+            case "paneFilesExpanded":
             case "phraseExpanded":
             {
-                var open = Json.GetBool(args, "open") ?? throw new ArgumentException("无效的表达式展开状态。");
-                Db.RunInTransaction(() => PutPref("phraseExpanded", open));
+                var open = Json.GetBool(args, "open") ?? throw new ArgumentException("无效的展开状态。");
+                Db.RunInTransaction(() => PutPref(op, open));
                 return true;
             }
             case "phraseWidth":
@@ -1120,7 +1152,8 @@ public sealed class Manager : IDisposable
                 var count = Json.GetLong(args, "count") ?? -1;
                 if (layout is not ("vertical" or "horizontal") || style is not ("light" or "dark") || count is < 2 or > 10)
                     throw new ArgumentException("预览参数无效。");
-                var png = Wind.Render(key!, layout, style, (int)count);
+                var png = Json.GetString(args,"kind") == "toolbar"
+                    ? Wind.RenderToolbar(key!, style) : Wind.Render(key!, layout, style, (int)count);
                 return "data:image/png;base64," + Convert.ToBase64String(png);
             }
             case "projectMeta":
@@ -1152,13 +1185,21 @@ public sealed class Manager : IDisposable
                     throw new InvalidOperationException("请先连接清风。");
                 return Works.Compare(Items[key!], Wind.UserThemesDir, Layout);
             case "record":
+            case "recordLinks":
             {
                 var name = Json.GetString(args, "name") ?? "";
                 var alb = MediaFor(key ?? "");
-                if (!alb.Docs.TryGetValue(name, out var docFile)
-                    || !PathUtil.IsSafeFile(docFile, Layout.Resolve(Items[key!]["project"] is Dictionary<string, object?> pr ? pr["path"]!.ToString()! : "")))
-                    throw new InvalidOperationException("没有找到这份记录。");
-                return PathUtil.ReadUtf8Lenient(docFile);
+                if (op == "recordLinks")
+                    return WorkDocuments.Links(alb, Layout, name, Json.AsArray(args["links"]) ?? Array.Empty<object?>());
+                return PathUtil.ReadUtf8Lenient(WorkDocuments.Resolve(alb, Layout, name));
+            }
+            case "recordFolder":
+            {
+                var relative = Json.GetString(args,"path") ?? "";
+                var folder = WorkDocuments.LocalPath(Layout, relative);
+                if (!Directory.Exists(folder))
+                    throw new InvalidOperationException("该目录已移动，请刷新。");
+                return LaunchFolder(folder);
             }
             case "addImages":
             case "keepImage":
@@ -1189,7 +1230,7 @@ public sealed class Manager : IDisposable
                 return LaunchFolder(folderPath);
             }
             case "cancelExamples":
-                Examples.Cancel();
+                Examples.CancelChannel(Json.GetBool(args,"windows")==true);
                 return true;
             case "view":
             {
@@ -1304,6 +1345,7 @@ public sealed class Manager : IDisposable
             var id = img["id"]!.ToString()!;
             files.TryGetValue(id, out var src);
             _photoPaths[(p, id)] = src;
+            img["canRecycle"] = src != null && !Works.IsProjectAsset(layout, src);
             img["favorite"] = marks.Contains(p);
         }
 

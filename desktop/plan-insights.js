@@ -13,8 +13,8 @@ function coverageMap(host,probe,preview){
       <div class="coverReadout" role="status"></div><div class="coverNotes"></div>
     </div>`;
   const get=s=>host.querySelector(s),plot=get('.coverPlot'),key=get('.coverKey'),info=get('.coverReadout');
-  const colors=['#5084b3','#41978b','#8b78b7','#c4874d','#548eaa','#be7181'];
-  const tone=n=>n?colors[(n-1)%colors.length]:'var(--fallback)';
+  const colors=['blue','teal','purple','orange','cyan','rose'];
+  const tone=n=>n?'var(--mark-'+colors[(n-1)%colors.length]+')':'var(--fallback)';
   const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
   const span=m=>[Math.floor(m/60)?Math.floor(m/60)+' 小时':'',m%60?m%60+' 分钟':''].filter(Boolean).join(' ');
   let checked='',rest='';

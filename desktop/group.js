@@ -112,7 +112,7 @@ function syncGroupSort(){
     if(!currentGroupId&&sort.value!=='custom')generalSort=sort.value;
     if(group.id!==currentGroupId)sort.value=group.sort||generalSort;
   }else if(currentGroupId||sort.value==='custom'){
-    sort.value=scope==='recent'?'recent':generalSort;
+    sort.value=generalSort;
   }
   currentGroupId=group?.id||null;
 }
@@ -370,7 +370,7 @@ $('#phrase').onclick=()=>{
       accept.textContent='确认导入';
       return;
     }
-    status.textContent='正在核对清风用户短语…';
+    status.textContent='正在核对清风用户短语……';
     status.classList.remove('error');
     const args={gid:group.id,recursive,keys:rows.map(t=>t.id),sequence:sequence.value,name:nameField.value,code:$('#phCode').value,
       weight:$('#phWeight').valueAsNumber,position:$('#phPosition').valueAsNumber};

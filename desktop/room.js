@@ -22,13 +22,26 @@ function rulePaper(){
 }
 roomText.addEventListener('scroll',rulePaper);
 new ResizeObserver(rulePaper).observe(roomText);
+// 浅色界面共用一项稿纸偏好。深色界面每次进入用深色稿纸，手动切换只在本次生效。
+function darkRoomUi(){
+  return getComputedStyle(document.documentElement).getPropertyValue('--scheme').trim()==='dark';
+}
+function setPaperTone(dark){
+  paper.classList.toggle('dark',dark);
+  const tone=dark?'dark':'light';
+  for(const item of $$('#paperTone button'))item.setAttribute('aria-pressed',String(item.dataset.tone===tone));
+}
 // 切换稿纸时保留正在输入的组合串和选区，不调用清风的明暗设置。
 $('#paperTone').onmousedown=e=>e.preventDefault();
 $('#paperTone').onclick=e=>{
   const button=e.target.closest('[data-tone]');
   if(!button)return;
-  paper.classList.toggle('dark',button.dataset.tone==='dark');
-  for(const item of $$('#paperTone button'))item.setAttribute('aria-pressed',String(item===button));
+  const dark=button.dataset.tone==='dark';
+  setPaperTone(dark);
+  if(!darkRoomUi()&&data.settings.lightUiDarkPaper!==dark){
+    data.settings.lightUiDarkPaper=dark;
+    send('roomPaper',{dark}).catch(e=>toast(e.message,true));
+  }
   roomText.focus({preventScroll:true});
 };
 
@@ -139,7 +152,7 @@ roomRetry.onclick=async()=>{
   if(roomPending||roomClosing||room.hidden||roomMessage.hidden)return;
   roomPending=true;
   roomRetry.disabled=true;
-  roomRetry.textContent='正在核对…';
+  roomRetry.textContent='正在核对……';
   try{
     const state=await send('roomRetry');
     if(roomClosing||room.hidden)return;
@@ -153,22 +166,37 @@ roomRetry.onclick=async()=>{
     roomRetry.textContent='继续试打';
   }
 };
+// 其他页面的导航处理会先还原主题库，需在此之前排除隐藏在背后的详情。
+document.addEventListener('click',e=>{
+  if(e.target.closest('#openRoom')&&!$('#paneTitle').getClientRects().length)viewedTheme=null;
+},true);
 async function openRoom(){
   if(busy||roomPending||!room.hidden||!data.current)return;
+  const target=viewedTheme===selected?byId.get(selected):null;
   roomPending=true;
   try{
-    const state=await send('roomOpen');
+    let state=await send('roomOpen');
     roomMessage.hidden=true;
     $('#roomQuery').value=roomText.value='';
     $('#roomGroup').replaceChildren(new Option('全部主题','all'),new Option('我的收藏','fav'),
       ...data.groups.map(g=>new Option(groupPath(g),'g:'+g.id)));
+    setPaperTone(darkRoomUi()||data.settings.lightUiDarkPaper===true);
     document.body.classList.add('inRoom');
     room.hidden=false;
     roomSyncTimer=setInterval(syncRoom,1200);
     sizeRoom();
     rulePaper();
+    if(target&&target.installed!==false&&target.id!==state.values.theme&&!state.paused){
+      roomText.readOnly=true;
+      $('.roomSide').inert=true;
+      $('#roomName').textContent=roomTitle(target.id);
+      $('#roomStatus').textContent='正在启用试打主题……';
+      $('#roomReturn').textContent='';
+      state=await send('roomUpdate',{field:'theme',value:target.id});
+      if(roomClosing||room.hidden)return;
+    }
     paintRoom(state,true);
-    roomText.focus();
+    if(!state.paused)roomText.focus();
   }catch(error){
     if(room.hidden)toast(error.message,true);
     else roomError(error.message);
@@ -193,7 +221,7 @@ async function leaveRoom(){
   $('.roomSide').inert=true;
   roomText.readOnly=true;
   $('#roomExit').disabled=true;
-  $('#roomStatus').textContent='正在核对清风设置…';
+  $('#roomStatus').textContent='正在核对清风设置……';
   try{
     const stopped=!roomMessage.hidden;
     const notice=await send('roomExit');

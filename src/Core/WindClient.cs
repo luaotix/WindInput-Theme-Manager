@@ -252,6 +252,7 @@ public class WindClient
         {
             ["id"] = key,
             ["label"] = label,
+            ["marketName"] = TomlMini.GetString(meta, "name") ?? label,
             ["title"] = title,
             ["series"] = series,
             ["mine"] = false,
@@ -342,7 +343,8 @@ public class WindClient
         var task = SendAsync(deadline.Token);
         // Framework 4.8 may ignore token cancellation on an outstanding pipe read.
         // Bound the caller independently and cancel the native overlapped request.
-        int remaining = Math.Max(0, 6000 - (int)timer.ElapsedMilliseconds);
+        int timeout = method is "theme.importPackage" or "theme.exportPackage" ? 35000 : 6000;
+        int remaining = Math.Max(0, timeout - (int)timer.ElapsedMilliseconds);
         if (Task.WaitAny(new Task[]{task}, remaining) < 0)
         {
             if (trackTimeout) _pendingRoomWrite = task;
@@ -524,6 +526,12 @@ public class WindClient
     }
 
     public virtual byte[] Render(string key, string layout, string style, int? count = null)
+        => RenderPreview(key, layout, style, count, "candidate");
+
+    public byte[] RenderToolbar(string key, string style)
+        => RenderPreview(key, "horizontal", style, null, "toolbar");
+
+    private byte[] RenderPreview(string key, string layout, string style, int? count, string kind)
     {
         var points = Json.GetLong(FontPrefs, "points") ?? 28;
         var candidate = new Dictionary<string, object?> { ["font_size"] = points };
@@ -541,7 +549,7 @@ public class WindClient
             ["name"] = key,
             ["style"] = style,
             ["layout"] = layout,
-            ["kind"] = "candidate",
+            ["kind"] = kind,
             ["inline"] = true,
             ["ui"] = ui
         }));

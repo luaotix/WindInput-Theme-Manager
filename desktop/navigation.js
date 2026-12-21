@@ -38,11 +38,11 @@ function categorySection(kind,title,items,link){
   const options=Object.entries(navSorts).map(([value,text])=>
     '<button role="menuitemradio" tabindex="-1" aria-checked="'+(prefs.sort===value)+'" data-nav-order="'+value+'">'+
     icon(navSortIcons[value])+text+icon('sortTick')+'</button>').join('');
-  const colors=['#567c92','#a06573','#497e6b','#937642','#746998','#92725d','#497d84'];
+  const colors=['mark-blue','mark-rose','mark-teal','warn','mark-purple','mark-orange','mark-cyan'];
   const body=rows.map(({key,name,count})=>{
     let hash=0;
     for(const c of key)hash=(hash*31+c.codePointAt(0))>>>0;
-    const color=colors[hash%colors.length];
+    const color='var(--'+colors[hash%colors.length]+')';
     const marker=kind==='authors'?'<i class="authorMark" aria-hidden="true" style="color:'+color+'">'+
       esc([...name][0].toUpperCase())+'</i>':'<i style="background:'+color+'"></i>';
     return link(key,name,count,'',marker);
@@ -114,7 +114,7 @@ function arrangeMainNav(){
   for(const key of order)if(rows.has(key))list.append(rows.get(key));
 }
 function saveMainOrder(order){
-  if(!settingsPane.hidden){draftMainOrder=order;return;}
+  if(!settingsPane.hidden){draftMainOrder=order;syncSettingsActions();return;}
   const previous=data.settings.mainOrder;
   data.settings.mainOrder=order;
   send('navigation',{section:'main',order}).catch(err=>{
@@ -315,7 +315,7 @@ function showGroupMenu(e,group,anchor,keyboard=false){
   groupMenu.innerHTML=`<button role="menuitem" data-folder-action="create" ${canNest?'':'disabled title="已到第三级"'}>${icon('group')}新建子文件夹</button>
     <button role="menuitem" data-folder-action="rename">${icon('edit')}重命名<small>${esc(shortcut)}</small></button>
     <button role="menuitem" data-folder-action="icon">${groupIcon(group.icon)}修改图标</button>
-    <button role="menuitem" data-folder-action="move" ${canMove?'':'disabled title="没有可用的上级文件夹"'}>${icon('undo')}移动到…</button>
+    <button role="menuitem" data-folder-action="move" ${canMove?'':'disabled title="没有可用的上级文件夹"'}>${icon('undo')}移动到……</button>
     <button role="menuitem" data-folder-action="delete">${icon('trash')}删除分组</button>`;
   groupMenu.onclick=event=>{
     const button=event.target.closest('button');

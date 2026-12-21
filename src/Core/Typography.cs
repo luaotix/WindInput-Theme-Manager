@@ -36,8 +36,9 @@ public static class Typography
         { ".ttf", ".otf", ".ttc", ".otc" };
 
     private static readonly object CacheLock = new();
-    private sealed record Face(string Family, List<AxisInfo> Axes, HashSet<string> Aliases);
-    private sealed record Catalog(Dictionary<string,List<AxisInfo>> Families, Dictionary<string,List<AxisInfo>> Accepted);
+    private sealed record Face(string Family, string RenderName, List<AxisInfo> Axes, HashSet<string> Aliases);
+    private sealed record Catalog(Dictionary<string,List<AxisInfo>> Families, Dictionary<string,List<AxisInfo>> Accepted,
+        Dictionary<string,string> RenderNames);
     private static Catalog? _inventoryCache;
 
     public static IEnumerable<(string Family, List<AxisInfo> Axes)> ReadFaces(string path) =>
@@ -94,6 +95,7 @@ public static class Typography
             ushort stringsOffset = ReadU16BE(nameHdr, 2);
             var names = new Dictionary<int, (int Rank, string Value)>();
             var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string? english=null, typographic=null;
             int recLimit = Math.Min((int)total, 4096);
             var recBuf = ReadAt(nameBase + 6, recLimit * 12);
             for (int i = 0; i < recLimit; i++)
@@ -114,6 +116,11 @@ public static class Typography
                 {
                     if (value.StartsWith("@", StringComparison.Ordinal)) continue;
                     aliases.Add(value);
+                    if (lang==0x0409)
+                    {
+                        if (nameId==16) typographic=value;
+                        else english=value;
+                    }
                 }
                 if (!names.TryGetValue(nameId, out var existing) || rank > existing.Rank)
                     names[nameId] = (rank, value);
@@ -153,12 +160,29 @@ public static class Typography
                     });
                 }
             }
-            results.Add(new Face(family, axes, aliases));
+            // Keep the localised label for preferences. DirectWrite/Chromium
+            // may match only the English Windows family of a variable font.
+            results.Add(new Face(family, typographic ?? english ?? family, axes, aliases));
         }
         return results;
     }
 
     public static Dictionary<string, List<AxisInfo>> Inventory(bool refresh=false) => ReadCatalog(refresh).Families;
+
+    // An empty list is a static family. A missing family on this machine uses the
+    // system stack, without overwriting the choice in the portable profile.
+    internal static List<AxisInfo>? UiAxes(Dictionary<string,object?> settings)
+    {
+        var family = Json.GetString(settings, "ui");
+        if (family == null || family.Length == 0) return new();
+        return ReadCatalog().Accepted.TryGetValue(family, out var axes) ? axes : null;
+    }
+
+    internal static string? UiRenderName(Dictionary<string,object?> settings)
+    {
+        var name = Json.GetString(settings,"ui");
+        return name is { Length: >0 } && ReadCatalog().RenderNames.TryGetValue(name,out var match) ? match : null;
+    }
 
     // A saved alias remains editable with the axes of its own face. It need not
     // turn into another permanent choice in either of the two family selectors.
@@ -169,7 +193,7 @@ public static class Typography
         foreach (var field in new[] { "ui", "candidate" })
             if (Json.GetString(settings,field) is string name && catalog.Accepted.TryGetValue(name,out var axes))
                 saved[name]=axes;
-        return new { families=catalog.Families, saved };
+        return new { families=catalog.Families, saved, renderNames=catalog.RenderNames };
     }
 
     private static Catalog ReadCatalog(bool refresh=false)
@@ -179,6 +203,7 @@ public static class Typography
             if (!refresh && _inventoryCache != null) return _inventoryCache;
             var fonts = new Dictionary<string, List<AxisInfo>>(StringComparer.OrdinalIgnoreCase);
             var accepted = new Dictionary<string, List<AxisInfo>>(StringComparer.OrdinalIgnoreCase);
+            var renderNames = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             static void Add(Dictionary<string,List<AxisInfo>> map,string name,List<AxisInfo> axes)
             {
                 if (!map.TryGetValue(name,out var prior) || axes.Count>prior.Count) map[name]=axes;
@@ -199,6 +224,8 @@ public static class Typography
                         foreach (var face in ReadFont(file))
                         {
                             Add(fonts,face.Family,face.Axes);
+                            if (ReferenceEquals(fonts[face.Family],face.Axes) && face.Family!=face.RenderName)
+                                renderNames[face.Family]=face.RenderName;
                             foreach (var alias in face.Aliases) Add(accepted,alias,face.Axes);
                         }
                     }
@@ -208,11 +235,12 @@ public static class Typography
                 }
             }
             // Publish the picker choices and validation names together after a refresh.
-            return _inventoryCache = new Catalog(fonts,accepted);
+            return _inventoryCache = new Catalog(fonts,accepted,renderNames);
         }
     }
 
-    public static Dictionary<string, object?> Validate(Dictionary<string, object?>? values)
+    public static Dictionary<string, object?> Validate(Dictionary<string, object?>? values,
+        Dictionary<string,object?>? previous = null)
     {
         values ??= new();
         int ReadInt(string field, int fallback) =>
@@ -231,7 +259,8 @@ public static class Typography
         {
             if (!values.TryGetValue(field, out var raw) || raw == null) return "";
             if (raw is not string s) throw new ArgumentException("所选字体未安装，请重新选择。");
-            if (s.Length > 0 && !inv.ContainsKey(s)) throw new ArgumentException("所选字体未安装，请重新选择。");
+            if (s.Length > 0 && !inv.ContainsKey(s) && s != Json.GetString(previous, field))
+                throw new ArgumentException("所选字体未安装，请重新选择。");
             return s;
         }
 
@@ -243,13 +272,13 @@ public static class Typography
             : new Dictionary<string, AxisInfo>(StringComparer.Ordinal);
 
         var outAxes = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var priorAxes = previous != null && ui.Length > 0 && ui == Json.GetString(previous,"ui") &&
+            previous.TryGetValue("axes", out var saved) ? Json.AsDict(saved) : null;
         if (values.TryGetValue("axes", out var rawAxes) && rawAxes != null)
         {
             var dict = Json.AsDict(rawAxes) ?? throw new ArgumentException("字体参数错误。");
             foreach (var kv in dict)
             {
-                if (!limits.TryGetValue(kv.Key, out var lim))
-                    throw new ArgumentException("可变轴超出了字体支持的范围。");
                 var num = kv.Value switch
                 {
                     int i => (double)i,
@@ -259,7 +288,11 @@ public static class Typography
                     decimal m => (double)m,
                     _ => throw new ArgumentException("可变轴超出了字体支持的范围。")
                 };
-                if (double.IsNaN(num) || double.IsInfinity(num) || num < lim.min || num > lim.max)
+                // A moved profile or a replaced font may have old coordinates.
+                // Allow only values already saved for that same face to round-trip.
+                bool unchanged = Json.GetDouble(priorAxes,kv.Key) == num;
+                if (double.IsNaN(num) || double.IsInfinity(num) ||
+                    (!unchanged && (!limits.TryGetValue(kv.Key, out var lim) || num < lim.min || num > lim.max)))
                     throw new ArgumentException("可变轴超出了字体支持的范围。");
                 outAxes[kv.Key] = num;
             }

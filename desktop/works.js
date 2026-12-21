@@ -2,13 +2,111 @@ let caseId='', contrast=false, collection=null, albumToken=0, activePhoto=null, 
 let overview=null;
 symbols.photos='M3 3h18v18H3zM3 16l5-5 4 4 3-3 6 6M16 7a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3';
 const quantity=$('#quantity'), wall=$('#photoWall'), viewer=$('#viewer'), albumView=$('#album');
-const categories=['预览','原稿','过程','图片'];
+const categories=['预览','原稿','过程','工程素材','图片'];
 quantity.innerHTML=Array.from({length:9},(_,i)=>'<option value="'+(i+2)+'">'+(i+2)+' 个候选</option>').join('');
 quantity.value='5';
 quantity.onchange=()=>drawPane(true);
 $('#contrast').onclick=()=>{contrast=!contrast;drawPane(true);};
+// 只在本窗口复用最近的实窗图，版本、明暗或字体变化时重新采集。
+const sceneCache=new Map();
+function cacheScene(id,value){
+  sceneCache.delete(id);
+  sceneCache.set(id,value);
+  if(sceneCache.size>24)sceneCache.delete(sceneCache.keys().next().value);
+}
+const auxWindows=$('#auxWindows'),auxGrid=$('#auxGrid'),auxStatus=$('#auxStatus');
+const windowNames=['菜单','状态提示','候选提示','通知','工具栏'];
+let auxKey='',auxTimer,auxTicket=0,auxBusy=false,stageWindow=-1;
+auxGrid.innerHTML=windowNames.map((name,i)=>'<button data-window="'+i+'" title="放大查看'+name+'"><span>'+name+'</span><div class="preview"><img alt="'+name+'"></div></button>').join('');
+$('#stageWindows').innerHTML=windowNames.map((name,i)=>'<button data-window="'+i+'">'+name+'</button>').join('');
+const auxCells=$$('#auxGrid .preview');
+function savedScene(t,names){
+  // 只用当前工程同版本、同场景的成图，避免拿过程图或其它主题的预览代替。
+  if(t.installed!==false||collection?.item!==t||!t.version)return;
+  return collection.images?.find(x=>x.category==='预览'&&x.version===t.version&&names.includes(x.name));
+}
+function stopAux(){
+  clearTimeout(auxTimer);
+  ++auxTicket;
+  auxKey='';
+  if(auxBusy)send('cancelExamples',{windows:true}).catch(()=>{});
+  auxBusy=false;
+}
+function stageAuxImage(){
+  if(!big.open||stageWindow<0)return;
+  const cell=auxCells[stageWindow],src=cell.querySelector('img').getAttribute('src');
+  const panel=$('#large');
+  panel.classList.remove('missing','waiting');
+  if(src)paint(panel,src);
+  else{
+    stageImage.removeAttribute('src');
+    panel.classList.add(cell.classList.contains('missing')?'missing':'waiting');
+  }
+}
+function drawAux(t,force=false){
+  if(!auxWindows.open||auxWindows.hidden||!t||pane.hidden)return;
+  const id=JSON.stringify(['windows',t.id,t.revision,style,t.installed,data.settings.font]);
+  if(!force&&auxKey===id)return;
+  stopAux();auxKey=id;
+  const ticket=auxTicket,frames=[],args={key:t.id,revision:t.revision,layout:'horizontal',style,scene:'windows',toolbar:!data.current||t.installed===false};
+  const put=(index,src)=>{
+    if(ticket!==auxTicket||!src)return;
+    frames[index]=src;
+    paint(auxCells[index],src);
+    auxCells[index].parentElement.disabled=false;
+    if(stageWindow===index)stageAuxImage();
+  };
+  auxGrid.classList.toggle('dark',style==='dark');
+  for(const el of auxCells){
+    el.className='preview waiting';
+    el.parentElement.disabled=true;
+    el.querySelector('img').removeAttribute('src');
+  }
+  stageAuxImage();
+  auxStatus.hidden=true;
+  if(force)sceneCache.delete(id);
+  if(sceneCache.has(id)){sceneCache.get(id).forEach((src,i)=>put(i,src));return;}
+  $('#auxRetry').hidden=true;
+  $('#auxStatus span').textContent='正在采集辅助窗口……';
+  auxStatus.hidden=false;
+  auxTimer=setTimeout(async()=>{
+    auxBusy=true;
+    const requests=[send('sampleWindows',args,put)];
+    if(!args.toolbar)requests.push(send('native',{...args,kind:'toolbar',count:5}).then(src=>put(4,src)));
+    const results=await Promise.allSettled(requests);
+    if(ticket!==auxTicket)return;
+    auxBusy=false;
+    if(auxCells.every((el,i)=>frames[i])){cacheScene(id,frames);auxStatus.hidden=true;return;}
+    const saved=[];
+    windowNames.forEach((name,i)=>{
+      if(frames[i])return;
+      const image=savedScene(t,[name]);
+      if(image){put(i,image.url);saved.push(name);}
+    });
+    const missing=auxCells.filter((el,i)=>!frames[i]);
+    for(const el of missing)paint(el,null);
+    stageAuxImage();
+    $('#auxStatus span').textContent=(saved.length?saved.join('、')+'使用工程留存图，不随明暗切换。':'')+
+      (missing.length?(results.find(r=>r.status==='rejected')?.reason.message||'部分窗口未取得，请重试。'):'');
+    $('#auxRetry').hidden=false;
+  },180);
+}
+auxWindows.ontoggle=()=>auxWindows.open?drawAux(byId.get(selected)):stopAux();
+$('#auxRetry').onclick=()=>drawAux(byId.get(selected),true);
+auxGrid.onclick=e=>{
+  const button=e.target.closest('button[data-window]');
+  if(!button||button.disabled)return;
+  stageWindow=Number(button.dataset.window);
+  openStage();
+};
+$('#stageWindows').onclick=e=>{
+  const button=e.target.closest('[data-window]');
+  if(button){stageWindow=Number(button.dataset.window);renderStage();}
+};
+
 function drawNative(t,force){
-  const count=Number(quantity.value), id=JSON.stringify(['native',t.id,t.revision,layout,style,count,!!data.current,creator,data.settings.font]);
+  const sample=layout==='expanded'||t.installed===false;
+  const count=Number(quantity.value), id=JSON.stringify(['native',t.id,t.revision,layout,style,count,!!data.current,creator,t.installed,data.settings.font]);
   if(!force&&shownCase===id)return;
   stopDraw();shownCase=id;
   const ticket=++drawNumber, box=$('#nativeImage'), status=$('#sampleStatus');
@@ -17,19 +115,37 @@ function drawNative(t,force){
   box.className='preview waiting '+layout+' '+style;
   box.querySelector('img').removeAttribute('src');
   status.hidden=true;$('#retry').hidden=true;
+  if(sample&&force)sceneCache.delete(id);
+  if(sample&&sceneCache.has(id)){paint(box,sceneCache.get(id));return;}
+  if(sample){
+    status.hidden=false;
+    $('#sampleStatus span').textContent=layout==='expanded'?'正在采集横排展开……':'正在预览工程主题……';
+  }
   pendingDraw=setTimeout(async()=>{
     try {
-      const url=data.current?await send('native',{key:t.id,layout,style,count}):await imageFor(t,'horizontal','light');
+      let url;
+      if(sample){
+        liveDraw=ticket;
+        const expanded=layout==='expanded';
+        const ok=await send('sampleWindows',{key:t.id,revision:t.revision,layout:expanded?'horizontal':layout,
+          style,count,scene:expanded?'expanded':'candidate'},(_,src)=>{url=src;});
+        if(ticket!==drawNumber)return;
+        if(!ok||!url)throw new Error('未取得完整预览，请重试。');
+        cacheScene(id,url);
+        status.hidden=true;
+      }else url=data.current?await send('native',{key:t.id,layout,style,count}):await imageFor(t,'horizontal','light');
       if(ticket!==drawNumber)return;
       if(!url)throw new Error('清风未连接，当前无缩略图。');
       paint(box,url);
-      if(big.open)paint($('#large'),url);
-      if(!data.current){status.hidden=false;$('#sampleStatus span').textContent='离线 · 上次的画廊缩略图';}
+      if(big.open&&stageWindow<0)paint($('#large'),url);
+      if(!sample&&!data.current){status.hidden=false;$('#sampleStatus span').textContent='离线 · 上次的画廊缩略图';}
     }catch(err){
       if(ticket!==drawNumber)return;
-      paint(box,null);if(big.open)paint($('#large'),null);status.hidden=false;$('#retry').hidden=false;
-      $('#sampleStatus span').textContent=err.message;
-    }
+      const saved=sample&&savedScene(t,layout==='expanded'?['展开','横排展开','展开实窗']:[layout==='vertical'?'竖排':'横排']);
+      const url=saved?.url;
+      paint(box,url);if(big.open&&stageWindow<0)paint($('#large'),url);status.hidden=false;$('#retry').hidden=false;
+      $('#sampleStatus span').textContent=url?'使用同版本工程留存图，不随预览设置变化。':err.message;
+    }finally{if(liveDraw===ticket)liveDraw=0;}
   },90);
 }
 function checkCapture(box,ticket){
@@ -52,75 +168,187 @@ function caption(x){return (x.owner?titleOf(byId.get(x.owner))+' · ':'')+(x.sav
 function thumb(x){
   return '<button class="photo" data-picture="'+x.id+'" title="'+esc(x.name+'　'+x.path)+'"><img loading="lazy" decoding="async" src="'+x.url+'" alt="'+esc(x.name)+'"><span>'+esc(x.name)+'</span><small>'+esc(caption(x))+'</small></button>';
 }
-function showRecord(key,name){
-  run(async()=>{
-    const content=await send('record',{key,name});
-    show(name==='README.md'?'作品说明':'版本记录','<pre class="record">'+esc(content)+'</pre>',false);
-  });
-}
 function openFolder(name){return run(()=>send('folder',{key:selected,name}));}
+// 两个开关属于窗口布局。只在初次载入时恢复，换款、刷新或临时隐藏目录都不改偏好。
+function initDetailSections(settings){
+  for(const [box,key] of [[$('#factsBox'),'paneFactsExpanded'],[$('#workFolders'),'paneFilesExpanded']]){
+    let open=box.open=settings[key]===true;
+    box.ontoggle=()=>{
+      if(open===box.open)return;
+      open=box.open;
+      if(key in settings)send(key,{open}).catch(e=>toast('未能保存展开状态。'+e.message,true));
+    };
+  }
+}
+let inspected=null,compareToken=0;
+function showWorkSummary(t){
+  const pr=creator&&t.project,part=$('#engineering'),jump=$('#versionJump');
+  if(inspected===t)return;
+  inspected=t;
+  ++compareToken;
+  $('#readIntro').hidden=$('#pictureBlock').hidden=$('#workNotice').hidden=true;
+  $('#workFolders').hidden=$('#timelineBox').hidden=true;
+  $('#workDiff').hidden=true;$('#workDiff').replaceChildren();
+  const compare=$('#compareWork');
+  compare.disabled=false;compare.textContent='核对差异';compare.setAttribute('aria-expanded','false');
+  jump.hidden=part.hidden=!pr;
+  if(!pr)return;
+  const kind=pr.packageOnly?'成品包':pr.shelved?'归档版':'工程版';
+  $('#workHeading').textContent=pr.packageOnly?'成品与版本':pr.shelved?'归档与版本':'工程与版本';
+  $('#projectLabel').textContent=pr.packageOnly?'打开成品目录':pr.shelved?'打开归档':'打开工程';
+  $('#project').title='在 '+data.settings.fileManager+' 中打开 · '+pr.path;
+  const installed=!!data.current&&t.installed!==false;
+  const versions=[['安装版',!data.current?'未连接':installed?versionOf(t):'未安装'],[kind,versionOf(pr)]];
+  $('#versions').innerHTML=versions.map(([k,v])=>'<small>'+k+'</small><b>'+esc(v)+'</b>').join('');
+  compare.hidden=!installed||pr.shelved||pr.packageOnly||t.builtin;
+  compare.title='逐文件核对 theme.toml 与 assets，仅读取';
+  const mismatch=installed&&!!t.version&&!!pr.version&&pr.version!==t.version;
+  const hint=$('#versionHint');
+  jump.hidden=hint.hidden=!mismatch;
+  if(mismatch){
+    jump.textContent=kind+' '+versionOf(pr)+' ↓';
+    jump.title='查看版本差异';
+    const numeric=v=>/^\d+\.\d+\.\d+$/.test(v);
+    const diff=numeric(pr.version)&&numeric(t.version)?pr.version.localeCompare(t.version,'en',{numeric:true}):0;
+    hint.textContent=diff>0?kind+'较新':diff<0?'安装版较新':'两个版本的版号不同';
+  }
+}
+$('#versionJump').onclick=()=>{
+  $('#engineering').scrollIntoView({block:'start'});
+  ($('#compareWork').hidden?$('#project'):$('#compareWork')).focus({preventScroll:true});
+};
+$('#compareWork').onclick=async()=>{
+  const button=$('#compareWork'),box=$('#workDiff');
+  if(!box.hidden){
+    ++compareToken;box.hidden=true;button.textContent='核对差异';button.setAttribute('aria-expanded','false');return;
+  }
+  const key=selected,request=++compareToken;
+  button.setAttribute('aria-expanded','true');button.textContent='收起';
+  box.hidden=false;box.textContent='正在核对配置与运行素材……';
+  try{
+    const rows=await send('compare',{key});
+    if(request!==compareToken||selected!==key)return;
+    if(!Array.isArray(rows))throw Error('当前作品没有可核对的安装版和工程版。');
+    const config=[],assets=[];
+    for(const row of rows){
+      const match=/^【(.+?)】 (.+)$/.exec(row);
+      const path=match?.[2]||row;
+      (path==='theme.toml'?config:assets).push('<li><span>'+esc(path)+'</span><small>'+esc(match?.[1]||'')+'</small></li>');
+    }
+    let html='<div class="diffHead">'+(rows.length?'发现 '+rows.length+' 处差异':icon('check')+'配置与运行素材一致')+'</div>';
+    for(const [title,items] of [['配置',config],['运行素材',assets]]){
+      if(items.length)html+='<strong>'+title+' · '+items.length+'</strong><ul>'+items.join('')+'</ul>';
+    }
+    box.innerHTML=html;
+  }catch(error){
+    if(request!==compareToken||selected!==key)return;
+    box.textContent=error.message;
+  }
+  const retry=document.createElement('button');
+  retry.textContent='重新核对';
+  retry.onclick=()=>{box.hidden=true;button.click();button.focus({preventScroll:true});};
+  box.querySelector('.diffHead')?.append(retry);
+  if(!retry.isConnected)box.append(retry);
+};
 function paintInfo(t,album){
-  const pr=t.project;
-  const state=!data.current?'未连接':t.installed===false?'未安装':versionOf(t);
-  const values=[['安装版',state],['工程版',pr?versionOf(pr):'—']];
-  $('#versions').innerHTML=values.map(([name,v])=>'<div><small>'+name+'</small><b>'+esc(v)+'</b></div>').join('');
+  const read=$('#readIntro'),hasLog=album.docs.includes('CHANGELOG.md');
+  read.hidden=!album.docs.includes('README.md');
+  read.onclick=()=>reading.open('README.md');
+  updateIntroduction(t);
   const links=$('#links');links.replaceChildren();
-  function add(name,handler,title=''){
-    const b=document.createElement('button');b.textContent=name;b.title=title;b.onclick=handler;links.append(b);
+  const names={'原稿':'原稿素材','试作':'试作目录','工程素材':'工程素材','预览目录':'预览留存','成品包':'成品包'};
+  for(const name of Object.keys(names)){
+    if(!album.folders.includes(name))continue;
+    const b=document.createElement('button');
+    b.innerHTML=icon('folder')+names[name]+icon('external');
+    b.title='在 '+data.settings.fileManager+' 中打开';
+    b.onclick=()=>openFolder(name);links.append(b);
   }
-  if(t.installed!==false&&pr&&!pr.shelved&&!pr.packageOnly&&!t.builtin&&data.current){
-    add('核对差异',()=>run(async()=>{
-      const changes=await send('compare',{key:t.id});
-      show('安装版与工程版 · '+titleOf(t),'<p>逐文件核对 theme.toml 和 assets 目录。'+
-        (changes.length?'有 '+changes.length+' 处内容或文件路径不同。':'文件内容一致。')+'</p>'+
-        (changes.length?'<pre class="record">'+esc(changes.join('\n'))+'</pre>':''),false);
-    }),'只读核对配置和运行素材');
-  }
-  const timeline=album.timeline||[];
-  for(const name of album.docs){
-    if(name==='CHANGELOG.md'&&timeline.length)continue;
-    add(name==='README.md'?'作品说明':'版本记录',()=>showRecord(t.id,name));
-  }
-  for(const name of album.folders)add(name+' ↗',()=>openFolder(name),'在 '+data.settings.fileManager+' 中打开');
+  $('#workFolders').hidden=!links.childElementCount;
   const tlBox=$('#timelineBox');
-  if(tlBox){
-    tlBox.hidden=!timeline.length;
-    if(timeline.length){
-      const hasLog=album.docs?.includes('CHANGELOG.md');
-      tlBox.innerHTML='<div class="sectionHead"><strong>版本演进</strong>'+(hasLog?'<button id="fullLog">完整记录 ›</button>':'')+'</div>'+
-        '<div class="tlList">'+timeline.slice(0,4).map(item=>'<div class="tlItem"><div class="tlHead">'+(item.version?'<span class="tlVer">v'+esc(item.version)+'</span>':'')+
-          (item.title?'<strong>'+esc(item.title)+'</strong>':'')+(item.date?'<time>'+esc(item.date)+'</time>':'')+'</div>'+
-          (item.summary?'<p>'+esc(item.summary)+'</p>':'')+'</div>').join('')+'</div>';
-      if(hasLog)$('#fullLog').onclick=()=>showRecord(t.id,'CHANGELOG.md');
-    }else tlBox.replaceChildren();
+  tlBox.hidden=!hasLog;
+  if(!hasLog)return;
+  const timeline=(album.timeline||[]).filter(x=>x.version||x.title||x.summary).slice(0,2);
+  tlBox.innerHTML='<div class="sectionHead"><strong>版本记录</strong><button id="fullLog">'+(timeline.length?'查看全部':'阅读记录')+' ›</button></div>'+
+    '<div class="tlList">'+timeline.map(item=>'<div class="tlItem"><div class="tlHead">'+
+      (item.version?'<span class="tlVer">v'+esc(item.version)+'</span>':'')+
+      (item.title?'<strong>'+esc(item.title)+'</strong>':'')+(item.date?'<time>'+esc(item.date)+'</time>':'')+'</div>'+
+      (item.summary?'<p>'+esc(item.summary)+'</p>':'')+'</div>').join('')+'</div>';
+  $('#fullLog').onclick=()=>reading.open('CHANGELOG.md');
+}
+// Rank the three shortcuts only. Preserve the complete album and its original order.
+function detailPictures(t,images){
+  const current=t.project?.version||t.version;
+  const kind=x=>{
+    const n=x.name;
+    if(/八景|多景|合集|一览|全览|四窗|对照|动效|动画|状态|工具栏|换景/.test(n))return 'feature';
+    if(/展开|网格/.test(n))return 'expanded';
+    if(/竖排|纵排|竖版/.test(n))return 'vertical';
+    if(/横排|市场封面|包内封面/.test(n))return 'horizontal';
+    return 'other';
+  };
+  const results=[],used=new Set();
+  const buckets=[[],[],[],[]];
+  for(const x of images){
+    const group=x.category!=='预览'?3:current&&x.version===current?0:!x.version?1:2;
+    buckets[group].push(x);
   }
+  for(const bucket of buckets){
+    if(!bucket.length||results.length>=3)continue;
+    const ranked=bucket.map(x=>({x,k:kind(x)}));
+    const pick=score=>{
+      let best=-Infinity,winner;
+      for(const {x,k} of ranked){
+        if(results.includes(x))continue;
+        const points=score(k)+(x.saved?2:0)+Number(/五候选|单页|实窗|预览|八景|四窗/.test(x.name));
+        if(points>best){best=points;winner=x;}
+      }
+      if(!winner)return false;
+      results.push(winner);used.add(kind(winner));return true;
+    };
+    const rank=k=>{
+      if(!results.length)return k==='horizontal'?40:k==='vertical'?30:k==='expanded'?20:k==='feature'?10:0;
+      if(used.has(k))return -10;
+      if(k==='feature')return results.length===2?60:20;
+      if(k==='other')return 0;
+      return k!==layout?40:25;
+    };
+    while(results.length<3){
+      if(!pick(rank))break;
+    }
+  }
+  return results;
+}
+function drawStrip(){
+  if(collection?.item.id!==selected||!collection.images)return;
+  const rows=detailPictures(collection.item,collection.images);
+  const strip=$('#strip'),key=JSON.stringify(rows.map(x=>[x.id,x.name]));
+  if(strip.dataset.shortlist===key)return;
+  strip.dataset.shortlist=key;
+  strip.innerHTML=rows.map(thumb).join('');
 }
 async function loadAlbum(t,force=false){
   if(!force&&collection?.item===t)return;
   const ticket=++albumToken;
   collection={item:t};
   $('#browsePhotos').disabled=true;
-  $('#strip').replaceChildren();$('#assetCount').textContent='读取中…';
-  $('#links').replaceChildren();$('#versions').replaceChildren();
-  if($('#timelineBox')){$('#timelineBox').hidden=true;$('#timelineBox').replaceChildren();}
+  $('#strip').replaceChildren();delete $('#strip').dataset.shortlist;
+  $('#links').replaceChildren();$('#timelineBox').replaceChildren();
   try{
     const album=await send('album',{key:t.id});
-    if(ticket!==albumToken)return;
+    if(ticket!==albumToken||inspected!==t)return;
     collection={item:t,...album};$('#browsePhotos').disabled=false;
     $('#assetCount').textContent=album.images.length+' 张';
-    $('#browsePhotos').textContent='查看全部 ›';
+    $('#pictureBlock').hidden=!album.images.length&&!album.canSave;
     $('#strip').hidden=!album.images.length;
-    const expanded=album.images.find(x=>x.name.includes('展开'));
-    const shortlist=album.images.slice(0,3);
-    if(expanded&&!shortlist.includes(expanded))shortlist[1]=expanded;
-    $('#strip').innerHTML=shortlist.map(thumb).join('');
+    drawStrip();
     paintInfo(t,album);
   }catch(err){
-    if(ticket!==albumToken)return;
-    collection=null;$('#assetCount').textContent='图片读取失败';toast(err.message,true);
+    if(ticket!==albumToken||inspected!==t)return;
+    collection=null;
+    $('#workNotice').hidden=false;$('#workNotice').textContent='工程资料加载失败。'+err.message;
   }
 }
-
 // 主题详情和全库共用同一棵目录树。只挂载可视范围附近的缩略图资源。
 const treeBox=$('#sourceTree'), photoQuery=$('#photoQuery'), photoFilters=$('#photoFilters');
 // 工作区提供固定的用途标签，实际路径及同名目录的后缀由用户工作区决定。
@@ -134,7 +362,9 @@ const sourceMarks={
   project:'M3 10h18M9 10v10',
   package:'M8 12l4 4 4-4M12 9v7',
   extra:'M9 13h6m-3-3v6',
-  archive:'M9 10l6 6m0-6-6 6'
+  archive:'M9 10l6 6m0-6-6 6',
+  assets:'M5.5 12 12 9l6.5 3-6.5 3zM5.5 15.5l6.5 3 6.5-3',
+  previews:'M4.5 17.5l5.5-6 4 4 2-2 3.5 4M16 10.5a.85.85 0 1 0 0 .01'
 };
 function sourceIcon(kind){
   return `<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -155,6 +385,23 @@ const photoFavorites='@favorites';
 let canManagePhotos=false;
 function indexFolders(images){
   const labels=new Map(Object.entries(data.settings.folderLabels||{}));
+  const previewName=(data.settings.directories?.previewName??'previews').toLowerCase();
+  const series=new Set(data.items.map(t=>t.series).filter(Boolean));
+  const projects=new Set();
+  for(const t of data.items){
+    const dir=t.project?.path;
+    if(!dir||t.project.packageOnly)continue;
+    projects.add(dir);
+    const parts=dir.split('/');
+    if(parts.length>2&&labels.get(parts[0])==='主题工程')series.add(parts[1]);
+  }
+  // 同一系列在不同来源、全库和单款图片库中都使用相同颜色。
+  const colors=new Map();
+  for(const name of series){
+    let hash=0;
+    for(const c of name)hash=(31*hash+c.codePointAt(0))>>>0;
+    colors.set(name,hash%5);
+  }
   imageTree=new Map([['',{name:'全部图片',count:0,children:[]}]]);
   for(const image of images){
     let path='';
@@ -165,8 +412,20 @@ function indexFolders(images){
       if(!imageTree.has(next)){
         const kind=path?null:sourceKinds.get(labels.get(name))||'extra';
         const title=kind&&kind!=='extra'?labels.get(name):name;
-        imageTree.set(next,{name:title,kind,parent:path,count:0,children:[]});
-        imageTree.get(path).children.push(next);
+        const parent=imageTree.get(path);
+        const projectTree=kind==='project'||parent.projectTree;
+        const lower=name.toLowerCase();
+        let special=null;
+        if(projectTree&&path){
+          if(lower==='assets')special='assets';
+          else if(lower===previewName||lower==='previews')special='previews';
+        }
+        const theme=projects.has(next);
+        const seriesColor=parent.kind&&!theme?colors.get(name):undefined;
+        const color=special?undefined:seriesColor??parent.childColor;
+        const childColor=projectTree&&!theme?color:seriesColor;
+        imageTree.set(next,{name:title,kind,parent:path,count:0,children:[],projectTree,special,color,childColor});
+        parent.children.push(next);
       }
       imageTree.get(next).count++;path=next;
     }
@@ -184,8 +443,10 @@ function drawFolders(){
   function item(path,depth,index=0){
     const node=imageTree.get(path),open=!path||expandedDirs.has(path);
     const branch=path&&node.children.length,expanded=branch?' aria-expanded="'+open+'"':'';
-    const badge=node.kind?sourceIcon(node.kind):icon(path===photoFavorites?'star':path?'folder':'photos');
-    const type=node.kind?' data-source="'+node.kind+'"':depth===1?' data-color="'+index%5+'"':'';
+    const color=node.color??(depth===1?index%5:null);
+    const badge=node.kind||node.special?sourceIcon(node.kind||node.special):icon(path===photoFavorites?'star':path?'folder':'photos');
+    const type=node.kind?' data-source="'+node.kind+'"':node.special?' data-folder="'+node.special+'"':
+      color!==null?' data-color="'+color+'"':'';
     return '<div class="srcRow" style="--level:'+Math.max(0,depth)+'"'+type+' data-dir="'+esc(path)+'" aria-current="'+(folderPath===path)+'">'+
       (branch?'<button class="srcExpand"'+expanded+' aria-label="'+(open?'收起':'展开')+esc(node.name)+'">'+icon('right')+'</button>':'<i></i>')+
       '<button class="srcName"'+expanded+' title="'+esc(path===photoFavorites?node.name:path||node.name)+'">'+badge+'<span class="truncate">'+
@@ -339,14 +600,14 @@ function displayPhoto(index){
   $('#photoTitle').title=x?x.path+'\n拖动预览图可复制文件，缩放后按住 Ctrl 拖出':'';
   $('#counter').textContent=(x?index+1:0)+' / '+filteredPhotos.length;
   $('#imageInfo').hidden=!x;
-  notice.hidden=false;notice.textContent=x?'加载中…':'暂无可预览的图片';
+  notice.hidden=false;notice.textContent=x?'加载中……':'暂无可预览的图片';
   if(!x)return;
   $('#photoFolder').title='在 '+data.settings.fileManager+' 中打开'+(x.id.startsWith('cover-')?'主题包':'图片')+'所在文件夹';
   const card=wall.children[index];
   card.setAttribute('aria-current','true');card.scrollIntoView({block:'nearest'});
   $('#imageKind').textContent=(x.saved?'工程留存 · ':'')+x.category+(x.version?' · v'+x.version:'');
   updatePhotoStar(x);
-  $('#recyclePhoto').hidden=!canManagePhotos||x.id.startsWith('cover-');
+  $('#recyclePhoto').hidden=!canManagePhotos||!x.canRecycle;
   $('#goWork').hidden=!x.owner;$('#goWork').title=x.owner||'';
   $('#keepPhoto').hidden=!albumOwner||!collection?.canSave||x.saved||x.category!=='过程';
   $('#imagePath').textContent=x.path;$('#imagePath').title=x.path;
@@ -369,7 +630,7 @@ function updatePhotoStar(x){
 }
 function managePhoto(remove){
   const x=activePhoto;
-  if(!canManagePhotos||!x||travelling||busy||(remove&&x.id.startsWith('cover-')))return;
+  if(!canManagePhotos||!x||travelling||busy||(remove&&!x.canRecycle))return;
   return run(async()=>{
     const favorite=await send(remove?'recyclePhoto':'favoritePhoto',{
       id:x.id.startsWith('cover-')?'cover':x.id,path:x.path,owner:x.owner,favorite:!x.favorite
@@ -474,9 +735,9 @@ function pickImages(){
   const t=collection.item,version=t.project?.version||t.version;
   if(!collection.canSave)return;
   show('保存至主题工程','<p>'+esc(t.project.path)+'/'+esc(data.settings.directories?.previewName||'')+'/</p><p>复制选中的图片，保留原件。旧图请填当时的版号，不确定可留空。</p>'+
-    '<div class="row"><label for="saveVersion">版本号</label><input id="saveVersion" maxlength="64" placeholder="未标版号" style="flex:1;border:1px solid var(--control-line);padding:8px;border-radius:8px">'+
+    '<div class="row"><label for="saveVersion">版本号</label><input id="saveVersion" maxlength="64" placeholder="未标版号" style="flex:1;border:1px solid var(--control-line);padding:8px;border-radius:var(--radius-control)">'+
     '<select id="saveAs" aria-label="分类">'+['预览','过程'].map(x=>'<option>'+x+'</option>').join('')+'</select></div>'+
-    '<div class="actions"><button class="primary" id="selectFiles">选择图片…</button></div>');
+    '<div class="actions"><button class="primary" id="selectFiles">选择图片……</button></div>');
   $('#saveVersion').value=version||'';
   $('#selectFiles').onclick=()=>run(async()=>{
     const category=$('#saveAs').value,version=$('#saveVersion').value.trim().replace(/^v(?=\d)/i,'');
@@ -696,12 +957,15 @@ function albumKey(e){
 // 描述与标签沿用当前工程，只在窗口内按工程保留未保存草稿。
 const metaDrafts=new Map(), metaEditor=$('#metaEditor'), descriptionField=$('#metaDescription'), tagsField=$('#metaTags');
 const draftKey=key=>JSON.stringify([data.settings.directories?.projects,key]);
+function updateIntroduction(t){
+  $('#copySection').hidden=!t.description&&!t.tags.length&&!(creator&&t.project?.editable)&&$('#readIntro').hidden;
+}
 function showMetadata(t){
   const editable=creator&&t.project?.editable;
   const draft=editable&&metaDrafts.get(draftKey(t.id));
-  $('#copyHeading').hidden=!editable;
+  updateIntroduction(t);
   $('#metaRead').hidden=!!draft;
-  $('#metaEdit').hidden=!!draft;
+  $('#metaEdit').hidden=!editable||!!draft;
   metaEditor.hidden=!draft;
   if(draft){
     descriptionField.value=draft.description;tagsField.value=draft.tags;
@@ -762,12 +1026,14 @@ function withoutTravel(fn){
 }
 function place(){
   const kind=albumView.hidden?(big.open?'stage':'library'):albumOwner?'album':'global';
+  const record=reading.snapshot();
   const s={kind,selected,scope,paneOpen,query:q.value,tags:[...tags],stage:stage.value,
-    sort:sort.value,install:installFilter.value};
+    sort:sort.value,install:installFilter.value,documentName:record?.name};
   if(!albumView.hidden)Object.assign(s,{folder:folderPath,category:photoFilter,
     search:photoQuery.value,photo:activePhoto?.id||null});
-  return {...s,identity:JSON.stringify(s),layout,style,count:quantity.value,scroll:$('#scroll').scrollTop,
-    side:nav.scrollTop,right:$('#paneBody').scrollTop,wall:wall.scrollTop,tree:$('#sourceTree').scrollTop};
+  return {...s,identity:JSON.stringify(s),layout,style,record,count:quantity.value,
+    scroll:record?.wide?record.listTop:$('#scroll').scrollTop,
+    side:nav.scrollTop,right:record?.detailTop??$('#paneBody').scrollTop,wall:wall.scrollTop,tree:$('#sourceTree').scrollTop};
 }
 function travelButtons(){
   for(const b of $$('[data-travel]'))b.disabled=travelling||!(b.dataset.travel==='1'?future:past).length;
@@ -784,6 +1050,7 @@ async function restorePlace(s){
   const sameAlbum=overview&&!albumView.hidden&&s.kind===place().kind&&s.selected===selected;
   if(!sameAlbum&&!albumView.hidden)leaveAlbum();
   if(!sameAlbum){
+    reading.leave();
     if(big.open&&s.kind!=='stage')big.close();
     scope=s.scope;q.value=s.query;stage.value=s.stage;sort.value=s.sort;tags=new Set(s.tags);
     validateScope();
@@ -795,6 +1062,8 @@ async function restorePlace(s){
     $$('.tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
     renderNav();render();showPane();
     $('#scroll').scrollTop=s.scroll;nav.scrollTop=s.side;$('#paneBody').scrollTop=s.right;
+    if(s.record&&s.record.key===selected&&creator&&byId.get(selected)?.project&&!pane.hidden)
+      await reading.display({...s.record});
     if(s.kind==='stage'){
       if(big.open)renderStage();else openStage();
     }

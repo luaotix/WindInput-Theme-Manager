@@ -206,6 +206,101 @@ static class Program
         var root = TempDir();
         try
         {
+            Check("Market compares numeric segments, ignores zero padding and skips unknown versions", () =>
+            {
+                Assert(MarketCatalog.Newer("1.10","1.9.5"),"numeric ordering");
+                Assert(MarketCatalog.Newer("v1.0.1","1"),"missing patch");
+                Assert(!MarketCatalog.Newer("1.0","1.0.0") && !MarketCatalog.Newer("1.0.0","1.0"),"padding");
+                Assert(!MarketCatalog.Newer("1.01","1.1") && !MarketCatalog.Newer("1.1","1.20"),"minor");
+                Assert(!MarketCatalog.Newer("beta2","1.2") && !MarketCatalog.Newer("2.0","") &&
+                       !MarketCatalog.Newer("2.0","1..0"),"unknown version");
+            });
+            Check("Market downloads pin destination, full name, target version, size and SHA-256", () =>
+            {
+                var entry = new MarketCatalog.Entry("demo","春山","1.1","",0,0);
+                int installs=0,downloads=0;
+                const string url="https://res.windinput.com/theme/demo/test.toml";
+                string? staging=null;
+                string Install(string resource=url,string title="春山",string version="1.1",string fileName="春山",
+                    string fileVersion="1.1",bool corrupt=false,int extra=0)
+                {
+                    var bytes=Encoding.UTF8.GetBytes($"[meta]\nname=\"{fileName}\"\nversion=\"{fileVersion}\"\n");
+                    var client=new MarketDownload((uri,stream,limit)=>{
+                        byte[] payload;
+                        if (uri.Host=="api.windinput.com")
+                            payload=Encoding.UTF8.GetBytes(Json.Serialize(new {
+                                title,kind="theme",status="published",id="demo",version=new {version,files=new[]{
+                                    new {role="main",url=resource,size=bytes.Length+extra,sha256=PathUtil.Sha256Hex(bytes)}
+                                }}
+                            }));
+                        else
+                        {
+                            downloads++;
+                            payload=(byte[])bytes.Clone();
+                            if (corrupt)payload[1]++;
+                        }
+                        stream.Write(payload,0,payload.Length);
+                    });
+                    return client.Install(entry,path=>{
+                        installs++;
+                        staging=Path.GetDirectoryName(path);
+                        Assert(ThemeActions.PackageMeta(path)==("春山","1.1"),"TOML conversion");
+                        return "done";
+                    });
+                }
+                AssertThrows(()=>Install("https://example.invalid/theme/demo/test.toml"),"external host");
+                AssertThrows(()=>Install("https://res.windinput.com/theme/other/test.toml"),"wrong item");
+                AssertThrows(()=>Install(version:"1.2"),"newer than confirmation");
+                AssertThrows(()=>Install(title:"春山2"),"remote name changed");
+                Assert(downloads==0,"invalid metadata triggered download");
+                AssertThrows(()=>Install(fileVersion:"1.0"),"mismatched package version");
+                AssertThrows(()=>Install(fileName:"秋水"),"mismatched package");
+                AssertThrows(()=>Install(corrupt:true),"hash mismatch");
+                AssertThrows(()=>Install(extra:1),"truncated file");
+                Assert(installs==0 && Install()=="done" && installs==1 && !Directory.Exists(staging),"installation or cleanup");
+            });
+            Check("Market uses complete names and retains the last full catalog after failures and restart", () =>
+            {
+                var profile=Path.Combine(root,"market");
+                string Page(int n,string title,string version) => Json.Serialize(new {
+                    page=n,size=1,total=2,items=new[]{new {id="id"+n,kind="theme",title,
+                        version=new {version,changelog="更新说明",created_at=12345,files=new[]{new {role="main",size=99}}}}}
+                });
+                var catalog=MarketCatalog.Read(n=>n==1?Page(1,"甲","1.10"):Page(2,"乙","1.1"));
+                var next=MarketCatalog.Read(n=>n==1?Page(1,"丙","3.0"):Page(2,"乙","2.0"));
+                long stamp;
+                using(var manager=new Manager(profile,false,new FakeWind()))
+                {
+                    var first=(Row)manager.Refresh()["market"]!;
+                    Assert((long)first["checkedAt"]! == 0 && ((Row)first["matches"]!).Count==0,"first use");
+                    var saved=manager.SaveMarket(catalog);
+                    stamp=(long)saved["checkedAt"]!;
+                    Assert(stamp>0 && (bool)((Row)((Row)saved["matches"]!)["alpha"]!)["newer"]!,"first update");
+                    AssertThrows(()=>MarketCatalog.Read(n=>Page(1,"甲","2.0")),"wrong page");
+                    AssertThrows(()=>MarketCatalog.Read(n=>n==1?Page(n,"甲","2.0"):throw new TimeoutException()),"partial");
+                    AssertThrows(()=>MarketCatalog.Read(n=>"""{"page":1,"size":60,"total":2,"items":[]}"""),"missing rows");
+                    manager.Db.Exec("CREATE TRIGGER block_second BEFORE INSERT ON market_catalog WHEN NEW.id='id2' BEGIN SELECT RAISE(ABORT,'test'); END");
+                    AssertThrows(()=>manager.SaveMarket(next),"failure inserting second row");
+                    manager.Db.Exec("DROP TRIGGER block_second");
+                }
+                using var reopened=new Manager(profile,true,new FakeWind());
+                var cached=(Row)reopened.Refresh()["market"]!;
+                var map=(Row)cached["matches"]!;
+                Assert((long)cached["checkedAt"]! == stamp && map.Count==2,"failed update lost cache");
+                var item=(Row)map["alpha"]!;
+                Assert((string)item["notes"]! == "更新说明" && (long)item["bytes"]! == 99 &&
+                    (long)item["published"]! == 12345 && (bool)item["newer"]! && !(bool)((Row)map["beta"]!)["newer"]!,"metadata");
+                reopened.Items["alpha"]["version"]="1.10.0";
+                var current=(Row)((Row)reopened.Snapshot()["market"]!)["matches"]!;
+                Assert(!(bool)((Row)current["alpha"]!)["newer"]!,"updated locally");
+                reopened.Items["alpha"]["marketName"]="系列·甲";
+                reopened.Items["beta"]["builtin"]=true;
+                Assert(((Row)((Row)reopened.Snapshot()["market"]!)["matches"]!).Count==0,"partial name or builtin");
+                reopened.Items["beta"]["builtin"]=false;
+                reopened.Items["beta"]["installed"]=false;
+                Assert(((Row)reopened.SaveMarket(next)["matches"]!).Count==0,"uninstalled project");
+                Assert(((Row)((Row)reopened.Refresh()["market"]!)["matches"]!).Count==1,"complete replacement");
+            });
             Check("Storage keeps 100 phrases, 10 revisions per theme and protects unrelated files", () =>
             {
                 var profile=Path.Combine(root,"storage");
@@ -332,6 +427,41 @@ static class Program
                 ui.Plans.SetInstalled(rows);
                 var r=ui.Plans.Preview(new(){["scope"]="mine",["mode"]="cycle",["name"]="作品",["useSnapshot"]=true});
                 Assert(Json.AsArray(r["keys"])!.SequenceEqual(new[]{"explicit","me·legacy"}),"Wrong mine pool");
+            });
+            Check("Plan sources follow the active mode without expanding or losing saved author bindings", () =>
+            {
+                using var ui=new Manager(Path.Combine(root,"source-mode"),false,new PlanWind{ExtraSeries=true});
+                void Mode(bool enabled)=>ui.Request("settings",new(){["creator"]=enabled,["quantity"]=5L,["author"]="another"});
+                Row Mine()=>new(){["scope"]="mine",["mode"]="cycle",["name"]="按署名"};
+                Row Rule(object target,object fallback)=>new(){["name"]="条件",["mode"]="conditional",
+                    ["rules"]=new[]{new Row{["target"]=target,["allDay"]=true}},["fallback"]=fallback};
+                Mode(true);
+                Assert(ui.Plans.AvailableSources().ContainsKey("mine"),"Creator source missing");
+                var saved=ui.Plans.Save(Mine());
+                var id=(string)saved["id"]!;
+                var old=ui.Plans.Save(Rule(Mine(),id));
+                Mode(false);
+                Assert(ui.Plans.AvailableSources().Keys.OrderBy(s=>s).SequenceEqual(new[]{"all","author","fav","group","series"}),"Reader sources");
+                void Reject(Row row){
+                    row["name"]="新方案";
+                    try{ui.Plans.Save(row);}
+                    catch(InvalidOperationException e) when(e.Message.Contains("制作模式")){return;}
+                    throw new Exception("Reader gained a creator-only source");
+                }
+                Reject(Mine());
+                Reject(Rule(Mine(),""));
+                Reject(Rule(new Row{["scope"]="all",["mode"]="cycle"},Mine()));
+                Reject(Rule(id,""));
+                old["name"]="保留条件";
+                old=ui.Plans.Save(old);
+                saved["name"]="保留署名";
+                ui.Plans.Save(saved);
+                Assert(ui.Plans.Execute((string)old["id"]!,SwitchSource.Phrase)=="spring","Old phrase lost its author filter");
+                old["fallback"]=Mine();
+                Reject(old);
+                Assert(ui.Plans.List().Count==2,"Rejected plan persisted");
+                Mode(true);
+                ui.Plans.Save(old);
             });
             Check("Partial repairs retain coverage and simulate only usable targets", () =>
             {
@@ -619,6 +749,7 @@ static class Program
                         "Alternate names or static subfamilies leaked into the list: "+string.Join(", ",listed.Keys));
                     var settings=new Row{["ui"]="test sans light",["candidate"]="日本語名",["axes"]=new Row{["wght"]=550}};
                     var valid=Typography.Validate(settings);
+                    Assert(Typography.UiRenderName(new(){["ui"]="示例黑体"})=="Test Sans","Missing Windows family for localized name");
                     var picker=Json.AsDict(Json.Deserialize(Json.Serialize(Typography.EditorInventory(settings))))!;
                     Assert(Json.AsDict(picker["families"])!.Count==1&&Json.AsDict(picker["saved"])!.Count==2&&
                         Json.AsArray(Json.AsDict(picker["saved"])!["test sans light"])!.Length==1,"Lost selected alias axes in the editor");
@@ -630,6 +761,15 @@ static class Program
                     var refreshed=Typography.Inventory(true);
                     Assert(refreshed.Count==1&&refreshed["示例黑体"].Count==0,"Old variable axes survived refresh");
                     AssertThrows(()=>Typography.Validate(settings),"Removed alias accepted after refresh");
+                    Assert(Typography.UiAxes(settings)==null && Typography.UiAxes(new(){["ui"]="示例黑体"})?.Count==0,
+                        "Missing and installed static families were confused");
+                    var moved=Typography.Validate(new(settings){["size"]=16},settings);
+                    Assert(Equals(moved["ui"],"test sans light") && Equals(Json.AsDict(moved["axes"])!["wght"],550d),
+                        "Saving other preferences lost a missing family");
+                    AssertThrows(()=>Typography.Validate(new(settings){["ui"]="未安装的新字体"},settings),
+                        "A new missing family was accepted");
+                    AssertThrows(()=>Typography.Validate(new(settings){["axes"]=new Row{["wght"]=620}},settings),
+                        "An unverified change to a missing axis was accepted");
                 }
                 finally
                 {
@@ -645,6 +785,25 @@ static class Program
                 var validated = Typography.Validate(new() { ["size"] = 15, ["points"] = 30, ["weight"] = 400 });
                 Assert((int)validated["size"]! == 15, "Size validation mismatch");
                 AssertThrows(() => Typography.Validate(new() { ["ui"] = "NoSuchFont_XYZ_123" }), "Should reject missing font");
+            });
+
+            Check("Light UI paper preference survives restart without writing to WindInput", () =>
+            {
+                var folder = Path.Combine(root, "room-paper");
+                var wind = new FakeWind();
+                using (var ui = new Manager(folder, false, wind))
+                {
+                    Assert(ui.Settings()["lightUiDarkPaper"] is false, "Initial paper should be light");
+                    ui.Refresh();
+                    ui.Room.Start();
+                    var writes = wind.RoomWrites;
+                    ui.Request("roomPaper", new(){["dark"]=true});
+                    AssertThrows(()=>ui.Request("roomPaper", new()), "Missing tone accepted");
+                    Assert(writes == wind.RoomWrites, "Paper selection changed WindInput");
+                    ui.Room.Close();
+                }
+                using var reopened = new Manager(folder, true, wind);
+                Assert(reopened.Settings()["lightUiDarkPaper"] is true, "Paper preference lost");
             });
 
             Check("TrialRoom external preedit sync, pause/resume, update and close", () =>
@@ -976,6 +1135,26 @@ static class Program
                 Assert(p.ListThemes().Count==2 && Equals(p.ListThemes().Last()["mode"],"choices"), "Menu did not round-trip");
             });
 
+            Check("Detail sections persist independently across restarts and do not affect the phrase editor", () =>
+            {
+                var folder=Path.Combine(root,"detail-layout");
+                using(var ui=new Manager(folder,false,new FakeWind())){
+                    var layout=ui.Settings();
+                    Assert(layout["paneFilesExpanded"] is false && layout["paneFactsExpanded"] is false,"Bad defaults");
+                    ui.Request("paneFilesExpanded",new(){["open"]=true});
+                    AssertThrows(()=>ui.Request("paneFactsExpanded",new()),"Missing state accepted");
+                }
+                using(var ui=new Manager(folder,true,new FakeWind())){
+                    var layout=ui.Settings();
+                    Assert(layout["paneFilesExpanded"] is true && layout["paneFactsExpanded"] is false,"Files setting lost");
+                    ui.Request("paneFactsExpanded",new(){["open"]=true});
+                    ui.Request("paneFilesExpanded",new(){["open"]=false});
+                }
+                using var restored=new Manager(folder,true,new FakeWind());
+                var final=restored.Settings();
+                Assert(final["paneFactsExpanded"] is true && final["paneFilesExpanded"] is false &&
+                    final["phraseExpanded"] is false && Equals(final["paneWidth"],0L),"Cross-section layout change");
+            });
             Check("Phrase page remembers its layout separately from theme details", () =>
             {
                 var folder = Path.Combine(root, "phrase-layout");
@@ -1281,6 +1460,91 @@ static class Program
                 Assert(Equals(ui.Phrase.ListThemes(true).Single()["text"],original),"Rewrote shortcut");
                 Assert(ui.Plans.Execute(id,SwitchSource.Phrase)=="beta","Updated rule not used");
                 Assert(Equals(ui.Plans.List().Single(x=>Equals(x["id"],b["id"]))["used"],1),"Wrong target updated");
+            });
+            Check("Quick launch uses the current executable and a verified code change", () =>
+            {
+                var wind=new FakeWind();
+                var profile=Path.Combine(root,"launch-phrase");
+                var exe=Path.Combine(root,"清风 {测试} $WTM Preview.exe");
+                File.WriteAllText(exe,"Test placeholder");
+                using var mgr=new Manager(profile,false,wind,programFile:exe);
+                var p=mgr.Phrase;
+                var rows=wind.Phrases.Rows;
+                wind.Phrases.Seed("wtm","同码私人短语");
+                wind.Phrases.Seed("wtm",GroupPhrase.Command("原生",["a","b"]));
+                var kept=Json.Serialize(rows);
+                string Id()=> (string)((List<Row>)p.LaunchPhrases()["items"]!).Single()["id"]!;
+                var add=(string)p.LaunchPhrases()["add"]!;
+                foreach(var code in new[]{"","wt-m","a1","wtm\"","中文",new string('z',65)})
+                    AssertThrows(()=>p.ChangeLaunchPhrase(add,"add",code),"Invalid launch code accepted");
+                AssertThrows(()=>p.ChangeLaunchPhrase(add,"remove",""),"Missing target accepted");
+                Assert(Json.Serialize(rows)==kept,"Wrote during preview");
+                p.ChangeLaunchPhrase(add,"add"," wtm ");
+                var phrase=rows.Last();
+                var text="$CC(\"打开 WTM\", proc.run("+GroupPhrase.Quote(exe)+", \"--open-wtm\"))";
+                Assert(Equals(phrase["text"],text)&&Equals(phrase["code"],"wtm")&&phrase["enabled"] is true,"Incorrect launcher");
+                AssertThrows(()=>p.ChangeLaunchPhrase(add,"add","more"),"Replayed handle");
+                Assert(p.LaunchPhrases()["add"]==null&&p.ListThemes().Count==1&&p.ListThemes(true).Count==0,"Misclassified launcher");
+                var summary=p.ThemeCounts();
+                Assert(Equals(summary["phrases"],1)&&Equals(summary["paths"],0)&&Equals(((Row)summary["launch"]!)["code"],"wtm"),"Launch summary");
+                phrase["weight"]=243L;phrase["position"]=3L;
+                var before=Json.Serialize(phrase);
+                var change=Id();
+                wind.Phrases.FailAdd=true;
+                AssertThrows(()=>p.ChangeLaunchPhrase(change,"save","qw"),"Add failure ignored");
+                Assert(Json.Serialize(rows.Last())==before,"Old code retired early");
+                wind.Phrases.FailAdd=false;
+                p.ChangeLaunchPhrase(Id(),"save","qw");
+                Assert(rows.Count==3&&Equals(rows.Last()["code"],"qw")&&Equals(rows.Last()["weight"],243L)
+                    &&Equals(rows.Last()["position"],3L)&&Equals(rows.Last()["text"],text),"Move changed fields");
+                Assert(Directory.GetFiles(Path.Combine(profile,"Backups","Phrases")).Any(f=>File.ReadAllText(f)==before),"Missing backup");
+                rows.Last()["enabled"]=false;
+                p.ChangeLaunchPhrase(Id(),"save","qw");
+                Assert(rows.Last()["enabled"] is true,"Did not re-enable");
+                p.ChangeLaunchPhrase(Id(),"remove","");
+                Assert(Json.Serialize(rows)==kept&&!p.ThemeCounts().ContainsKey("launch"),"Removed another phrase");
+            });
+            Check("Quick launch protects hand-written commands, other builds and external edits", () =>
+            {
+                var wind=new FakeWind();
+                var exe=System.Reflection.Assembly.GetEntryAssembly()!.Location;
+                using var mgr=new Manager(Path.Combine(root,"launch-versions"),false,wind,programFile:exe);
+                var p=mgr.Phrase;
+                var rows=wind.Phrases.Rows;
+                var old=GroupPhrase.Quote(Path.Combine(root,"旧 版","WTM.exe"));
+                var marked="$CC(\"打开 WTM\", proc.run("+old+", \"--open-wtm\"))";
+                wind.Phrases.Seed("wtm","$CC(\"打开 WTM\", proc.run("+old+"))");
+                wind.Phrases.Seed("wtm",marked+" ");
+                wind.Phrases.Seed("other",marked.Replace("--open-wtm","--run-plan"));
+                wind.Phrases.Seed("system",marked);rows.Last()["isSystem"]=true;
+                wind.Phrases.Seed("override",marked);rows.Last()["overridesSystem"]=true;
+                var kept=Json.Serialize(rows);
+                var add=(string)p.LaunchPhrases()["add"]!;
+                AssertThrows(()=>p.ChangeLaunchPhrase(add,"add","wtm"),"Collided with hand-written command");
+                wind.Phrases.Seed("old",marked);
+                var foreign=rows.Last();
+                Row Launch()=>((List<Row>)p.LaunchPhrases()["items"]!).Single();
+                var initial=Launch();
+                Assert(initial["current"] is false&&Equals(initial["code"],"old"),"Incorrect path classification");
+                var id=(string)initial["id"]!;
+                AssertThrows(()=>p.ChangeLaunchPhrase(id,"save","new"),"Implicitly rebound another program");
+                foreign["weight"]=651L;
+                AssertThrows(()=>p.ChangeLaunchPhrase(id,"rebind","old"),"Overwrote external edit");
+                AssertThrows(()=>p.ChangeLaunchPhrase(id,"remove",""),"Deleted external edit");
+                var extra=(string)p.LaunchPhrases()["add"]!;
+                p.ChangeLaunchPhrase(extra,"add","new");
+                var page=p.LaunchPhrases();
+                var choices=(List<Row>)page["items"]!;
+                Assert(choices.Count==2&&choices.First()["current"] is true&&Equals(foreign["text"],marked),"Redirected older version");
+                p.ChangeLaunchPhrase((string)choices.First()["id"]!,"remove","");
+                var stale=(string)p.LaunchPhrases()["add"]!;
+                var current=marked.Replace(old,GroupPhrase.Quote(exe));
+                wind.Phrases.Seed("external",current);
+                AssertThrows(()=>p.ChangeLaunchPhrase(stale,"add","again"),"Concurrent addition ignored");
+                rows.RemoveAt(rows.Count-1);
+                p.ChangeLaunchPhrase((string)Launch()["id"]!,"rebind","old");
+                Assert(Equals(foreign["text"],current)&&Equals(foreign["weight"],651L),"Explicit rebind");
+                Assert(Json.Serialize(rows.Take(5).ToList())==kept,"Edited unrelated phrases");
             });
             Check("Native and plan phrases sharing a code stay separate and counts preserve edit handles", () =>
             {
@@ -1920,14 +2184,14 @@ static class Program
                 busy=false;
                 Assert(counted.Accept(3,"py",night,1)==a && counted.Count("x")==4,"Wrong retained count");
             });
-            Check("Adding the phrase page preserves existing main menu order", () =>
+            Check("Main menu ignores the retired recent entry and preserves custom order", () =>
             {
                 using var mgr = new Manager(Path.Combine(root, "nav-phrases"), false, new FakeWind());
-                var oldOrder = Manager.MainNav.Where(k => k != "themePhrases" && k != "themePlans").Reverse().ToList();
+                string[] oldOrder = ["fav", "recent", "all", "shelf", "mine", "local", "allPhotos", "openRoom"];
                 mgr.PutPref("nav.main", oldOrder);
                 var current = Json.AsArray(mgr.Settings()["mainOrder"])!.Cast<string>();
-                Assert(current.SequenceEqual(oldOrder.Concat(["themePhrases","themePlans"])), "Changed the old order");
-                Assert(Json.AsArray(mgr.GetPref("nav.main"))!.Length == oldOrder.Count, "Read rewrote saved settings");
+                Assert(current.SequenceEqual(oldOrder.Where(k => k != "recent").Concat(["themePhrases","themePlans"])), "Changed the old order");
+                Assert(Json.AsArray(mgr.GetPref("nav.main"))!.Cast<string>().SequenceEqual(oldOrder), "Read rewrote saved settings");
             });
 
             Check("GroupPhrase recursive subfolder include, dedupe & branch-change guard", () =>
@@ -2113,16 +2377,35 @@ static class Program
                 };
                 var diffs = Works.Compare(cmpItem, userRoot, ws)!;
                 Assert(diffs.Count == 1 && diffs[0].Contains("配置项一致"), $"Unexpected compare result: {string.Join(";", diffs)}");
+                File.Copy(Path.Combine(projDir,"theme.toml"),Path.Combine(instDir,"theme.toml"),true);
+                File.WriteAllText(Path.Combine(projDir,"README.md"),"design notes");
+                var projectAssets=Directory.CreateDirectory(Path.Combine(projDir,"assets","dark")).FullName;
+                var installedAssets=Directory.CreateDirectory(Path.Combine(instDir,"assets","dark")).FullName;
+                File.WriteAllText(Path.Combine(projectAssets,"icon.png"),"a");
+                File.WriteAllText(Path.Combine(installedAssets,"icon.png"),"b");
+                File.WriteAllText(Path.Combine(projectAssets,"new.png"),"new");
+                File.WriteAllText(Path.Combine(installedAssets,"old.png"),"old");
+                diffs=Works.Compare(cmpItem,userRoot,ws)!;
+                Assert(diffs.SequenceEqual(new[]{"【内容不同】 assets/dark/icon.png","【仅工程】 assets/dark/new.png","【仅安装版】 assets/dark/old.png"}),
+                    "Same-version assets should be checked while README and preview files are ignored");
+                var ignored=new Workspace(new(){["projects"]=Path.Combine(baseCmp,"src"),["exclude"]=new[]{projectAssets}});
+                AssertThrows(()=>Works.Compare(cmpItem,userRoot,ignored),"Compared excluded assets");
             });
 
-            Check("ExternalPreview validates revision & layout before launching", () =>
+            Check("ExternalPreview validates revision, layout and scenes before launching", () =>
             {
                 using var ep = new ExternalPreview();
                 var item = new Dictionary<string, object?> { ["id"] = "alpha", ["revision"] = "rev1", ["builtin"] = false };
-                AssertThrows(() => ep.Submit(1, item, new() { ["revision"] = "stale", ["layout"] = "horizontal", ["style"] = "light" }, _ => { }),
+                void Submit(string revision, string layout, string scene, long count=5) =>
+                    ep.Submit(1, item, new() { ["revision"]=revision, ["layout"]=layout, ["style"]="light", ["count"]=count },
+                        _ => { }, null, scene, new());
+                AssertThrows(() => Submit("stale","horizontal","windows"),
                     "Should reject mismatched revision");
-                AssertThrows(() => ep.Submit(2, item, new() { ["revision"] = "rev1", ["layout"] = "diagonal", ["style"] = "light" }, _ => { }),
+                AssertThrows(() => Submit("rev1","diagonal","examples"),
                     "Should reject invalid layout");
+                AssertThrows(() => Submit("rev1","vertical","expanded"), "Expanded mode is horizontal only");
+                AssertThrows(() => Submit("rev1","horizontal","expanded",11), "Invalid grid count");
+                AssertThrows(() => Submit("rev1","horizontal","unknown"), "Unknown scene");
             });
 
             Check("ThemeActions VerifyZipIntegrity catches CRC32 corruption", () =>
@@ -2235,12 +2518,106 @@ static class Program
                     "Emoji description did not round-trip");
             });
 
+            Check("Detail reader resolves local documents and images without changing the album or accepting paths outside the workspace", () =>
+            {
+                using var ui=new Manager(Path.Combine(root,"doc-library"),false,new FakeWind());
+                var themes=Path.Combine(root,"doc-projects");
+                string Seed(string rel,string content="text"){
+                    var path=Path.GetFullPath(Path.Combine(themes,rel));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllText(path,content);
+                    return path;
+                }
+                Seed("series/a/theme.toml","[meta]\nname = \"alpha\"\nversion=\"1.0.0\"");
+                Seed("series/a/README.md","# 示例");
+                Seed("series/a/CHANGELOG.md","## 1.0.0");
+                Seed("series/说明.md","返回 a/README.md");
+                Seed("series/a/assets/素材.png");
+                Seed("series/a/tools/test.ps1");
+                Seed("series/a/tools/inline.webp");
+                Seed("../outside.md");
+                var excluded=Path.GetDirectoryName(Seed("series/a/private/草稿.md"));
+                object? Read(string name) => ui.Request("record",new(){["key"]="alpha",["name"]=name});
+                Row?[] Links(string name,params string[] paths) =>
+                    Json.AsArray(Json.Deserialize(Json.Serialize(ui.Request("recordLinks",
+                        new(){["key"]="alpha",["name"]=name,["links"]=paths}))))!.Select(Json.AsDict).ToArray();
+                AssertThrows(()=>Read("README.md"),"Browser mode should not read project files");
+                ui.Request("settings",new(){["creator"]=true,["quantity"]=5,["directories"]=new Row{
+                    ["projects"]=themes,["previewName"]="previews",["exclude"]=new[]{excluded}
+                }});
+                Assert(Equals(Read("README.md"),"# 示例"),"Root document not loaded");
+                var refs=Links("README.md","CHANGELOG.md","../"+Uri.EscapeDataString("说明.md"),
+                    "assets/素材.png","assets/","tools/test.ps1","tools/inline.webp");
+                string Value(int i,string key)=>refs[i]![key]!.ToString()!;
+                Assert(Value(0,"name")=="CHANGELOG.md" && Value(1,"kind")=="document" &&
+                    Equals(Read(Value(1,"name")),"返回 a/README.md"),"In-workspace Markdown link failed");
+                Assert(Equals(Links(Value(1,"name"),"a/README.md")[0]!["name"],"README.md"),"Wrong nested document base");
+                Assert(Value(2,"kind")=="image" && Value(2,"url")==Works.MediaUrl+Value(2,"id") &&
+                    Value(3,"kind")=="folder" && Value(4,"kind")=="file" && Value(4,"path").EndsWith("/tools"),
+                    "Wrong resource actions");
+                var photos=(List<Row>)((Row)ui.Request("photoIndex",new(){["key"]="alpha"})!)["images"]!;
+                Assert(photos.Count==1 && Equals(photos[0]["id"],Value(2,"id")) && Value(5,"kind")=="image",
+                    "Inline images changed the photo library or lost the original image id");
+                var blocked=Links("README.md","../../../outside.md","%2e%2e/%2e%2e/../outside.md","//example.invalid/x",
+                    @"\\example.invalid\x","C:/windows","private/草稿.md","gone.png","file:///tmp","https://example.invalid",
+                    "tools/test.ps1%3astream","%5c%5cserver","%00","/","./private/");
+                Assert(blocked.All(x=>x==null),"Unavailable and excluded references should stay inert");
+                AssertThrows(()=>Read(Value(3,"path")+"/../README.md"),"Non-canonical path accepted");
+                AssertThrows(()=>Read(Value(4,"path")+"/test.ps1"),"Read an arbitrary file as Markdown");
+                AssertThrows(()=>Read(Value(3,"path")+"/../../../outside.md"),"Escaped workspace");
+                AssertThrows(()=>ui.Request("recordFolder",new(){["key"]="alpha",["path"]=Value(4,"path")+"/../private"}),"Invalid directory opened");
+            });
+
+            Check("Theme assets stay distinct, scoped, refreshable and protected in the photo library", () =>
+            {
+                using var ui=new Manager(Path.Combine(root,"asset-library"),false,new FakeWind());
+                var themes=Path.Combine(root,"asset-projects");
+                string Seed(string rel,string content="same"){
+                    var path=Path.GetFullPath(Path.Combine(themes,rel));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllText(path,content);
+                    return path;
+                }
+                Seed("series/a/theme.toml","[meta]\nname = \"alpha\"");
+                Seed("series/b/theme.toml","[meta]\nname = \"beta\"");
+                Seed("series/a/preview.png");
+                var png=Seed("series/a/assets/light/icon.png");
+                Seed("series/a/assets/dark/icon.png");
+                Seed("series/a/assets/dark/data.txt");
+                Seed("series/a/assets-hidden/skip.webp");
+                Seed("series/a/previews/design/assets/shape.svg","<svg/>");
+                Seed("series/b/assets/bg.webp");
+                var excluded=Path.GetDirectoryName(Seed("series/a/assets/private/hide.webp"));
+                ui.Request("settings",new(){["creator"]=true,["quantity"]=5,["directories"]=new Row{
+                    ["projects"]=themes,["previewName"]="previews",["exclude"]=new[]{excluded}
+                }});
+                List<Row> Pictures(string? key=null,bool reload=false) =>
+                    (List<Row>)((Row)ui.Request("photoIndex",new(){["key"]=key,["reload"]=reload})!)["images"]!;
+                var images=Pictures();
+                Assert(images.Count==5 && images.Count(x=>Equals(x["category"],"工程素材"))==4,"Wrong project assets");
+                var single=Pictures("alpha");
+                Assert(single.Count==4&&single.All(x=>Equals(x["owner"],"alpha"))&&Equals(single[0]["category"],"预览")
+                    && single[0]["canRecycle"] is true,"Owner, preview priority or normal controls changed");
+                var photo=single.Single(x=>x["path"]!.ToString()!.EndsWith("/assets/light/icon.png"));
+                Assert(photo["saved"] is false && photo["canRecycle"] is false,"Asset treated as a saved preview");
+                Assert(Equals(ui.Request("dragPhoto",photo),png),"Wrong asset drag path");
+                AssertThrows(()=>ui.Request("recyclePhoto",photo),"Allowed recycling a theme asset");
+                Assert(File.Exists(png),"Removed project asset");
+                photo["favorite"]=true;
+                ui.Request("favoritePhoto",photo);
+                Seed("series/a/assets/other.webp");
+                var refreshed=Pictures("alpha",true);
+                Assert(refreshed.Count==5&&refreshed.Any(x=>Equals(x["path"],photo["path"])&&x["favorite"] is true),"Asset refresh or favorite lost");
+            });
+
             Check("Works ParseChangelog, PreviewInfo, Merge & Identify", () =>
             {
                 var logPath = Path.Combine(root, "CHANGELOG.md");
                 File.WriteAllText(logPath, "## 1.0.0 · 2026-12-01 首发\n- 修复了若干显示细节。\n\n## 0.9.0\n2026-11-20 试作阶段完成。\n");
                 var entries = Works.ParseChangelog(logPath);
                 Assert(entries.Count == 2 && entries[0]["date"]!.ToString() == "2026-12-01", "Changelog parse mismatch");
+                Assert(Works.ChangeSummary(new string('清', 91)) == new string('清', 88) + "……", "Summary exceeds 90 characters");
+                Assert(Works.ChangeSummary(new string('风', 87) + "🌙月色") == new string('风', 87) + "……", "Summary split a surrogate pair");
                 Assert(Works.PreviewInfo("1.0.0/过程-展开.png") == ("过程", "1.0.0", "展开"), "PreviewInfo mismatch");
             });
         }

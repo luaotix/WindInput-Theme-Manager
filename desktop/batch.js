@@ -1,6 +1,14 @@
 const views=['grid','compact','list','names'];
 const picks=new Set(),installFilter=$('#installFilter'),selectAll=$('#allNames');
-const verbs={backup:'备份',remove:'卸载',install:'安装'};
+const verbs={backup:'备份',remove:'卸载',install:'安装',update:'更新'};
+let updatingMarket=false;
+function prepareUpdates(e,items){
+  if(!e.isTrusted||busy||$('#marketCheck').disabled||!data.current)return;
+  const keys=items.filter(t=>t&&hasUpgrade(t)).map(t=>t.id);
+  if(keys.length)prepareThemes('update',keys);
+}
+$('#marketUpdate').onclick=e=>prepareUpdates(e,[byId.get(selected)]);
+$('#marketUpdateAll').onclick=e=>prepareUpdates(e,data.items);
 const removable=t=>t.installed!==false&&!t.builtin&&t.id!==data.current;
 function matchesInstall(t){
   return ({all:true,installed:t.installed!==false,local:t.installed===false,removable:removable(t)})[installFilter.value];
@@ -19,7 +27,8 @@ function changeView(name){
 }
 function nameRow(t){
   return '<label class="nameRow" title="'+esc(t.id)+'"><input type="checkbox" data-key="'+esc(t.id)+'" '+
-    (picks.has(t.id)?'checked':'')+'><span class="truncate themeText">'+esc(titleOf(t))+'</span></label>';
+    (picks.has(t.id)?'checked':'')+'><span class="truncate themeText">'+esc(titleOf(t))+'</span>'+
+    (hasUpgrade(t)?'<span class="hasUpgrade" title="可更新至 '+esc(marketFor(t).version)+'">↑ 可更新</span>':'')+'</label>';
 }
 function updateBatch(rows=matching()){
   const n=rows.filter(t=>picks.has(t.id)).length;
@@ -164,9 +173,9 @@ function summaryRows(items,confirm=false){
   return items.map(x=>{
     if(confirm&&x.replace){
       const version=v=>v?'v'+v:'版本未知';
-      return '<li class="replaceRow"><div><strong>'+esc(x.key)+'</strong><small>'+esc(x.origin)+'</small>'+
+      return '<li class="replaceRow'+(x.market?' updateRow':'')+'"><div><strong>'+esc(x.key)+'</strong><small>'+esc(x.origin)+'</small>'+
         '<small class="conflictNote">'+(x.active?'正在使用':'已安装')+' '+esc(version(x.previous))+' → '+esc(version(x.version))+'</small></div>'+
-        '<label><input type="checkbox" data-replace="'+x.token+'">覆盖</label></li>';
+        '<label><input type="checkbox" data-replace="'+x.token+'"'+(x.market?' checked':'')+'>'+(x.market?'更新':'覆盖')+'</label></li>';
     }
     return '<li><strong>'+esc(x.key)+'</strong><small>'+
       esc(x.error||x.output||[x.version?'v'+x.version:'',x.origin].filter(Boolean).join(' · '))+'</small></li>';
@@ -191,7 +200,9 @@ function prepareThemes(action,keys,files=null){
     const plan=await send('planThemes',args);
     const n=plan.entries.length,verb=args.files?'导入':verbs[action];
     const conflicts=plan.entries.filter(x=>x.replace).length;
+    const updating=action==='update';
     const info={
+      update:'确认后从清风主题市场逐款下载，自动备份并覆盖安装。未勾选的主题保留原版，更新不会切换主题。',
       install:conflicts?'已有 '+conflicts+' 款主题。是否覆盖？请勾选要替换的版本，未勾选的保留原版。覆盖前会自动备份。':'安装到清风，保留当前使用的主题。',
       backup:'每款主题保存为一个 .wtheme 文件，同名文件自动另存。',
       remove:'只移除清风中的安装副本，保留工程、收藏和分组。每款卸载前自动备份，备份不完整会跳过。'
@@ -199,16 +210,30 @@ function prepareThemes(action,keys,files=null){
     show(verb+'主题 · '+n+' 款','<p>'+info+'</p>'+
       (plan.folder?'<p class="jobPath">'+(action==='remove'||conflicts?'自动备份到 ':'')+esc(plan.folder)+'</p>':'')+
       summaryList(plan.entries,plan.skipped,true)+
+      (updating&&n?'<p id="downloadTotal"></p>':'')+
       '<div class="actions"><div class="space"></div><button id="cancelJob" class="secondary">'+(n?'取消':'关闭')+'</button>'+
       (n?'<button id="acceptJob" class="'+(action==='remove'?'danger':'primary')+'">确认'+verb+' '+n+' 款</button>':'')+'</div>',false);
     $('#cancelJob').onclick=()=>modal.close();
-    const discard=()=>send('cancelThemes').catch(()=>{});
-    modal.addEventListener('close',discard,{once:true});
+    const discard=()=>send('cancelThemes',{tokens:plan.entries.map(x=>x.token)}).catch(()=>{});
+    // The shared dialog can reopen before the previous close event is dispatched.
+    const cancelButton=$('#cancelJob');
+    const onClosed=()=>{
+      if(modal.open&&cancelButton.isConnected)return;
+      modal.removeEventListener('close',onClosed);
+      discard();
+    };
+    modal.addEventListener('close',onClosed);
     const chosen=()=>new Set($$('#content [data-replace]:checked').map(el=>el.dataset.replace));
     if(conflicts){
       const update=()=>{
-        const replace=chosen().size, count=n-conflicts+replace, accept=$('#acceptJob');
+        const selection=chosen(),replace=selection.size, count=n-conflicts+replace, accept=$('#acceptJob');
         accept.disabled=!count;
+        if(updating){
+          const bytes=plan.entries.reduce((sum,x)=>sum+(selection.has(x.token)?x.bytes:0),0);
+          $('#downloadTotal').textContent=bytes?'预计下载 '+(bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':Math.ceil(bytes/1024)+' KiB'):'';
+          accept.textContent=count?'确认更新 '+count+' 款':'请选择要更新的主题';
+          return;
+        }
         accept.className=replace?'danger':'primary';
         accept.textContent=!count?'请选择要覆盖的主题':replace===count?'备份并覆盖 '+count+' 款':
           '确认导入 '+count+' 款'+(replace?'（含覆盖 '+replace+' 款）':'');
@@ -216,15 +241,19 @@ function prepareThemes(action,keys,files=null){
       for(const el of $$('#content [data-replace]'))el.onchange=update;
       update();
     }
-    if(n)$('#acceptJob').onclick=()=>run(async()=>{
-      const approved=chosen();
-      const entries=plan.entries.filter(x=>!x.replace||approved.has(x.token));
-      if(!entries.length)return;
-      const skipped=plan.skipped.concat(plan.entries.filter(x=>x.replace&&!approved.has(x.token)).map(x=>({key:x.key,error:'保留原版'})));
-      modal.removeEventListener('close',discard);
-      try{await processThemes(action,{...plan,entries,skipped,folder:conflicts&&!approved.size?'':plan.folder});}
-      finally{modal.oncancel=null;discard();}
-    });
+    if(n)$('#acceptJob').onclick=e=>{
+      if(updating&&!e.isTrusted)return;
+      return run(async()=>{
+        const approved=chosen();
+        const entries=plan.entries.filter(x=>!x.replace||approved.has(x.token));
+        if(!entries.length)return;
+        const skipped=plan.skipped.concat(plan.entries.filter(x=>x.replace&&!approved.has(x.token)).map(x=>({key:x.key,error:'保留原版'})));
+        modal.removeEventListener('close',onClosed);
+        updatingMarket=updating;
+        try{await processThemes(action,{...plan,entries,skipped,folder:conflicts&&!approved.size?'':plan.folder});}
+        finally{updatingMarket=false;modal.oncancel=null;discard();}
+      });
+    };
   });
 }
 async function processThemes(action,plan){
@@ -246,10 +275,10 @@ async function processThemes(action,plan){
     $('#jobProgress').value=i+1;
   }
   const left=plan.entries.length-$('#jobProgress').value;
-  if(action!=='backup')images.clear();
+  if(action!=='backup'){images.clear();sceneCache.clear();clearPaneFrames();}
   try{await scan();}catch(err){issues.push({key:'刷新失败',error:err.message});}
   show(verb+'结果','<p>成功 '+done.length+' 款'+(left?'，已停止，剩余 '+left+' 款未处理':'')+'</p>'+
-    (plan.folder?'<p class="jobPath">'+esc(plan.folder)+'</p>':'')+summaryList(done,issues)+
+    (plan.folder&&(action!=='update'||done.length)?'<p class="jobPath">'+esc(plan.folder)+'</p>':'')+summaryList(done,issues)+
     '<div class="actions"><div class="space"></div><button class="primary" id="jobDone">完成</button></div>',false);
   $('#jobDone').onclick=()=>modal.close();
 }

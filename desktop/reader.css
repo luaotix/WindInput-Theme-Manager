@@ -1,0 +1,67 @@
+/* The document occupies the existing detail column. Widening it leaves the
+   library mounted so filters, drafts and the stored split width survive. */
+#pane.reading :is(#paneBody,#paneActions){display:none}
+main.wideReading>:not(.workspace),main.wideReading :is(.library,#paneSplit){display:none}
+main.wideReading .workspace{border-top:0}
+main.wideReading #pane{flex:1}
+#readingPane{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;border-radius:inherit}
+.readBar,#readContext{display:flex;align-items:center;gap:8px}
+.readBar{flex:none;padding:10px 12px;border-bottom:1px solid var(--divider)}
+#readBack{color:var(--accent);font-size:var(--type-control);font-weight:var(--weight-control);padding:5px 7px 5px 3px;gap:4px}
+#readWidth{color:var(--accent)}
+#readContext{min-width:0;flex:1;justify-content:flex-end}
+#readKind{font-size:var(--type-meta);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#readSections{--field-min:28px;field-sizing:content;max-width:100%;min-width:0;font-size:var(--type-meta);text-overflow:ellipsis}
+@container pane (max-width:759px){
+  #readContext:has(#readSections:not([hidden])) #readKind{display:none}
+}
+#readArea{flex:1;display:flex;min-height:0}
+#readScroll,#readContents{overflow:auto;overscroll-behavior:contain;min-width:0}
+#readScroll{flex:1}
+#readScroll:focus-visible{outline:1px solid var(--focus);outline-offset:-2px}
+#readContents{display:none;padding:20px 12px;border-left:1px solid var(--divider)}
+#readContents button{display:block;width:100%;padding:7px 12px;text-align:left;white-space:normal;
+  overflow-wrap:anywhere;color:var(--muted);font-size:var(--type-meta);line-height:1.55}
+#readContents button[data-level=H1]{font-weight:var(--weight-heading);color:var(--ink)}
+#readContents button:is([data-level=H3],[data-level=H4]){padding-left:24px}
+#readContents button[aria-current]{background:var(--pale);color:var(--accent);font-weight:var(--weight-selected)}
+@container pane (min-width:760px){
+  #readContents:not([hidden]){display:block;flex:0 0 clamp(205px,24cqw,300px)}
+  #readSections{display:none}
+  #readContext{justify-content:center}
+  .readBar{padding:12px 22px}
+}
+#readPaper{font-size:1rem;line-height:1.86;color:var(--text);max-width:54rem;margin:auto;
+  padding:clamp(16px,5cqw,42px) clamp(16px,5cqw,46px) 4rem;overflow-wrap:anywhere;user-select:text}
+#readPaper :is(h1,h2,h3,h4,h5,h6){line-height:1.5;color:var(--ink);margin:1.4em 0 .6em}
+#readPaper h1{font-size:1.44em}
+#readPaper h2{font-size:1.23em;padding-top:1em;border-top:1px solid var(--divider)}
+#readPaper h1+h2{padding-top:0;margin-top:1.15em;border-top:0}
+#readPaper h3{font-size:1.1em}
+#readPaper :is(h4,h5,h6){font-size:1em}
+#readPaper strong{font-weight:var(--weight-selected);color:var(--ink)}
+#readPaper p{margin:0 0 1em}
+#readPaper :is(ol,ul){padding-left:1.6em;margin:.6em 0 1em}
+#readPaper li{margin:.45em 0}
+#readPaper li::marker{color:var(--accent)}
+#readPaper blockquote{margin:1em 0;border-left:3px solid var(--edge-accent);padding:.6em 1em;background:var(--panel);color:var(--muted)}
+#readPaper blockquote>:last-child{margin-bottom:0}
+#readPaper hr{border:0;border-top:1px solid var(--divider);margin:1.5em 0}
+#readPaper>:first-child{margin-top:0}
+#readPaper code{font-family:Consolas,"Microsoft YaHei UI",monospace;font-size:.93em}
+#readPaper :not(pre)>code{background:var(--inset);color:var(--accent);border-radius:var(--radius-small);padding:2px 4px}
+.readCode,.readTable{margin:1em 0 1.35em;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);overflow:auto}
+.readCode>div{display:flex;align-items:center;justify-content:space-between;font-size:var(--type-meta);padding:4px 10px;color:var(--muted);border-bottom:1px solid var(--divider)}
+#readPaper button{color:var(--accent);font-size:var(--type-control);padding:3px 7px}
+.readCode pre{margin:0;overflow:auto;padding:12px;line-height:1.6;font-size:1em;tab-size:4}
+.readTable table{border-collapse:collapse;min-width:100%;font-size:var(--type-control);overflow-wrap:normal}
+.readTable th,.readTable td{padding:.45em .8em;min-width:5em;border:1px solid var(--line)}
+.readTable th{background:var(--inset);font-weight:var(--weight-selected)}
+#readPaper [role=link]{color:var(--accent);cursor:pointer;text-decoration:underline;text-decoration-color:var(--edge-accent);text-underline-offset:3px}
+#readPaper [role=link]:hover{text-decoration-color:currentColor}
+#readPaper [role=link]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#readPaper .localPath::after{content:' ↗';font-size:.85em}
+#readPaper .unavailable{color:var(--muted);text-decoration:dotted underline;cursor:help}
+#readPaper img{display:block;max-width:100%;height:auto;margin:.85em auto;cursor:zoom-in;border-radius:var(--radius-small)}
+#readPaper.originalSize{max-width:none}
+#readPaper.originalSize .readOriginal{max-width:none;cursor:zoom-out}

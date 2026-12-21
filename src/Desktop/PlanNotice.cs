@@ -17,7 +17,7 @@ internal sealed class PlanNotice : Form
     private readonly string message;
     private readonly int pad, line;
 
-    internal PlanNotice(string message)
+    internal PlanNotice(string message, string? theme = null)
     {
         this.message = message;
         AccessibleName = Title + "。" + message + " 点击关闭";
@@ -27,8 +27,19 @@ internal sealed class PlanNotice : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
-        BackColor = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(249, 249, 247);
-        ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(44, 55, 67);
+        BackColor = SystemColors.Window;
+        ForeColor = SystemColors.WindowText;
+        if (!SystemInformation.HighContrast)
+        {
+            try
+            {
+                var palettes = UiPalette.Read();
+                var palette = theme != null && palettes.TryGetValue(theme, out var saved) ? saved : palettes[Wtm.Core.Manager.UiThemes[0]];
+                BackColor = palette["popup"];
+                ForeColor = palette["ink"];
+            }
+            catch (Exception e) { System.Diagnostics.Trace.WriteLine(e.Message); }
+        }
         Font = SystemFonts.MessageBoxFont;
         heading = new Font(Font, FontStyle.Bold);
         Cursor = Cursors.Hand;

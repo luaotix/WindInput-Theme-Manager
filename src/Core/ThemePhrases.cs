@@ -165,10 +165,17 @@ public sealed partial class GroupPhrase
         var result = new List<Row>();
         var local = _lib.Plans.LocalIds();
         int nativeCount=0, pathCount=0;
+        Row? launch = null;
         var states = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in ReadRows(""))
         {
             var text = Value(row, "text");
+            if (LaunchPath(row) is { } pathToOpen)
+            {
+                if (launch == null || (CurrentPath(pathToOpen) && (launch["current"] is false || launch["enabled"] is false)))
+                    launch = LaunchSummary(row, pathToOpen);
+                continue;
+            }
             if (Json.GetBool(row, "isSystem") == true || ParseTheme(text) is not { } parsed) continue;
             var plan = parsed.Mode == "plan";
             var match = plan ? PlanCommand.Match(text) : Match.Empty;
@@ -201,6 +208,7 @@ public sealed partial class GroupPhrase
             result.Add(item);
         }
         counts = new Row { ["phrases"]=nativeCount, ["plans"]=local.Count, ["paths"]=pathCount };
+        if (launch != null) counts["launch"] = launch;
         return result;
     }
 
@@ -367,7 +375,9 @@ public sealed partial class GroupPhrase
             if (ReadCode(Value(target, "code")).Any(r =>
                 (old == null || move || Value(r, "text") != Value(old, "text")) &&
                 (Value(r, "text") == Value(target, "text") || HasTitle(r, title))))
-                throw new InvalidOperationException("该编码下已有同名短语，请更换名称或编码。");
+                throw new InvalidOperationException(LaunchPath(target) != null
+                    ? "该编码下已有「打开 WTM」，请换一个编码。"
+                    : "该编码下已有同名短语，请更换名称或编码。");
         }
         var backup = old == null ? null : preparedBackup ?? Backup(old);
         try

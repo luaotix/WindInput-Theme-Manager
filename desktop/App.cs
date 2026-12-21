@@ -233,15 +233,15 @@ partial class MainWindow : Form {
         }
         return result.ToString();
     }
-    string StyleStamp() {return Stamp("style.css","works.css","mode.css","batch.css","navigation.css","group.css","room.css");}
-    string PageStamp() {return Stamp("index.html","app.js","works.js","mode.js","preferences.js","batch.js","navigation.js","group.js","room.js","brand.png");}
-    string Styles() {return Read("style.css")+Read("works.css")+Read("mode.css")+Read("batch.css")+Read("navigation.css")+Read("group.css")+Read("room.css");}
+    string StyleStamp() {return Stamp("design.css","style.css","works.css","reader.css","mode.css","batch.css","navigation.css","group.css","room.css");}
+    string PageStamp() {return Stamp("index.html","typography.js","app.js","works.js","markdown-it.min.js","reader.js","mode.js","preferences.js","batch.js","navigation.js","group.js","room.js","brand.png");}
+    string Styles() {return Read("design.css")+Read("style.css")+Read("works.css")+Read("reader.css")+Read("mode.css")+Read("batch.css")+Read("navigation.css")+Read("group.css")+Read("room.css");}
     void RefreshUI(string state) {
         var mark=PageStamp();
         var sheet=StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
         var page = Read("index.html").Replace("APP_LOGO",logo)
-            .Replace("/*APP_JS*/",Read("app.js").Replace("/*ROOM_JS*/",Read("room.js")).Replace("/*GROUP_JS*/",Read("group.js")).Replace("/*NAVIGATION_JS*/",Read("navigation.js")).Replace("/*BATCH_JS*/",Read("batch.js")).Replace("/*WORKS_JS*/",Read("works.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
+            .Replace("/*APP_JS*/",Read("typography.js")+"\n"+Read("app.js").Replace("/*ROOM_JS*/",Read("room.js")).Replace("/*GROUP_JS*/",Read("group.js")).Replace("/*NAVIGATION_JS*/",Read("navigation.js")).Replace("/*BATCH_JS*/",Read("batch.js")).Replace("/*WORKS_JS*/",Read("works.js")+"\n"+Read("markdown-it.min.js")+"\n"+Read("reader.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
         page = page.Replace("{{WTM_NAME}}", Wtm.Name).Replace("{{WTM_EN}}", Wtm.EnglishName)
             .Replace("{{WTM_SHORT}}", Wtm.ShortName).Replace("{{WTM_VERSION}}", Wtm.Version)
             .Replace("{{WTM_SUMMARY}}", Wtm.Tagline + "<br>" + Wtm.Features);

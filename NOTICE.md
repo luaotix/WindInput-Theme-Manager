@@ -24,6 +24,7 @@ and the incorporated [GNU GPL version 3](LICENSES/GPL-3.0.txt) for details.
 C# 版 Windows 发行包随附下列第三方组件。各组件沿用各自的许可，原文与声明保存在 [LICENSES](LICENSES/) 目录。
 
 - **[Microsoft.Web.WebView2 1.0.2210.55](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2210.55)**（Microsoft Corporation）提供 Core、WinForms 和 x64 WebView2Loader。见 SDK 的[许可](LICENSES/WebView2-LICENSE.txt)和[第三方声明](LICENSES/WebView2-NOTICE.txt)。
+- **[markdown-it 15.2.0](https://www.npmjs.com/package/markdown-it/v/15.2.0)** 用于在本地排版作品说明和版本记录。`desktop/markdown-it.min.js` 来自该版本的 `dist/browser/markdown-it.umd.min.js`。见 [MIT 许可](LICENSES/markdown-it-LICENSE.txt)及[内含组件的许可](LICENSES/markdown-it-NOTICE.txt)。
 - **[Tomlyn 2.11.2](https://www.nuget.org/packages/Tomlyn/2.11.2)**（Copyright © 2019–2026 Alexandre Mutel）用于解析 TOML。见 [BSD-2-Clause 原文](LICENSES/Tomlyn-LICENSE.txt)，取自[该版本对应的源码](https://github.com/xoofx/Tomlyn/blob/fcfe30f3887390cefb45a7c29adf8d2d79b137b9/license.txt)。
 - **[SQLitePCLRaw.lib.e_sqlite3 3.50.3](https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/3.50.3)**（Copyright 2014-2025 SourceGear, LLC）提供 Windows x64 原生库 `e_sqlite3.dll`。SQLite 3.50.3 引擎属于[公有领域](https://sqlite.org/copyright.html)。包内 README 说明 SQLitePCLRaw 项目采用 Apache-2.0，随附[项目许可原文](LICENSES/SQLitePCLRaw-LICENSE.txt)，取自[上游 v3.0.0](https://github.com/ericsink/SQLitePCL.raw/blob/v3.0.0/LICENSE.TXT)。
 - **Microsoft .NET 支持库**（© Microsoft Corporation. All rights reserved.）采用 [MIT 许可](LICENSES/Microsoft-MIT.txt)。随附的 MIT 文本取自 System.Collections.Immutable 9.0.0。各包的版本及附加声明如下。

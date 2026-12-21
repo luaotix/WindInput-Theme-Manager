@@ -2,6 +2,7 @@
 import base64
 from contextlib import contextmanager, redirect_stdout
 from itertools import count
+from pathlib import Path
 import json
 import re
 import struct
@@ -10,10 +11,11 @@ import sys
 import time
 import tomllib
 
-from examples import ROOT, MODES
-from wind import PROJECT, USER_THEMES, installed_path
-
-sys.path.insert(0, str(PROJECT / "tools"))
+ROOT = Path(__file__).resolve().parent
+TOOLS = ROOT / "preview-tools.txt"
+MODES = ("candidate_top", "candidate_inline", "app_inline")
+sys.path.insert(0, TOOLS.read_text(encoding="utf-8-sig").strip() if TOOLS.exists()
+                else str(ROOT.parents[1] / "tools"))
 import isolated_theme_test as harness
 import isolated_windows as windows
 from theme_package import write_package
@@ -69,7 +71,8 @@ def png_from_windows(proc, layers):
     for hwnd, r in entries:
         w, h, pixels = windows.capture_bgra(hwnd, r)
         proc.stdin.write(struct.pack("<iiii", r.left - left, r.top - top, w, h))
-        overlay = None if hwnd == layers["WindInputCandidate"][0] else hwnd
+        # 提示窗下方常有候选窗，透明边角必须按本窗句柄判断。
+        overlay = None if "WindInputCandidate" in layers and hwnd == layers["WindInputCandidate"][0] else hwnd
         proc.stdin.write(clear_background(r, w, h, pixels, overlay))
     proc.stdin.flush()
     size, = struct.unpack("<i", proc.stdout.read(4))
@@ -96,24 +99,34 @@ class Sampler:
         if not item["builtin"]:
             if not re.fullmatch("[0-9a-f]{24}", item["revision"]):
                 raise ValueError("主题版本无效")
-            source = installed_path(USER_THEMES, key)
+            source = Path(item["source"])
             key = "sample-" + item["revision"]
             if key not in self.imported:
-                raw = (source / "theme.toml").read_bytes()
                 package = self.client.root / "tmp" / (item["revision"] + ".wtheme")
                 try:
-                    write_package(source, tomllib.loads(raw.decode("utf-8-sig")), raw, package)
-                    self.client.cli("theme", "import", str(package), "--id", key)
+                    if source.is_dir():
+                        raw = (source / "theme.toml").read_bytes()
+                        write_package(source, tomllib.loads(raw.decode("utf-8-sig")), raw, package)
+                    elif source.suffix.lower() != ".wtheme":
+                        raise ValueError("主题源文件不可用")
+                    self.client.cli("theme", "import", str(package if source.is_dir() else source), "--id", key)
                 finally:
                     package.unlink(missing_ok=True)
                 self.imported.add(key)
         values = {
-            "candidate.font_size": 28, "candidate.per_page": 5,
+            "candidate.font_size": item.get("size", 28), "candidate.per_page": item.get("count", 5),
+            "candidate.grid_expand": True, "candidate.grid_expand_advance": False,
+            "tooltip.enabled": True, "tooltip.delay": 200,
+            "status.enabled": True, "status.duration": 850,
+            "toolbar.items": ["mode", "punct", "full_width", "s2t", "settings"],
+            "toolbar.visible": True, "toolbar.hide_in_english": False,
             "candidate.shadow": "off", "candidate.pager_in_preedit": True,
             "theme.animation": False, "candidate.layout": item["layout"],
             "theme.style": item["style"], "theme.name": key,
-            "candidate.preedit_display": item["mode"],
+            "candidate.preedit_display": item["mode"] if item["mode"] in MODES else "candidate_top",
         }
+        if "family" in item:
+            values.update({"font.family": item["family"], "font.weight": item["weight"]})
         changes = [dict(key="ui." + k, value=v) for k, v in values.items() if self.settings.get(k) != v]
         if not changes:
             return
@@ -132,21 +145,98 @@ class Sampler:
         windows.key(self.pipe, vk, next(self.sequence))
         windows.message(self.pipe, 0x0301, self.caret + struct.pack("<i", 1))
 
-    def capture(self, item):
-        if item["mode"] not in MODES:
-            raise ValueError("无效的编码位置")
-        self.select(item)
+    def find(self, kind, timeout=1.4):
+        u, c, w = windows.U, windows.C, windows.W
+        found = []
+
+        @windows.VISIT
+        def visit(hwnd, _):
+            pid = w.DWORD()
+            u.GetWindowThreadProcessId(hwnd, c.byref(pid))
+            if pid.value == self.client.pid and u.IsWindowVisible(hwnd):
+                name, rect = c.create_unicode_buffer(128), w.RECT()
+                u.GetClassNameW(hwnd, name, len(name))
+                if name.value == "WindInput" + kind and u.GetWindowRect(hwnd, c.byref(rect)):
+                    found.append((hwnd, rect))
+            return True
+
+        deadline = time.monotonic() + timeout
+        while True:
+            u.EnumDesktopWindows(self.desk, visit, 0)
+            if found:
+                return found[0]
+            if time.monotonic() >= deadline:
+                raise RuntimeError("隔离清风未显示 " + kind)
+            time.sleep(.04)
+
+    def post(self, hwnd, event, x=0, y=0, button=0):
+        owner = windows.W.DWORD()
+        windows.U.GetWindowThreadProcessId(hwnd, windows.C.byref(owner))
+        if owner.value != self.client.pid or not windows.U.PostMessageW(hwnd, event, button, (y << 16) | x):
+            raise RuntimeError("隔离窗口已关闭")
+
+    def snapshot(self, kind):
+        self.find(kind)
+        time.sleep(.2)
+        return png_from_windows(self.proc, {kind: self.find(kind)})
+
+    def menu(self):
+        self.client.cli("ime", "set", "toolbar", "on")
+        hwnd, r = self.find("Toolbar")
+        x = r.right - r.left - round(windows.U.GetDpiForWindow(hwnd) / 96 * 17)
+        y = (r.bottom - r.top) // 2
+        self.post(hwnd, 0x200, x, y)
+        time.sleep(.08)
+        self.post(hwnd, 0x201, x, y, 1)
+        self.post(hwnd, 0x202, x, y)
+        popup, _ = self.find("PopupMenu")
         try:
-            for ch in "SHI":
+            return self.snapshot("PopupMenu")
+        finally:
+            self.post(popup, 0x204, 10, 10, 2)
+            time.sleep(.09)
+
+    def capture(self, item):
+        mode = item["mode"]
+        self.select(item)
+        if mode == "menu":
+            return self.menu()
+        if mode == "toolbar":
+            return self.snapshot("Toolbar")
+        if mode == "toast":
+            self.client.cli("ui", "toast", "已切换到中文输入", "--kind", "info", "--ms", "850")
+            return self.snapshot("Toast")
+        if mode == "status":
+            self.client.cli("ime", "set", "cn-en", "en")
+            time.sleep(.12)
+            self.client.cli("ime", "set", "cn-en", "zh")
+            return self.snapshot("StatusTip")
+        if mode not in (*MODES, "expanded", "tooltip"):
+            raise ValueError("无效的预览场景")
+        try:
+            for ch in ("HAO" if mode == "tooltip" else "SHI"):
                 self.send(ord(ch))
-            time.sleep(.075)
+            time.sleep(.1)
+            _, original = self.find("Candidate")
+            if mode == "tooltip":
+                windows.message(self.pipe, 0x020E, struct.pack("<i", 0))
+                return self.snapshot("Tooltip")
+            if mode == "expanded":
+                self.send(0x22)
+                time.sleep(.14)
             for _ in range(14):
                 layers = windows.visible_candidates(self.desk, self.client.pid)
                 if "WindInputCandidate" in layers:
+                    current = layers["WindInputCandidate"][1]
+                    if mode == "expanded" and current.bottom - current.top <= original.bottom - original.top:
+                        time.sleep(.05)
+                        continue
                     return png_from_windows(self.proc, layers)
                 time.sleep(.05)
             raise RuntimeError("隔离清风没有显示候选窗")
         finally:
+            if mode == "expanded":
+                self.send(0x1b)
             self.send(0x1b)
             time.sleep(.015)
 

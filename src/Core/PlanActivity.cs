@@ -192,7 +192,12 @@ public sealed partial class ThemePlans
             if(e is SwitchGate.Skipped)record["status"]="skipped";
             notify=source==SwitchSource.Phrase && reportFailure!=null && S(record,"status")=="failed";
             string reason=e.Message;
-            record["reason"]=reason.Length>240?reason.Substring(0,240)+"…":reason;
+            if (reason.Length > 240)
+            {
+                int cut = char.IsHighSurrogate(reason[239]) ? 239 : 240;
+                reason = reason.Substring(0, cut).TrimEnd('…') + "……";
+            }
+            record["reason"]=reason;
             throw;
         }
         finally

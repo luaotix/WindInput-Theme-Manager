@@ -2,3 +2,4 @@
 LICENSES/*-LICENSE.txt -text
 LICENSES/*-NOTICE.txt -text
 LICENSES/Microsoft-* -text
+desktop/markdown-it.min.js -text

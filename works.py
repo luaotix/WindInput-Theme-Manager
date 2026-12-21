@@ -54,8 +54,8 @@ def change_summary(body):
             if not sentence or LOG_CHECKSUM.search(sentence) or re.match(r"^(?:正式包|候选包|预览图|工作配置|下载链接|逐文件核对)", sentence):
                 continue
             if len(sentence) > 90:
-                cut = max(sentence.rfind(mark, 45, 90) for mark in "，；、 ")
-                return sentence[:cut if cut > 0 else 89].rstrip() + "…"
+                cut = max(sentence.rfind(mark, 45, 89) for mark in "，；、 ")
+                return sentence[:cut if cut > 0 else 88].rstrip().rstrip("…") + "……"
             return sentence
     return ""
 

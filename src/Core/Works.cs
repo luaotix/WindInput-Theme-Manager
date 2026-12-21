@@ -75,13 +75,16 @@ public static class Works
                 if (s.Length == 0 || LogChecksum.IsMatch(s) || LogSkipPrefix.IsMatch(s)) continue;
                 if (s.Length > 90)
                 {
+                    int limit = 90 - "……".Length;
                     int cut = -1;
                     foreach (var mark in new[] { '，', '；', '、', ' ' })
                     {
-                        int idx = s.LastIndexOf(mark, 89, 89 - 45 + 1);
+                        int idx = s.LastIndexOf(mark, limit, limit - 45 + 1);
                         if (idx > cut) cut = idx;
                     }
-                    return (cut > 0 ? s.Substring(0, cut) : s.Substring(0, 89)).TrimEnd() + "…";
+                    if (cut < 0) cut = limit;
+                    if (char.IsHighSurrogate(s[cut - 1])) cut--;
+                    return s.Substring(0, cut).TrimEnd().TrimEnd('…') + "……";
                 }
                 return s;
             }
@@ -318,7 +321,11 @@ public static class Works
         }
     }
 
-    public static IEnumerable<string> Photos(string folder, bool recursive, Workspace layout)
+    internal static bool IsProjectAsset(Workspace layout, string file) =>
+        layout.Roots.TryGetValue("projects", out var root) && PathUtil.IsRelativeTo(file, root)
+        && PathUtil.RelativePath(root, file).Split('/').Contains("assets", StringComparer.OrdinalIgnoreCase);
+
+    public static IEnumerable<string> Photos(string folder, bool recursive, Workspace layout, bool projectAssets = false)
     {
         if (!Directory.Exists(folder) || !PathUtil.IsDirectPath(folder) || !layout.Contains(folder))
             yield break;
@@ -332,13 +339,17 @@ public static class Works
             List<string> dirs;
             try
             {
-                files = Directory.GetFiles(current).OrderBy(Path.GetFileName, StringComparer.Ordinal).ToList();
+                files = !projectAssets || IsProjectAsset(layout, current)
+                    ? Directory.GetFiles(current).OrderBy(Path.GetFileName, StringComparer.Ordinal).ToList()
+                    : new List<string>();
                 dirs = recursive
                     ? Directory.GetDirectories(current)
                         .Where(d =>
                         {
                             var name = Path.GetFileName(d);
-                            return name is not ("node_modules" or "assets" or "tools")
+                            return name is not ("node_modules" or "tools")
+                                   && (projectAssets || !name.Equals("assets", StringComparison.OrdinalIgnoreCase))
+                                   && (!projectAssets || !layout.Roots.Values.Contains(d, StringComparer.OrdinalIgnoreCase))
                                    && !name.StartsWith(".", StringComparison.Ordinal)
                                    && !layout.Ignored(d)
                                    && PathUtil.IsDirectPath(d);
@@ -352,7 +363,7 @@ public static class Works
             foreach (var f in files)
             {
                 var name = Path.GetFileName(f);
-                if (!name.StartsWith(".", StringComparison.Ordinal) && ImageExtensions.Contains(Path.GetExtension(f)))
+                if (!name.StartsWith(".", StringComparison.Ordinal) && (projectAssets ? AssetExtensions : ImageExtensions).Contains(Path.GetExtension(f)))
                     yield return f;
             }
             for (int i = dirs.Count - 1; i >= 0; i--)
@@ -542,9 +553,11 @@ public static class Works
         var entries = new List<Dictionary<string, object?>>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        var unique = new List<Dictionary<string, object?>>();
         void Add(string path, string category, string root, string label = "", string version = "", bool saved = false)
         {
-            if (layout.Ignored(path) || !ImageExtensions.Contains(Path.GetExtension(path)) || !PathUtil.IsSafeFile(path, root))
+            bool asset = category == "工程素材";
+            if (layout.Ignored(path) || !(asset ? AssetExtensions : ImageExtensions).Contains(Path.GetExtension(path)) || !PathUtil.IsSafeFile(path, root))
                 return;
             var full = PathUtil.TrimEndSep(path);
             if (!seen.Add(full)) return;
@@ -554,7 +567,8 @@ public static class Works
             var modMs = PathUtil.MtimeMs(full);
             var token = PathUtil.Sha256Hex($"{key}:{rel}:{ticks}:{size}");
             files[token] = full;
-            entries.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            // 工程素材按路径保留，同一张图可能分别用于浅色、深色或不同状态。
+            (asset ? unique : entries).Add(new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["id"] = token,
                 ["url"] = MediaUrl + token,
@@ -576,7 +590,7 @@ public static class Works
             foreach (var name in new[] { "README.md", "CHANGELOG.md" })
             {
                 var p = Path.Combine(folder, name);
-                if (PathUtil.IsSafeFile(p, folder)) docs[name] = p;
+                if (!layout.Ignored(p) && PathUtil.IsSafeFile(p, folder)) docs[name] = p;
             }
             var srcPaths = Sources(pr, layout, localConfig, aliases);
             foreach (var kv in srcPaths)
@@ -632,7 +646,6 @@ public static class Works
         }
 
         // Deduplicate by content when sizes match.
-        var unique = new List<Dictionary<string, object?>>();
         var bySize = entries.GroupBy(e => (long)e["bytes"]!);
         var keepOrder = new HashSet<string>(StringComparer.Ordinal);
         foreach (var grp in bySize)
@@ -707,6 +720,30 @@ public static class Works
             catch { }
         }
 
+        if (folder != null && layout.Role(pr!["path"]!.ToString()!) == "projects")
+        {
+            var assets = Path.Combine(folder, "assets");
+            if (layout.Contains(assets) && Directory.Exists(assets) && PathUtil.IsDirectPath(assets))
+                roots["工程素材"] = assets;
+            foreach (var file in Photos(folder, true, layout, projectAssets: true))
+                Add(file, "工程素材", folder, Path.GetFileName(file));
+        }
+        if (folder != null && pr!.TryGetValue("packages", out var packages)
+            && packages is List<Dictionary<string, object?>> packed)
+        {
+            foreach (var package in packed)
+            {
+                var relative = Json.GetString(package, "path");
+                if (relative == null || layout.Role(relative) != "packages") continue;
+                string file;
+                try { file = layout.Resolve(relative, "packages"); }
+                catch (ArgumentException) { continue; } // Another copy may still be available.
+                if (!File.Exists(file)) continue;
+                roots["成品包"] = Path.GetDirectoryName(file)!;
+                break;
+            }
+        }
+
         bool writable = pr != null && pr.TryGetValue("editable", out var ed) && ed is true && !string.IsNullOrEmpty(layout.PreviewName);
         var timeline = new List<Dictionary<string, object?>>();
         if (docs.TryGetValue("CHANGELOG.md", out var changelog))
@@ -739,28 +776,40 @@ public static class Works
         var leftRoot = layout.Resolve(pr["path"]!.ToString()!, "projects");
         var rightRoot = WindClient.InstalledPath(userRoot, item["id"]!.ToString()!);
 
-        Dictionary<string, byte[]> Snapshot(string root)
+        Dictionary<string, byte[]> Snapshot(string root, bool project)
         {
+            void CheckPath(string path)
+            {
+                if (project && layout.Ignored(path))
+                    throw new InvalidDataException("工作区已排除部分配置或运行素材，无法完整核对。");
+                if (!PathUtil.IsDirectPath(path))
+                    throw new InvalidDataException("配置或素材路径已重定向，无法完整核对。");
+            }
             var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             var toml = Path.Combine(root, "theme.toml");
+            CheckPath(toml);
             if (!PathUtil.IsSafeFile(toml, root))
                 throw new InvalidDataException("主题文件缺失或路径异常");
             result["theme.toml"] = PathUtil.Sha256File(toml);
             var assets = Path.Combine(root, "assets");
-            if (Directory.Exists(assets))
+            void WalkAssets(string folder)
             {
-                foreach (var p in Directory.EnumerateFiles(assets, "*", SearchOption.AllDirectories))
+                CheckPath(folder);
+                foreach (var p in Directory.EnumerateFiles(folder))
                 {
                     if (!PathUtil.IsSafeFile(p, root))
                         throw new InvalidDataException("主题文件缺失或路径异常");
                     result[PathUtil.RelativePath(root, p)] = PathUtil.Sha256File(p);
                 }
+                foreach (var child in Directory.EnumerateDirectories(folder))
+                    WalkAssets(child);
             }
+            if (Directory.Exists(assets)) WalkAssets(assets);
             return result;
         }
 
-        var left = Snapshot(leftRoot);
-        var right = Snapshot(rightRoot);
+        var left = Snapshot(leftRoot, true);
+        var right = Snapshot(rightRoot, false);
         var allKeys = left.Keys.Union(right.Keys, StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal);
         var changes = new List<string>();
         foreach (var k in allKeys)

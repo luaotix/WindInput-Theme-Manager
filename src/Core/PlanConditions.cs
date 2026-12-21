@@ -35,7 +35,8 @@ public sealed partial class ThemePlans
         result["name"]=scope switch {
             "group"=>"分组 · "+new GroupFolders(_lib).Require(long.Parse(value)).Name,
             "author"=>"作者 · "+value, "series"=>"系列 · "+value,
-            "mine"=>"我的作品","fav"=>"我的收藏","all"=>"全部已安装主题",
+            "mine" when !_lib.Creator=>"按制作者署名",
+            "mine" or "fav" or "all"=>SourceNames[scope],
             _=>throw new ArgumentException("主题来源无效。")
         };
         return result;

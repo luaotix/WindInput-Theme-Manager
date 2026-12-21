@@ -89,7 +89,7 @@ function phraseHeading({plan=false,lead,example}){
   return `<div class="pmHeading">
     <div class="pmIdentity">${icon(plan?'shuffle':'phrase')}<h1>主题${subject}</h1><span id="pmTotal"></span></div>
     <strong class="pmLead">${esc(lead)}</strong>
-    <p class="pmExample">${esc(example)}</p>
+    <p class="pmExample">${esc(example)}${plan?'':'<button id="pmLaunch">用短语打开 WTM'+icon('right')+'</button>'}</p>
     <div class="pmTools">
       <button class="secondary" id="pmRefresh" aria-label="刷新" title="刷新">${icon('refresh')}<span>刷新</span></button>
       <button class="primary" id="${plan?'planNew':'pmNew'}" ${plan?'':'disabled'}>${icon('add')}新增${subject}</button>
@@ -211,7 +211,7 @@ function confirmWindowExit(labels,close){
 function guardWindowClose(){
   if($('#exitGuard')){$('#exitStay').focus();return true;}
   const other=otherWindowDrafts();
-  if(phrasePage.hidden&&!other.length)return false;
+  if(phrasePage.hidden&&!other.length&&!updatingMarket)return false;
   const close=()=>bridge.postMessage({op:'closeEditor'});
   // Read-only refreshes with no draft can go straight to the normal shutdown
   // queue. A write can clear or retain the draft, so inspect it after completion.
@@ -291,6 +291,7 @@ function enterPhrasePage(target){
 let themeCounts={},countRequest=0;
 function renderThemeCounts(counts=themeCounts){
   themeCounts=counts;
+  $('#launchSetting')?.refreshSummary?.();
   for(const [id,total,label,unit] of [['themePhrases',counts.phrases,'主题短语','条'],['themePlans',counts.plans,'主题方案','个']]){
     const button=$('#'+id);
     if(!button)continue;
@@ -319,7 +320,7 @@ async function readThemePage(op){
 function refreshThemeCounts(){
   readThemePage('themeCounts').catch(()=>{}); // Details and retry live on the corresponding page.
 }
-function openThemePhrases(){
+function openThemePhrases(restore){
   if(!enterPhrasePage('themePhrases'))return;
   const types={cycle:'顺序轮换',random:'随机切换',choices:'候选组',custom:'自定义'};
   const installed=key=>byId.has(key)&&byId.get(key).installed!==false;
@@ -343,6 +344,11 @@ function openThemePhrases(){
   const rows=$('#pmRows'),search=$('#pmSearch'),filter=$('#pmFilter'),detail=$('#pmDetail');
   bindPhraseWidth();
   let items=[],active=null,loading=false,previous=null;
+  $('#pmLaunch').onclick=()=>changePhrase(()=>{
+    const fromPhrases={search:search.value,filter:filter.value,active,top:rows.scrollTop};
+    leaveThemePhrases();
+    showSettings({fromPhrases});
+  },'设置启动短语前');
   $('#pmNew').onclick=()=>changePhrase(()=>{
     if(!$('#toast').classList.contains('error'))$('#toast').hidden=true;
     previous=active;
@@ -377,22 +383,23 @@ function openThemePhrases(){
     }).join('')||'<p class="phraseHint">'+(items.length?'没有匹配的短语。':'清风中还没有主题用户短语。')+'</p>';
     if(!active?.creating&&!matches.includes(active)&&!hasPhraseDraft())select(matches[0]||null);
   }
-  async function list(prefer=null){
+  async function list(prefer=null,returning=null){
     if(loading)return;
     loading=true;phraseDraft=null;
     const top=rows.scrollTop;
     $('#pmNew').disabled=$('#pmRefresh').disabled=true;
-    rows.textContent='正在读取清风用户短语…';detail.replaceChildren();active=null;
+    rows.textContent='正在读取清风用户短语……';detail.replaceChildren();active=null;
     try{
       const {items:snapshot}=await readThemePage('themePhrases');
       if(!rows.isConnected)return;
       items=snapshot.sort((a,b)=>a.code.localeCompare(b.code)||b.weight-a.weight||a.position-b.position);
       const next=items.find(r=>r.code===prefer?.code&&r.text===prefer.text);
       loading=false;
-      if(next){search.value='';filter.value='';}
+      if(returning){search.value=returning.search;filter.value=returning.filter;}
+      else if(next){search.value='';filter.value='';}
       render();
-      if(next)select(next);
-      rows.scrollTop=top;
+      if(next&&rows.querySelector('[data-id="'+next.id+'"]'))select(next);
+      rows.scrollTop=returning?.top??top;
       rows.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
     }catch(err){
       if(rows.isConnected){items=[];$('#pmTotal').textContent='';rows.textContent=err.message;}
@@ -628,7 +635,7 @@ function openThemePhrases(){
     $('#pmCancelDelete').onclick=()=>deleting(false);
     $('#pmRemove').onclick=()=>commit('deleteThemePhrase',{id:row.id});
   }
-  list();
+  list(restore?.active,restore);
 }
 function guardNavigation(e,button){
   if(phrasePage.hidden||button.id===phrasePage.dataset.nav)return false;

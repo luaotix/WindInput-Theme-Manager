@@ -64,6 +64,16 @@
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Only local preview and test builds use this checkout's isolated desktop tools. -->
+  <Target Name="LocalWindowSampler" AfterTargets="Build"
+          Condition="('$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest') And Exists('..\..\..\..\tools\isolated_theme_test.py')">
+    <Copy SourceFiles="..\..\sample_windows.py" DestinationFolder="$(TargetDir)" />
+    <WriteLinesToFile File="$(TargetDir)preview-tools.txt" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\..\..\tools'))" />
+    <Csc Sources="..\..\desktop\SceneEncoder.cs" References="@(ReferencePath)" NoStandardLib="true"
+         TargetType="Exe" OutputAssembly="$(TargetDir)desktop\SceneEncoder.exe" Optimize="true" />
+  </Target>
+
   <!-- Flatten x64 native e_sqlite3.dll into output root for clean single-folder distribution -->
   <Target Name="FlattenNativeSqlite" AfterTargets="Build">
     <Copy SourceFiles="$(OutputPath)runtimes\win-x64\native\e_sqlite3.dll"

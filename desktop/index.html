@@ -8,16 +8,85 @@
 <style>/*APP_CSS*/</style>
 <body class="reader" data-restore="RESTORE_STATE">
 <aside>
-  <div class="brand" title="{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}})"><img alt="" src="data:image/png;base64,APP_LOGO"><div><span class="fullBrand">{{WTM_NAME}}</span><span class="shortBrand">{{WTM_SHORT}}</span><small><span id="brandMode"></span><span class="brandVersion"> · {{WTM_VERSION}}</span></small></div></div>
+  <div class="brand" role="img">
+    <div id="brandMode"><span class="wordmark">{{WTM_SHORT}}</span><span class="studioName">工作台</span><small></small></div>
+  </div>
+  <template id="productLogo"><img alt="" src="data:image/png;base64,APP_LOGO"></template>
+  <button class="icon" id="settings" title="设置" aria-label="设置" aria-controls="settingsPane" aria-expanded="false" data-icon="settings" hidden></button>
   <nav id="nav"></nav>
-  <div class="connection"><i></i><span id="status">正在连接清风…</span>
-    <button class="icon" id="settings" title="设置" aria-label="设置" aria-controls="settingsPane" aria-expanded="false" data-icon="settings"></button>
+  <div class="connection"><i aria-hidden="true"></i><span id="status" role="status"><span>清风</span><span id="connectionState">连接中</span></span>
     <button class="icon" id="collapseNav" title="收起侧栏" data-icon="left"></button>
   </div>
   <div id="split" role="separator" aria-label="侧栏宽度" title="拖动调整宽度，双击恢复自动宽度，按回车切换图标栏" aria-orientation="vertical" tabindex="0"></div>
 </aside>
 <section id="phrasePage" aria-label="主题短语" hidden></section>
 <section class="options" id="settingsPane" role="main" aria-label="设置" hidden></section>
+<template id="aboutLandscape">
+  <div class="wtmLandscape" aria-hidden="true">
+    <div class="wtmSun"></div>
+    <svg class="wtmShores" viewBox="0 0 1120 320" preserveAspectRatio="none" fill="currentColor">
+      <defs>
+        <linearGradient id="wtmMist" x2="0" y2="1">
+          <stop stop-color="currentColor" stop-opacity=".19"/>
+          <stop offset="1" stop-color="currentColor" stop-opacity=".025"/>
+        </linearGradient>
+        <linearGradient id="wtmLake" x2="0" y2="1">
+          <stop stop-color="currentColor" stop-opacity=".13"/>
+          <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+        </linearGradient>
+        <path id="wtmFir" d="M0-30Q-.8-24-3-19L-1-20Q-2-16-5-13L-2-14Q-4-9-7-7L-4-8L-8-4L-1-5V0H1V-5L8-4L4-8L7-7Q3-10 2-14L5-13Q2-16 1-20L3-19Z"/>
+      </defs>
+      <path fill="url(#wtmMist)" d="M0 143Q43 134 77 149C129 173 136 162 176 149S227 112 255 127Q280 142 299 142C323 143 344 175 397 180L490 215H0Z
+        M662 217Q698 199 728 192C753 187 780 153 819 153C845 153 875 110 902 111C925 112 932 145 982 138Q1044 129 1120 96V217Z"/>
+      <path fill="url(#wtmMist)" d="M0 116C38 123 53 154 94 151S149 144 182 164C230 192 270 172 305 187S383 203 453 217H0Z
+        M719 218C787 205 817 169 851 173S927 186 965 156Q987 139 1010 142C1040 147 1088 111 1120 128V218Z"/>
+      <path opacity=".135" d="M0 152C51 148 76 183 108 181C170 177 179 201 218 201Q266 201 329 218H0Z
+        M772 218C836 214 867 193 907 195S990 180 1013 166C1051 145 1077 162 1120 139V218Z"/>
+      <path opacity=".22" d="M0 175C53 194 64 181 95 200S167 212 211 218H0Z
+        M908 218C967 213 995 192 1030 190S1087 161 1120 172V218Z"/>
+      <path fill="url(#wtmLake)" d="M0 218H1120V313H0Z"/>
+      <path fill="url(#wtmLake)" d="M0 218H200C126 222 155 232 92 232Q40 236 0 257Z
+        M907 218H1120V264Q1090 243 1059 244C1022 243 1006 224 907 218Z"/>
+      <g opacity=".38">
+        <path d="M976 218Q997 216 1001 213T1018 210Q1040 202 1064 207Q1073 208 1088 200T1120 199V218Z"/>
+        <use href="#wtmFir" transform="translate(1008 213) scale(.42)"/>
+        <use href="#wtmFir" transform="translate(1017 211) scale(.62)"/>
+        <use href="#wtmFir" transform="translate(1024 210) scale(.37)"/>
+        <use href="#wtmFir" transform="translate(1039 208) scale(.7)"/>
+        <use href="#wtmFir" transform="translate(1049 207) scale(1.05)"/>
+        <use href="#wtmFir" transform="translate(1059 209) scale(.6)"/>
+        <use href="#wtmFir" transform="translate(1066 208) scale(.4)"/>
+        <use href="#wtmFir" transform="translate(1095 202) scale(.55)"/>
+        <use href="#wtmFir" transform="translate(1106 200) scale(.86)"/>
+        <use href="#wtmFir" transform="translate(1115 201) scale(.51)"/>
+      </g>
+      <path fill="#e2ac5d" opacity=".55" d="M943 222H982L958 224ZM923 229H969L943 230ZM952 233H996L970 235ZM930 240H984L956 242ZM944 253H973L961 255Z"/>
+      <g fill="none" stroke="currentColor" opacity=".23" stroke-linecap="round">
+        <path d="M0 218H307m6 0h39M0 223h72m17 0h39m144 0h24M29 231h73m40-3h48m52 11h49m-117 17h95M0 266h85m36 11h38"/>
+        <path d="M1120 218H785m-35 0h18m112 8h37m18 0h63m27-3h95m-64 12h45m-295 7h85m38-5h22m25 11h122m-259 12h64m14 0h15m-2 16h80"/>
+      </g>
+      <g fill="var(--sky-edge)" opacity=".78">
+        <path d="M0 205Q67 203 133 207Q75 206 0 210ZM175 183Q264 179 337 184Q277 182 175 183Z
+          M855 198Q960 190 1047 195Q954 194 855 198ZM948 104Q1049 99 1120 104Q1041 103 948 104Z"/>
+        <path d="M0 237H130L0 240ZM60 248H191L133 250ZM207 233H324L229 235ZM238 265H350L284 267Z
+          M815 232H928L884 234ZM909 222H1026L972 225ZM980 253H1120V256ZM880 268H1035L975 271Z"/>
+      </g>
+      <path opacity=".26" d="M0 46C117 4 209 98 363 49C208 102 116 7 0 47ZM17 59C92 31 163 73 239 73C163 75 88 32 17 59Z
+        M1120 32C1025 19 911 90 776 51C914 93 1022 22 1120 33ZM1120 46Q1072 43 996 66Q1082 44 1120 47Z"/>
+      <path fill="#daa05a" opacity=".64" d="M178 41Q268 69 319 37Q273 72 178 41Z"/>
+    </svg>
+    <svg class="wtmBirds" viewBox="0 0 100 52" fill="currentColor">
+      <path d="M0 31Q10 29 17 36Q19 26 32 24Q23 28 18 41Q12 34 0 31ZM41 12Q50 11 54 16Q59 8 70 8Q60 11 55 20Q50 15 41 12ZM77 39Q83 36 89 39Q91 33 99 30Q92 35 90 42Q85 38 77 39Z"/>
+    </svg>
+    <svg class="wtmSail" viewBox="0 0 64 52" fill="currentColor">
+      <path d="M0 44Q32 49 64 41L55 48Q37 51 8 48ZM34 0H35V46H34Z"/>
+      <path d="M31 5Q14 19 11 41L31 38Z" opacity=".78"/>
+      <path d="M38 10Q44 24 56 38L38 40Z" opacity=".58"/>
+      <path d="M33 0Q28 3 19 1Q26 6 33 5Z" fill="#d59943"/>
+      <path opacity=".28" d="M7 53H56L31 56H23ZM10 59H36L22 61ZM39 57H51L45 59ZM27 64H51L36 66ZM17 70H32L27 72Z"/>
+    </svg>
+  </div>
+</template>
 <main>
   <header>
     <div class="travel">
@@ -26,19 +95,26 @@
     </div>
     <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
     <button id="refresh" class="secondary" title="重新读取清风主题列表" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
-    <div class="topActions">
-      <button id="editor" class="ghostLink" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
-      <button id="market" class="ghostLink" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
-      <button id="import" class="primary" title="选择文件或将 .wtheme 主题包拖入窗口" disabled><span data-icon="upload"></span>导入主题</button>
+    <div class="topActions" role="group" aria-label="主题工具">
+      <button id="editor" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
+      <button id="market" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
+      <button id="import" title="选择文件或将 .wtheme 主题包拖入窗口" disabled><span data-icon="upload"></span>导入主题</button>
     </div>
   </header>
+  <div class="workspace">
+  <section class="library">
   <section class="now" hidden>
     <span data-icon="check"></span><span id="activeLabel">正在使用</span>
     <button id="active" title="查看当前主题"></button>
+    <button id="marketToggle" aria-expanded="false" aria-controls="marketPanel">主题更新<small hidden></small><span data-icon="down"></span></button>
   </section>
   <section id="notice" hidden></section>
-  <div class="workspace">
-  <section class="library">
+  <section id="marketPanel" aria-label="主题更新" hidden>
+    <div role="status"><strong id="marketSummary"></strong><span id="marketTime"></span><span id="marketError" hidden></span></div>
+    <button id="marketFilter" hidden>查看可更新</button>
+    <button id="marketUpdateAll" class="primary" hidden title="更新全部有新版的已安装主题，可在确认时取消勾选">全部更新</button>
+    <button id="marketCheck" class="secondary" title="联网查询清风主题市场，仅比较版本号">检查更新</button>
+  </section>
   <div class="toolbar">
     <h1 id="heading">全部主题</h1><span id="count"></span>
     <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
@@ -73,7 +149,7 @@
     <span id="batchCount" aria-live="polite"></span>
     <button id="uncheck">清空</button><div class="space"></div>
     <button id="batchGroup" disabled><span data-icon="folder"></span>批量加入分组</button>
-    <button data-batch="install">安装</button><button data-batch="backup">备份到…</button><button data-batch="remove">卸载</button>
+    <button data-batch="install">安装</button><button data-batch="backup">备份到……</button><button data-batch="remove">卸载</button>
   </div>
   <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
   </section>
@@ -82,8 +158,20 @@
     <div id="paneBody">
       <div class="paneTitle"><h2 id="paneTitle"></h2><button id="hidePane" class="icon" data-icon="close" title="关闭预览"></button></div>
       <div class="paneMeta">
-        <div id="paneVersion"></div>
-        <button id="project" class="secondary" hidden><span data-icon="folder"></span>打开工程</button>
+        <div class="paneVersions">
+          <div id="paneVersion"></div>
+          <button id="versionJump" hidden></button>
+        </div>
+        <div class="paneStats">
+          <span id="paneUsage">使用 <b></b> 次</span>
+          <span id="paneSize" hidden><b></b><span></span></span>
+        </div>
+      </div>
+      <div id="marketRow" hidden>
+        <details id="marketDetail" hidden>
+          <summary></summary><div></div><p></p>
+        </details>
+        <button id="marketUpdate" class="secondary" hidden>更新主题</button>
       </div>
       <section id="inspection">
       <div id="currentPreview">
@@ -92,7 +180,7 @@
       </div>
       <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
       <div class="detailBar">
-        <div class="tabs"><button data-layout="horizontal" class="selected">横排</button><button data-layout="vertical">竖排</button></div>
+        <div class="tabs"><button data-layout="horizontal" class="selected">横排</button><button data-layout="expanded" title="横排展开网格" hidden>展开</button><button data-layout="vertical">竖排</button></div>
         <button id="redraw" data-icon="refresh" class="icon" title="用同一组测试码重新渲染"></button>
         <div class="tabs"><button data-style="light" class="selected">浅色</button><button data-style="dark">深色</button></div>
       </div>
@@ -104,9 +192,14 @@
         <figure><figcaption>应用内<span title="编码在当前应用的输入位置显示，候选窗内不显示编码。">shi 显示在输入框中</span></figcaption><div class="detail preview"><img alt="应用内编码时的候选窗"></div></figure>
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
+      <details id="auxWindows" hidden>
+        <summary>辅助窗口<small>四窗 · 工具栏</small></summary>
+        <div id="auxGrid"></div>
+        <div id="auxStatus" role="status" hidden><span></span><button id="auxRetry" hidden>重试</button></div>
+      </details>
       </div>
       <section id="copySection">
-        <div id="copyHeading" class="sectionHead" hidden><strong>描述与标签</strong>
+        <div id="copyHeading" class="sectionHead"><strong>作品介绍</strong>
           <button id="metaEdit" title="编辑工程的描述和标签">编辑</button>
         </div>
         <div id="metaRead"><div class="tags" id="paneTags"></div><p id="description"></p></div>
@@ -116,19 +209,46 @@
           <div id="metaWarning" role="alert" hidden></div>
           <div class="metaActions"><small>仅修改工程</small><div class="space"></div><button id="metaCancel">取消</button><button class="primary" id="metaSave">保存</button></div>
         </div>
+        <button id="readIntro" class="recordEntry" hidden><span data-icon="book"></span>阅读作品说明<span data-icon="right"></span></button>
       </section>
       <section id="worksPanel">
-        <div class="sectionHead"><strong>图片库</strong><span id="assetCount"></span><button id="browsePhotos">查看全部 ›</button></div>
-        <div id="strip"></div>
-        <div id="versions"></div>
-        <div id="links"></div>
-        <section id="timelineBox" hidden aria-label="版本演进"></section>
+        <section id="pictureBlock" hidden>
+          <div class="sectionHead"><strong>图片库</strong><span id="assetCount"></span><button id="browsePhotos">查看全部 ›</button></div>
+          <div id="strip"></div>
+        </section>
+        <section id="engineering" hidden>
+          <div class="sectionHead"><strong id="workHeading">工程与版本</strong>
+            <button id="project"><span data-icon="folder"></span><span id="projectLabel">打开工程</span><span data-icon="external"></span></button>
+          </div>
+          <div id="versionRows">
+            <div id="versions"></div>
+            <button id="compareWork" hidden aria-expanded="false" aria-controls="workDiff">核对差异</button>
+          </div>
+          <p id="versionHint" hidden></p>
+          <div id="workDiff" role="status" hidden></div>
+          <section id="timelineBox" hidden aria-label="版本记录"></section>
+          <details id="workFolders" hidden><summary>工程文件</summary><div id="links"></div></details>
+        </section>
+        <p id="workNotice" role="status" hidden></p>
       </section>
 
-      <dl id="facts"></dl>
+      <details id="factsBox"><summary>详细信息</summary><dl id="facts"></dl></details>
       </section>
     </div>
     <div id="paneActions" class="actions"></div>
+    <section id="readingPane" hidden aria-label="作品文档">
+      <div class="readBar">
+        <button id="readBack"><span data-icon="left"></span><span>作品详情</span></button>
+        <div id="readContext"><span id="readKind"></span><select id="readSections" aria-label="跳转章节" hidden></select></div>
+        <button id="readWidth" class="icon" title="展宽阅读" aria-label="展宽阅读" aria-pressed="false" data-icon="expand"></button>
+      </div>
+      <div id="readArea">
+        <div id="readScroll" tabindex="0">
+          <div id="readPaper" role="document"></div>
+        </div>
+        <div id="readContents" role="navigation" aria-label="章节目录" hidden></div>
+      </div>
+    </section>
     <section id="groupPhrasePane" aria-label="分组短语" hidden></section>
   </section>
   </div>
@@ -177,7 +297,7 @@
     </div>
     <div id="roomPaper">
       <div id="roomRules" aria-hidden="true"></div>
-      <textarea id="roomText" aria-label="试打区" autocomplete="off" spellcheck="false" placeholder="在这里试打…"></textarea>
+      <textarea id="roomText" aria-label="试打区" autocomplete="off" spellcheck="false" placeholder="在这里试打……"></textarea>
     </div>
     <div class="roomFoot"><span id="roomStatus" role="status"></span><span class="truncate" id="roomReturn"></span></div>
   </div>
@@ -194,7 +314,7 @@
     <button class="secondary" id="openSaved" hidden>打开预览目录</button>
     <button class="primary" id="addPhotos" hidden>＋ 添加预览图</button>
   </div>
-  <div id="photoLoading" role="status" hidden>正在读取图片目录…</div>
+  <div id="photoLoading" role="status" hidden>正在读取图片目录……</div>
   <div id="albumBody">
     <section id="folderColumn" class="imageColumn">
       <div class="imageHead"><strong>文件夹</strong><span class="space"></span><button id="foldTree" title="折叠所有子目录" aria-label="折叠所有子目录" data-icon="collapse" class="icon"></button></div>
@@ -248,8 +368,10 @@
   <div class="stageControls">
     <div class="stageSwitch" role="group" aria-label="候选排列">
       <button data-stage-layout="horizontal" title="横排"><span data-icon="rowView"></span>横排</button>
+      <button data-stage-layout="expanded" title="横排展开网格" hidden>展开</button>
       <button data-stage-layout="vertical" title="竖排"><span data-icon="colView"></span>竖排</button>
     </div>
+    <div id="stageWindows" class="stageSwitch" role="group" aria-label="辅助窗口" hidden></div>
     <div class="stageSwitch" role="group" aria-label="明暗模式">
       <button data-stage-style="light" title="浅色"><span data-icon="sun"></span>浅色</button>
       <button data-stage-style="dark" title="深色"><span data-icon="moon"></span>深色</button>

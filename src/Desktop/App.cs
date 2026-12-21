@@ -30,7 +30,7 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.7.0";
+    public const string Release = "0.8.0";
 #if WTM_PREVIEW || UITEST
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
@@ -53,11 +53,13 @@ static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        // The normal path does not initialise WinForms or WebView2, or activate an open window.
+        // Only plan commands run headlessly. --open-wtm is the user phrase's
+        // marker and deliberately shares ordinary startup and window activation.
         if (args.Length > 0 && args[0] == "--run-plan")
         {
             if (args.Length != 2 || !ThemePlans.IsPlanId(args[1])) return 2;
             string? notice = null;
+            string? noticeTheme = null;
             try
             {
 #if UITEST
@@ -66,7 +68,11 @@ static class Program
                 MainWindow.DetectWind();
                 using var manager = new Manager(MachineConfig.CurrentLocation.Profile, true, new WindClient(), headless:true);
 #endif
-                manager.Plans.ExecutePhrase(args[1], text => notice = text);
+                manager.Plans.ExecutePhrase(args[1], text => {
+                    notice = text;
+                    try { noticeTheme = manager.GetPref("uiTheme") as string; }
+                    catch (Exception e) { Trace.WriteLine(e.Message); }
+                });
                 return 0;
             }
             catch (Exception ex)
@@ -79,7 +85,7 @@ static class Program
                     {
                         SetProcessDpiAwarenessContext(new IntPtr(-4));
                         Application.EnableVisualStyles();
-                        using var tip = new PlanNotice(notice);
+                        using var tip = new PlanNotice(notice, noticeTheme);
 #if UITEST
                         MainWindow.HideTestNotice(tip);
 #endif
@@ -175,6 +181,7 @@ sealed partial class MainWindow : Form
         web.Dock = DockStyle.Fill;
         web.DefaultBackgroundColor = BackColor;
         Controls.Add(web);
+        InitializeTitleBar();
 
         Shown += OnOpen;
         FormClosing += OnClose;
@@ -387,6 +394,7 @@ sealed partial class MainWindow : Form
 
         _worker = new Thread(() =>
         {
+            bool checkingMarket = false;
             try
             {
                 foreach (var (id, op, args) in _queue.GetConsumingEnumerable())
@@ -394,6 +402,41 @@ sealed partial class MainWindow : Form
                     var reply = new Dictionary<string, object?> { ["id"] = id };
                     try
                     {
+                        if (op == "checkThemeUpdates")
+                        {
+                            if (checkingMarket) throw new InvalidOperationException("正在检查主题更新。");
+                            checkingMarket = true;
+                            // Fetch without blocking the manager. Return to its queue for all SQLite access.
+                            ThreadPool.QueueUserWorkItem(_ =>
+                            {
+                                MarketCatalog? catalog = null;
+                                try
+                                {
+#if UITEST
+                                    catalog = TestMarket();
+#else
+                                    catalog = MarketCatalog.Fetch();
+#endif
+                                }
+                                catch (Exception) { /* A failed or incomplete fetch leaves the cache untouched. */ }
+                                RunUi(() =>
+                                {
+                                    if (!closing && _shutdown == null)
+                                        Enqueue(id, "marketFetched", new() { ["catalog"] = catalog });
+                                });
+                            });
+                            continue;
+                        }
+                        if (op == "marketFetched" && args.TryGetValue("catalog",out var resultCatalog)
+                            && (resultCatalog == null || resultCatalog is MarketCatalog))
+                        {
+                            checkingMarket = false;
+                            if (resultCatalog is not MarketCatalog catalog)
+                                throw new InvalidOperationException("未能获取完整的主题市场目录，请稍后重试。");
+                            try { PostJson(new { id, data = _manager.SaveMarket(catalog) }); }
+                            catch { PostJson(new { id, error = "未能保存主题目录，请检查本地存储后重试。" }); }
+                            continue;
+                        }
                         if (op == "checkUpdate")
                         {
                             var ver = Json.GetString(args, "version") ?? WtmInfo.Version;
@@ -412,16 +455,26 @@ sealed partial class MainWindow : Form
                             continue;
                         }
 
-                        if (op == "examples")
+                        if (op is "examples" or "sampleWindows")
                         {
-                            if (_manager.Settings()["tools"] is not true)
+                            if (!ExternalPreview.Available || (op == "examples" && _manager.Settings()["tools"] is not true))
                                 throw new InvalidOperationException("当前工程没有配置隔离预览工具。");
                             if (_manager.Room.Original != null)
                                 throw new InvalidOperationException("请先退出临时试打。");
                             var key = Json.GetString(args, "key") ?? "";
+                            if (!_manager.Items.TryGetValue(key, out var item))
+                                throw new InvalidOperationException("请刷新主题库后重试。");
+                            string? source = null;
                             if (!_manager.IsInstalled(key))
-                                throw new InvalidOperationException("请先安装主题。");
-                            _manager.Examples.Submit(id, _manager.Items[key], args, PostJson);
+                            {
+                                if (!_manager.Creator || op == "examples" || Json.AsDict(item["project"]) is not { } project)
+                                    throw new InvalidOperationException("请先安装主题。");
+                                source = _manager.Layout.Resolve(Json.GetString(project, "path") ?? "");
+                            }
+                            else if (item["builtin"] is not true)
+                                source = WindClient.InstalledPath(_manager.Wind.UserThemesDir, key);
+                            var scene = op == "examples" ? "examples" : Json.GetString(args,"scene") ?? "";
+                            _manager.Examples.Submit(id, item, args, PostJson, source, scene, _manager.Wind.FontPrefs);
                             continue;
                         }
 
@@ -450,7 +503,7 @@ sealed partial class MainWindow : Form
                             });
                         }
 
-                        if (op is "album" or "preview")
+                        if (op is "album" or "preview" or "recordLinks")
                         {
                             var albFiles = _manager.GetAlbumFiles(Json.GetString(args, "key"));
                             if (albFiles != null)
@@ -586,11 +639,18 @@ sealed partial class MainWindow : Form
         return sb.ToString();
     }
 
-    private string StyleStamp() => Stamp("style.css", "works.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css");
-    private string PageStamp() => Stamp("index.html", "app.js", "works.js", "mode.js", "preferences.js", "batch.js", "navigation.js", "group.js", "phrases.js", "plans.js", "plan-insights.js", "room.js", "brand.png");
-    private string Styles() =>
-        ReadAsset("style.css") + ReadAsset("works.css") + ReadAsset("mode.css") +
-        ReadAsset("batch.css") + ReadAsset("navigation.css") + ReadAsset("group.css") + ReadAsset("room.css");
+    private string StyleStamp() => Stamp(UiPalette.FileName, "design.css", "style.css", "works.css", "reader.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css");
+    private string PageStamp() => Stamp("index.html", "typography.js", "app.js", "works.js", "markdown-it.min.js", "reader.js", "mode.js", "preferences.js", "batch.js", "navigation.js", "group.js", "phrases.js", "plans.js", "plan-insights.js", "room.js", "brand.png");
+    private string Styles()
+    {
+        var palettes = UiPalette.Read();
+        var css = string.Concat(palettes.Values.Select(p => p.Css)) +
+            ReadAsset("design.css") + ReadAsset("style.css") + ReadAsset("works.css") + ReadAsset("reader.css") + ReadAsset("mode.css") +
+            ReadAsset("batch.css") + ReadAsset("navigation.css") + ReadAsset("group.css") + ReadAsset("room.css");
+        _palettes = palettes;
+        if (_windowTheme != null) SetWindowTheme(_windowTheme);
+        return css;
+    }
 
     private void RefreshUI(string state)
     {
@@ -598,14 +658,14 @@ sealed partial class MainWindow : Form
         var sheet = StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root, "desktop", "brand.png")));
         var page = ReadAsset("index.html").Replace("APP_LOGO", logo)
-            .Replace("/*APP_JS*/", ReadAsset("app.js")
+            .Replace("/*APP_JS*/", "'use strict';\n" + ReadAsset("typography.js") + "\n" + ReadAsset("app.js")
                 .Replace("/*ROOM_JS*/", ReadAsset("room.js"))
                 .Replace("/*GROUP_JS*/", ReadAsset("group.js"))
                 .Replace("/*PHRASES_JS*/", ReadAsset("phrases.js"))
                 .Replace("/*PLANS_JS*/", ReadAsset("plan-insights.js")+"\n"+ReadAsset("plans.js"))
                 .Replace("/*NAVIGATION_JS*/", ReadAsset("navigation.js"))
                 .Replace("/*BATCH_JS*/", ReadAsset("batch.js"))
-                .Replace("/*WORKS_JS*/", ReadAsset("works.js"))
+                .Replace("/*WORKS_JS*/", ReadAsset("works.js") + "\n" + ReadAsset("markdown-it.min.js") + "\n" + ReadAsset("reader.js"))
                 .Replace("/*MODE_JS*/", ReadAsset("mode.js").Replace("/*PREFERENCES*/", ReadAsset("preferences.js"))));
         page = page.Replace("{{WTM_NAME}}", WtmInfo.Name)
             .Replace("{{WTM_EN}}", WtmInfo.EnglishName)
@@ -641,6 +701,8 @@ sealed partial class MainWindow : Form
         catch (IOException) { }
         catch (InvalidOperationException) { }
         catch (UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or KeyNotFoundException)
+        { Trace.WriteLine(ex.Message); }
         finally { _reloading = false; }
     }
 
@@ -754,6 +816,19 @@ sealed partial class MainWindow : Form
                 return;
             }
 #endif
+            if (op == "captionMask") { SetCaptionMask(Json.GetLong(args,"dpi"), Json.GetString(args,"mask")); return; }
+            if (op == "captionSettings")
+            {
+                UpdateSettingsButton(Json.GetBool(args,"open")==true, Json.GetBool(args,"enabled")==true,
+                    Json.GetString(args,"tip") ?? "设置");
+                return;
+            }
+            if (op == "windowTheme")
+            {
+                SetWindowTheme(Json.GetString(args, "theme") ?? Manager.UiThemes[0]);
+                PostJson(new { captionDpi = _customFrame ? _frameDpi : 0 });
+                return;
+            }
             if (op == "ready") { ready = true; Reveal(); return; }
             if (op == "closeEditor") { ShutdownWindow(); return; }
             if (op == "droppedPackages")

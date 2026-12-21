@@ -104,13 +104,42 @@ public sealed partial class ThemePlans
         .Select(r => Json.AsDict(Json.Deserialize((string)r[0]!)) ?? throw new InvalidOperationException("主题方案格式无效。"))
         .OrderBy(r => S(r, "name"), StringComparer.CurrentCultureIgnoreCase);
 
+    // 侧栏和所有方案编辑入口只提供当前模式可选的来源。旧方案的执行和试算仍按原署名匹配。
+    private static readonly Dictionary<string,string> SourceNames = new() {
+        ["all"]="全部已安装主题", ["mine"]="我的作品", ["fav"]="我的收藏",
+        ["group"]="我的分组", ["author"]="主题作者", ["series"]="主题系列"
+    };
+    internal Dictionary<string,string> AvailableSources() =>
+        SourceNames.Where(pair=>pair.Key!="mine" || _lib.Creator).ToDictionary(pair=>pair.Key,pair=>pair.Value);
+
+    private void CheckSourceChanges(Row plan, Row? prior, List<Row> existing)
+    {
+        var available=AvailableSources();
+        if(available.Count==SourceNames.Count) return;
+        // 允许原有条件调序、改名或移除，不能通过新增条件、备用目标或引用扩大受限来源。
+        var restricted=existing.Where(p=>!IsConditional(p) && !available.ContainsKey(S(p,"scope")))
+            .Select(p=>S(p,"id")).ToHashSet(StringComparer.Ordinal);
+        IEnumerable<string> RestrictedChoices(Row entry)
+        {
+            IEnumerable<object?> choices=IsConditional(entry)?Destinations(entry):new object[]{entry};
+            foreach(var choice in choices)
+            {
+                if(choice is Row direct && !available.ContainsKey(S(direct,"scope"))) yield return S(direct,"scope");
+                if(choice is string id && restricted.Contains(id)) yield return id;
+            }
+        }
+        var kept=prior==null?new List<string>():RestrictedChoices(prior).ToList();
+        foreach(var choice in RestrictedChoices(plan))
+            if(!kept.Remove(choice)) throw new InvalidOperationException("此来源仅在制作模式下可选。也可以改用「主题作者」。");
+    }
+
     private Row Normalize(Row input, bool preview=false)
     {
         string name = S(input,"name").Trim(), scope = S(input,"scope"), mode = S(input,"mode"), value = S(input,"value").Trim();
         if (name.Length is < 1 or > 64 || name.Any(char.IsControl)) throw new ArgumentException("请填写 1 至 64 个字的方案名称。");
         if (IsConditional(input)) return NormalizeConditions(input,name,preview);
         if (mode is not ("cycle" or "random" or "round")) throw new ArgumentException("请选择切换策略。");
-        if (scope is not ("all" or "mine" or "fav" or "group" or "author" or "series"))
+        if (!SourceNames.ContainsKey(scope))
             throw new ArgumentException("请选择主题来源。");
         if (scope == "group" && !long.TryParse(value, out _)) throw new ArgumentException("请选择分组。");
         if ((scope is "author" or "series") && value.Length == 0) throw new ArgumentException("请选择来源。");
@@ -227,6 +256,7 @@ public sealed partial class ThemePlans
         if (existing.Any(r=>S(r,"id")!=id && string.Equals(S(r,"name"),S(plan,"name"),StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("已有同名主题方案。");
         if (S(plan,"scope")=="group") new GroupFolders(_lib).Require(long.Parse(S(plan,"value")));
+        Row? prior=null;
         if (id.Length==0)
         {
             // Reserve missing targets too, so a new plan cannot inherit a broken reference.
@@ -237,7 +267,7 @@ public sealed partial class ThemePlans
         }
         else
         {
-            var prior=Load(id);
+            prior=Load(id);
             if (IsConditional(prior)!=IsConditional(plan)) throw new ArgumentException("请新建另一种类型的方案。");
             if (S(prior,"revision")!=S(input,"revision")) throw new InvalidOperationException("方案已在其他窗口修改，请刷新。");
             if (IsConditional(plan)) KeepRounds(plan,prior);
@@ -245,6 +275,7 @@ public sealed partial class ThemePlans
             if (S(prior,"mode")=="round" && S(plan,"mode")=="round" && Json.GetBool(input,"reset")!=true)
                 plan["seen"]=Strings(prior,"seen");
         }
+        CheckSourceChanges(plan,prior,existing);
         plan["revision"]=Guid.NewGuid().ToString("N");
         _lib.PutPref(Key(id),plan);
         return IsConditional(plan)?DescribeConditions(plan,DateTime.Now):Describe(plan,_installed);

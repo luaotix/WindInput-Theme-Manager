@@ -1,6 +1,6 @@
 // 左右栏独立保存用户指定的宽度。窗口缩小时只约束显示值，不覆盖偏好。
 const aside=$('aside'), split=$('#split'), paneSplit=$('#paneSplit');
-const minSide=88, railWidth=60, minPane=264;
+const minSide=88, railWidth=60, minPane=264, minLibrary=376;
 let sidebar=null, paneWidth=0, drag=null;
 function initSidebar(prefs,detailWidth){
   if(sidebar)return;
@@ -8,10 +8,10 @@ function initSidebar(prefs,detailWidth){
   paneWidth=detailWidth||0;
   paintColumns();
 }
-function sideLimit(){return Math.max(minSide,Math.min(360,innerWidth-674));}
+function sideLimit(){return Math.max(minSide,Math.min(360,innerWidth-minLibrary-minPane));}
 function paneLimit(left){
-  // 留给主题库 376 px，另外预留 10 px 拖动区和最多 24 px 右边距。
-  return Math.max(minPane,Math.min(760,innerWidth-left-410));
+  // 分隔条位于详情栏内，画廊与详情栏之间不再预扣外边距。
+  return Math.max(minPane,Math.min(760,innerWidth-left-minLibrary));
 }
 function rangeValue(handle,width,min,max){
   handle.setAttribute('aria-valuenow',width);
@@ -125,7 +125,6 @@ function runShortcut(e){
       if(data.current)$('#openRoom').click();
       else toast('请先连接清风，再打开试打室。');
       break;
-    case 'settings':showSettings();break;
   }
   return true;
 }
@@ -143,7 +142,7 @@ function syncShortcutHints(){
   if(activeGroup())hint($('#heading'),'rename','右键管理分组 · 重命名');
   else $('#heading').removeAttribute('aria-keyshortcuts');
   hint($('#openRoom'),'room','试打室 · 使用日用清风，退出后恢复设置');
-  hint($('#settings'),'settings','设置 · '+(creator?'制作模式':'浏览模式'));
+  hint($('#settings'),'settings','设置');
 }
 function setupShortcutEditor(s,keys){
   const hint=$('#keyHint'),list=$('#keyList');
@@ -176,7 +175,7 @@ function setupShortcutEditor(s,keys){
     button.onclick=()=>{
       button.focus({preventScroll:true});
       button.classList.add('listening');
-      button.textContent='请按下快捷键…';
+      button.textContent='请按下快捷键……';
     };
     button.onblur=()=>paint(button);
     button.onkeydown=e=>{
@@ -204,41 +203,49 @@ let fontList;
 const settingsPane=$('#settingsPane');
 function applyUiTheme(theme){
   document.documentElement.dataset.uiTheme=theme||'nord';
+  bridge.postMessage({op:'windowTheme',args:{theme:document.documentElement.dataset.uiTheme}});
 }
 function themeChoice(id,name){
   return `<label>
     <svg aria-hidden="true" viewBox="0 0 320 154" data-ui-theme="${id}">
-      <path fill="var(--panel)" d="M0 0h78v154H0z"/>
+      <path fill="var(--rail)" d="M0 0h78v154H0z"/>
       <path stroke="var(--line)" d="M78 0v154"/>
       <circle cx="19" cy="21" r="7" fill="var(--focus)"/>
-      <rect x="8" y="39" width="62" height="18" rx="5" fill="var(--pale)"/>
+      <rect x="8" y="39" width="62" height="18" rx="2" fill="var(--pale)"/>
       <g stroke-width="5" stroke-linecap="round" fill="none">
         <path stroke="var(--ink)" d="M34 21h24 M94 48h41"/>
         <path stroke="var(--accent)" d="M18 48h31"/>
         <path stroke="var(--muted)" opacity=".55" d="M18 69h39 M18 87h26 M18 105h34"/>
       </g>
-      <rect x="91" y="13" width="148" height="17" rx="5" fill="var(--card)" stroke="var(--line)"/>
-      <rect x="249" y="13" width="57" height="17" rx="5" fill="var(--accent)"/>
-      <rect x="91" y="65" width="102" height="75" rx="7" fill="var(--card)" stroke="var(--focus)" stroke-width="2"/>
-      <rect x="204" y="65" width="102" height="75" rx="7" fill="var(--card)" stroke="var(--line)"/>
-      <rect x="97" y="71" width="90" height="43" rx="4" fill="var(--pale)"/>
-      <rect x="210" y="71" width="90" height="43" rx="4" fill="var(--inset)"/>
+      <rect x="91" y="13" width="148" height="17" rx="2" fill="var(--control)" stroke="var(--line)"/>
+      <rect x="249" y="13" width="57" height="17" rx="2" fill="var(--accent)"/>
+      <rect x="91" y="65" width="102" height="75" rx="3" fill="var(--card)" stroke="var(--focus)" stroke-width="2"/>
+      <rect x="204" y="65" width="102" height="75" rx="3" fill="var(--card)" stroke="var(--line)"/>
+      <rect x="97" y="71" width="90" height="43" rx="2" fill="var(--pale)"/>
+      <rect x="210" y="71" width="90" height="43" rx="2" fill="var(--inset)"/>
       <path stroke="var(--edge-accent)" stroke-linecap="round" stroke-width="12" d="M120 93h44 M233 93h44"/>
       <path stroke="var(--text)" stroke-linecap="round" stroke-width="5" d="M103 126h43 M216 126h35"/>
     </svg>
     <span><input type="radio" name="uiTheme" value="${id}">${name}</span>
   </label>`;
 }
+function syncSettingsActions(){
+  // 查看关于时仍可拖动侧栏入口，出现草稿就要能直接保存或取消。
+  $('#settingsPane .actions').hidden=!$('#aboutPrefs').hidden&&!settingsPane.hasDraft();
+}
 function leaveSettings(){
   if(settingsPane.hidden)return;
   applyUiTheme(data.settings.uiTheme);
   if(draftMainOrder){draftMainOrder=null;arrangeMainNav();}
   settingsPane.hidden=true;
+  UiType.release($('#sampleText'));
   delete settingsPane.hasDraft;
   settingsPane.replaceChildren();
   $('main').hidden=false;
   $('#settings').setAttribute('aria-expanded','false');
-  $('#settings').focus({preventScroll:true});
+  const previous=settingsPane.returnFocus;
+  delete settingsPane.returnFocus;
+  (previous?.isConnected&&previous.offsetWidth&&!previous.disabled?previous:q).focus({preventScroll:true});
 }
 // 先恢复主题库，再让原来的导航事件处理目标分组、图集或试打室。
 nav.addEventListener('click',e=>{
@@ -246,11 +253,70 @@ nav.addEventListener('click',e=>{
   if(busy){e.stopImmediatePropagation();return;}
   leaveSettings();
 },true);
-function styleText(node,f){
-  const face=f.ui?'"'+CSS.escape(f.ui)+'",':'';
-  node.style.setProperty('--face',face+'"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif');
-  node.style.setProperty('--axes',Object.entries(f.axes).map(([key,v])=>'"'+key+'" '+v).join(',')||'normal');
-  node.style.fontSize=f.size+'px';
+// 标题栏与快捷键复用同一个入口，保留短语、方案等页面原有的草稿确认。
+async function requestSettings(){
+  // 原生按钮将焦点还给网页时，主题库可能刚开始自动刷新。
+  if(refreshing)await refreshing;
+  if(!data.settings||busy||roomPending||!room.hidden||$('dialog[open]')||settingsPane.inert||
+     navDrag||groupDrag||$('#groupDraft')||$('#exitGuard'))return;
+  $('#settings').click();
+}
+function syncCaptionSettings(){
+  const button=$('#settings');
+  button.disabled=!$('#room').hidden||!!$('dialog[open]')||settingsPane.inert;
+  bridge.postMessage({op:'captionSettings',args:{open:!settingsPane.hidden,enabled:!button.disabled,tip:button.title}});
+}
+const settingsState=new MutationObserver(syncCaptionSettings);
+for(const node of [settingsPane,$('#room'),...$$('dialog')])
+  settingsState.observe(node,{attributes:true,attributeFilter:['hidden','open','inert']});
+settingsState.observe($('#settings'),{attributes:true,attributeFilter:['title','aria-expanded']});
+let captionType,captionKey,captionDpi=0;
+bridge.addEventListener('message',({data})=>{
+  if(data.toggleSettings){requestSettings();return;}
+  if(!Number.isInteger(data.captionDpi))return;
+  // 使用系统标题栏时，保留侧栏顶部的无障碍入口。
+  $('#settings').hidden=data.captionDpi>0;
+  if(data.captionDpi===captionDpi)return;
+  captionDpi=data.captionDpi;
+  if(captionType)syncCaption(captionType);
+});
+// The title text uses the same shaping engine as the page. Rebuild on type or DPI changes.
+async function syncCaption(type){
+  captionType=type;
+  // WebView zoom and the native window DPI can differ even on one display.
+  const dpi=captionDpi,key=JSON.stringify([dpi,devicePixelRatio,type]);
+  if(key===captionKey)return;
+  captionKey=key;
+  const width=Math.round(448*dpi/96),height=Math.round(34*dpi/96);
+  if(width>2688||height<1)return;
+  const fail=()=>{if(key===captionKey)bridge.postMessage({op:'captionMask',args:{}});};
+  try{
+    await type.ready;
+    if(key!==captionKey)return;
+    const canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d'),text='{{WTM_NAME}}　·　{{WTM_VERSION}}';
+    const size=Math.min(height*.62,Math.max(12,type.size-1)*devicePixelRatio);
+    const setFont=px=>{ctx.font=type.weights.body+' '+px+'px '+type.face;};
+    setFont(size);
+    const m=ctx.measureText(text);
+    const fit=Math.min(1,(width-10)/m.width,(height-6)/(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent));
+    if(fit<1)setFont(size*fit);
+    const {actualBoundingBoxAscent:up,actualBoundingBoxDescent:down}=ctx.measureText(text);
+    ctx.fillText(text,Math.round(2*dpi/96),Math.round((height+up-down)/2));
+    const pixels=ctx.getImageData(0,0,width,height).data;
+    const alpha=new Uint8Array(width*height);
+    for(let i=0;i<alpha.length;i++)alpha[i]=pixels[i*4+3];
+    if(!alpha.some(Boolean))return fail();
+    let bytes='';
+    for(let i=0;i<alpha.length;i+=8192)bytes+=String.fromCharCode(...alpha.subarray(i,i+8192));
+    bridge.postMessage({op:'captionMask',args:{dpi,mask:btoa(bytes)}});
+  }catch{fail();}
+}
+window.addEventListener('resize',()=>{if(captionType)syncCaption(captionType);});
+function styleText(node,f,available=data?.settings?.uiAxes,renderName=null){
+  const type=UiType.apply(node,UiType.resolve(f,available,renderName));
+  if(node===document.documentElement)syncCaption(type);
 }
 function setupDirectories(saved){
   const roles={originals:'原稿素材',drafts:'试作图片',projects:'主题工程',packages:'成品包',archive:'已停做'};
@@ -311,36 +377,48 @@ function setupDirectories(saved){
 }
 function setupAbout(){
   const check=$('#checkUpdate'),status=$('#updateStatus'),details=$('#updateDetails');
+  $('#wtmInfo').prepend($('#aboutLandscape').content.cloneNode(true));
   for(const button of $$('#aboutPrefs [data-site]')){
     button.onclick=e=>{
-      if(e.isTrusted||button.dataset.site==='data')send('aboutLink',{key:button.dataset.site}).catch(err=>toast(err.message,true));
+      if(e.isTrusted)send('aboutLink',{key:button.dataset.site}).catch(err=>toast(err.message,true));
     };
   }
   check.onclick=async e=>{
     if(!e.isTrusted||check.disabled)return;
     check.disabled=true;
-    details.hidden=true;status.hidden=false;
-    status.textContent='正在向 GitHub 查询最新正式版…';
+    details.hidden=true;status.hidden=false;status.classList.remove('error');
+    status.textContent='正在向 GitHub 查询最新正式版……';
     try{
       const result=await send('checkUpdate',{version:$('#currentRelease').textContent});
       if(!check.isConnected)return;
       const v=result.version;
       status.textContent=result.state==='new'?'发现新版本 '+v:
-        result.state==='stable'?'当前预览版对应的正式版 '+v+' 已发布。':
-        '最新正式版为 '+v+'，没有更高版本。';
-      details.hidden=false;
+        result.state==='stable'?'正式版 '+v+' 已发布':'最新正式版为 '+v+'，暂无更新。';
+      details.hidden=result.state==='current'&&!result.notes;
       details.querySelector('button').hidden=result.state==='current';
       const notes=details.querySelector('details');
       notes.hidden=!result.notes;notes.open=false;
-      notes.querySelector('summary').textContent=v+' 更新说明';
       $('#releaseNotes').textContent=result.notes;
-    }catch(err){status.textContent=err.message;}
+    }catch(err){status.classList.add('error');status.textContent=err.message;}
     finally{check.disabled=false;}
   };
 }
 function setupStorage(initial){
   const box=$('#storagePrefs'),list=$('#storageList'),total=$('#storageTotal'),status=$('#storageStatus');
   const refresh=$('#storageRefresh'),root=$('#storageRoot');
+  const dataDir=$('#dataDir'),openData=$('#openDataDir'),dataError=$('#dataDirError');
+  dataDir.onfocus=()=>getSelection().selectAllChildren(dataDir);
+  dataDir.onblur=()=>{
+    const selection=getSelection();
+    if(dataDir.contains(selection.anchorNode))selection.removeAllRanges();
+  };
+  openData.onclick=async e=>{
+    if(!e.isTrusted||openData.disabled)return;
+    openData.disabled=true;dataError.hidden=true;
+    try{await send('aboutLink',{key:'data'});}
+    catch(err){dataError.textContent=err.message;dataError.hidden=false;}
+    finally{openData.disabled=false;}
+  };
   const size=bytes=>{
     const unit=Math.min(4,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
     return +(bytes/1024**unit).toFixed(2)+' '+['B','KB','MB','GB','TB'][unit];
@@ -387,7 +465,7 @@ function setupStorage(initial){
     if(clearing)return;
     const current=++request;
     refresh.disabled=true;
-    list.replaceChildren();total.textContent='正在统计…';report('');
+    list.replaceChildren();total.textContent='正在统计……';report('');
     try{
       const usage=await send('activityStorage');
       if(!box.isConnected||request!==current)return;
@@ -458,8 +536,155 @@ function setupStorage(initial){
   refresh.onclick=()=>load();
   return {load,readPolicy};
 }
-function showSettings(){
+// Writes here affect WindInput immediately. Keep them independent of the
+// settings draft, and only request the list when the row is expanded.
+function setupLaunchPhrase(){
+  const box=$('#launchSetting'),toggle=$('#launchToggle'),panel=$('#launchEditor'),
+    hint=$('#launchHint'),pick=$('#launchTarget'),field=$('#launchCode'),apply=$('#launchApply'),
+    form=$('#launchForm'),refresh=$('#launchRefresh'),status=$('#launchStatus'),confirm=$('#launchConfirm');
+  let snapshot,entry,loading=false;
+  function summary(item){
+    const code='<b>'+esc(item?.code||'wtm')+'</b>';
+    $('#launchCompact').textContent=(!item?'默认编码 ':!item.current?'其他位置 · ':item.enabled?'编码 ':'已停用 · ')+(item?.code||'wtm');
+    hint.innerHTML=item&&!item.current?'编码 '+code+' 指向另一处 WTM，可在这里核对程序位置。':
+      item&&!item.enabled?'编码 '+code+' 已在清风中停用。':
+      (item?'':'添加后，')+'在清风输入 '+code+'，选中「打开 WTM」即可启动或唤回窗口。';
+    toggle.innerHTML=(panel.hidden?(item?'管理短语':'设置短语'):'收起')+icon(panel.hidden?'down':'up');
+    toggle.setAttribute('aria-expanded',String(!panel.hidden));
+  }
+  function report(message='',error=false){
+    status.textContent=message;
+    status.hidden=!message;
+    status.classList.toggle('error',error);
+  }
+  const original=()=>entry?.code??'wtm';
+  const dirty=()=>!!snapshot&&field.value.trim()!==original();
+  function sync(){
+    const code=field.value.trim();
+    const conflict=snapshot.items.some(row=>row!==entry&&row.code===code);
+    const error=!/^[A-Za-z]{1,64}$/.test(code)?'编码请填写 1 至 64 个英文字母。':
+      conflict?'已有一条「打开 WTM」使用这个编码，请换一个编码。':'';
+    field.setAttribute('aria-invalid',String(!!error));
+    apply.disabled=!!error||(!dirty()&&entry?.current&&entry.enabled);
+    $('#launchUndo').hidden=!dirty();
+    $('#launchRemove').hidden=!entry||dirty();
+    pick.disabled=dirty();
+    refresh.disabled=dirty();
+    refresh.title=dirty()?'还原编码后可重新读取':'重新读取清风用户短语';
+    summary(entry);
+    if(!error&&dirty())hint.innerHTML='写入后，在清风输入 <b>'+esc(code)+'</b>，选中「打开 WTM」即可启动或唤回窗口。';
+    report(error,!!error);
+  }
+  function choose(){
+    entry=snapshot.items.find(row=>row.id===pick.value);
+    const other=entry&&!entry.current;
+    field.value=original();
+    $('#launchOld').hidden=!other;
+    $('#launchHere').hidden=!other;
+    $('#launchOld span').textContent=other?entry.program:'';
+    $('#launchPath').textContent=snapshot.program;
+    apply.title='启动短语将打开\n'+snapshot.program;
+    apply.textContent=!entry?'添加到清风':other?(entry.enabled?'改用当前程序':'改用当前程序并启用'):
+      entry.enabled?'保存编码':'启用短语';
+    form.hidden=false;confirm.hidden=true;
+    sync();
+  }
+  async function read({focus=false,preferred='',message=''}={}){
+    if(loading)return;
+    loading=true;refresh.disabled=true;
+    snapshot=null;form.hidden=confirm.hidden=true;pick.hidden=true;
+    report('正在读取清风用户短语……');
+    try{
+      const result=await send('launchPhrases');
+      if(!box.isConnected)return;
+      snapshot=result;
+      const {items,add}=snapshot;
+      const first=items[0];
+      themeCounts.launch=first&&{code:first.code,enabled:first.enabled,current:first.current};
+      pick.replaceChildren(...items.map(row=>new Option(row.code+' · '+(row.current?'当前程序':'其他位置')+(row.enabled?'':' · 已停用'),row.id)));
+      if(add)pick.add(new Option('为当前程序另建短语',add));
+      pick.hidden=pick.options.length<2;
+      pick.value=items.find(row=>row.current&&row.code===preferred)?.id||first?.id||add;
+      choose();
+      if(message)report(message);
+      if(!panel.hidden&&!$('#generalPrefs').hidden&&focus&&document.activeElement===toggle){
+        field.focus({preventScroll:true});field.select();
+        box.scrollIntoView({block:'nearest'});
+      }
+    }catch(err){
+      report([message,'未能读取用户短语，请确认清风正在运行后刷新。',err.message].filter(Boolean).join(' '),true);
+    }finally{loading=false;refresh.disabled=dirty();}
+  }
+  function commit(remove){
+    if(!snapshot||busy||(!remove&&apply.disabled)||(remove&&!entry))return;
+    const code=field.value.trim(),action=remove?'remove':!entry?'add':entry.current?'save':'rebind';
+    const id=entry?.id||snapshot.add;
+    run(async()=>{
+      settingsPane.inert=true;
+      try{
+        await send('changeLaunchPhrase',{action,id,code});
+        await read({preferred:code,message:remove?'已从清风移除这条启动短语。':'已写入清风，编码 '+code+' 即刻生效。'});
+      }catch(err){
+        confirm.hidden=true;form.hidden=false;
+        sync();
+        report(err.message,true);
+      }finally{
+        settingsPane.inert=false;
+        if(box.isConnected&&!panel.hidden){
+          (form.hidden?refresh:field).focus({preventScroll:true});
+          box.scrollIntoView({block:'nearest'});
+        }
+      }
+    });
+  }
+  toggle.onclick=()=>{
+    if(busy)return;
+    panel.hidden=!panel.hidden;
+    summary(themeCounts.launch);
+    if(!panel.hidden){
+      toggle.focus({preventScroll:true});
+      if(!dirty())read({focus:true});
+      else{sync();field.focus();}
+    }else{confirm.hidden=true;form.hidden=!snapshot;toggle.focus({preventScroll:true});}
+  };
+  field.oninput=sync;
+  field.onkeydown=e=>{
+    if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat){e.preventDefault();apply.click();}
+  };
+  pick.onchange=choose;
+  refresh.onclick=()=>read();
+  apply.onclick=()=>commit(false);
+  $('#launchUndo').onclick=()=>{choose();field.focus();field.select();};
+  $('#launchRemove').onclick=()=>{
+    $('#launchQuestion').textContent='从清风移除编码为「'+entry.code+'」的启动短语？';
+    form.hidden=true;confirm.hidden=false;pick.disabled=true;report();
+    $('#launchKeep').focus();
+  };
+  $('#launchKeep').onclick=()=>{
+    confirm.hidden=true;form.hidden=false;sync();$('#launchRemove').focus();
+  };
+  $('#launchDelete').onclick=()=>commit(true);
+  box.onkeydown=e=>{
+    if(e.key!=='Escape'||e.isComposing||e.keyCode===229)return;
+    e.preventDefault();
+    if(e.repeat||busy)return;
+    if(!confirm.hidden)$('#launchKeep').click();
+    else if(dirty())$('#launchUndo').click();
+    else if(!panel.hidden)toggle.click();
+    else $('#exitSettings').click();
+  };
+  box.refreshSummary=()=>{if(panel.hidden)summary(themeCounts.launch);};
+  box.refreshSummary();
+  return {dirty,showDraft(){
+    panel.hidden=false;summary(themeCounts.launch);
+    if(!confirm.hidden)$('#launchKeep').click();
+    report('编码尚未写入清风，请先在这里确认或还原。',true);
+    field.focus();box.scrollIntoView({block:'nearest'});
+  }};
+}
+function showSettings(origin){
   if(!data.settings||busy||modal.open||big.open||!settingsPane.hidden)return;
+  settingsPane.returnFocus=document.activeElement===document.body?null:document.activeElement;
   if(!albumView.hidden)leaveAlbum();
   const s=data.settings, prefs=structuredClone(s.font), shortcuts={...s.shortcuts};
   let enabled=s.creator;
@@ -481,11 +706,39 @@ function showSettings(){
     <div id="generalPrefs">
       <h3>使用模式</h3>
       <div class="modeChoice">
-        <button id="reader">${icon('grid')}<span>浏览模式<small>浏览和管理主题</small></span></button>
-        <button id="creator">${icon('work')}<span>制作模式<small>管理工程和素材</small></span></button>
+        <button id="reader">${workspaceMark(false)}<span>浏览模式<small>浏览、试打与管理主题</small></span></button>
+        <button id="creator">${workspaceMark(true)}<span>制作模式<small>增加工程、素材与版本管理</small></span></button>
       </div>
       <section class="commonPrefs">
         <h3>常用选项</h3>
+        <div class="settingRow" id="launchSetting">
+          <div class="settingName">${icon('phrase')}<span>快速打开 WTM<small id="launchHint"></small><small id="launchCompact"></small></span></div>
+          <button id="launchToggle" aria-controls="launchEditor" aria-describedby="launchHint"></button>
+          <div id="launchEditor" hidden>
+            <div class="launchOptions">
+              <select id="launchTarget" aria-label="选择要管理的启动短语" hidden></select>
+              <button id="launchRefresh" title="重新读取清风用户短语" aria-label="重新读取清风用户短语">${icon('refresh')}</button>
+            </div>
+            <div id="launchForm" hidden>
+              <div class="launchLine">
+                <label for="launchCode">短语编码</label>
+                <input id="launchCode" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="launchStatus launchNote">
+                <button id="launchApply" class="secondary"></button>
+                <button id="launchUndo" hidden>还原</button>
+                <button id="launchRemove" hidden>移除</button>
+              </div>
+              <small class="launchPath" id="launchOld" hidden>原程序<span></span></small>
+              <small class="launchPath" id="launchHere" hidden>当前程序<span id="launchPath"></span></small>
+              <small id="launchNote">直接写入清风用户短语，无需另存设置。</small>
+            </div>
+            <div class="launchLine" id="launchConfirm" hidden>
+              <span id="launchQuestion"></span>
+              <button id="launchKeep" class="secondary">取消</button>
+              <button id="launchDelete" class="danger">确认移除</button>
+            </div>
+            <small id="launchStatus" role="status" hidden></small>
+          </div>
+        </div>
         <div class="settingRow">
           <label for="searchLimit">${icon('history')}<span>搜索历史<small id="historyHelp"></small></span></label>
           <select id="searchLimit" aria-describedby="historyHelp">
@@ -525,7 +778,7 @@ function showSettings(){
           <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
         </div>
         <section id="folderPrefs">
-          <div class="prefLabel"><h3>工作目录</h3><button id="detectDirs">${icon('folder')}从目录识别…</button></div>
+          <div class="prefLabel"><h3>工作目录</h3><button id="detectDirs">${icon('folder')}从目录识别……</button></div>
           <small>所有目录均可留空。勾选「忽略」会保留路径，暂停收录。</small>
           <div id="workspaceRows"></div>
           <details id="moreDirs"><summary>附加图片与排除目录</summary>
@@ -545,18 +798,24 @@ function showSettings(){
       <p>选择后即时预览，取消时恢复原配色。</p>
       <div id="themeChoices" role="radiogroup" aria-labelledby="themeLabel">
         ${themeChoice('nord','Nord 浅色')}
+        ${themeChoice('nord-dark','Nord 深色')}
         ${themeChoice('green','青绿')}
       </div>
       <div id="fontPrefs">
-        <p id="fontLoading">正在读取已安装字体…</p>
+        <p id="fontLoading">正在读取已安装字体……</p>
         <section id="fontsReady" hidden>
           <h3>界面字体</h3>
-          <div class="fontLine"><select id="uiFamily" aria-label="界面字体"></select><label for="uiSize">字号</label><input type="number" id="uiSize" min="12" max="18" aria-label="界面字号" title="12 至 18"> px</div>
+          <div class="fontLine"><select id="uiFamily" aria-label="界面字体"></select><label for="uiSize">字号</label><input type="number" id="uiSize" min="12" max="18" required aria-label="界面字号" title="12 至 18"> px</div>
           <div id="axisList"></div>
-          <div id="sampleText">清风拂过山间 · Wind 123</div>
+          <div id="sampleText" class="uiType">
+            <span class="sampleGlyph" aria-hidden="true">清 Aa</span>
+            <strong>清风拂过山间</strong>
+            <span>湖面泛起涟漪，远山渐入薄雾。</span>
+            <span class="sampleMeta">Wind 123 · 主题预览</span>
+          </div>
           <h3>候选窗字体</h3>
-          <div class="fontLine"><select id="candidateFont" aria-label="候选字体"></select><label for="points">字号</label><input type="number" id="points" min="10" max="72" aria-label="候选字号" title="字号 10 至 72"></div>
-          <label class="axisRow">字重<input type="range" id="weight" min="1" max="950" step="1"><output id="weightValue"></output></label>
+          <div class="fontLine"><select id="candidateFont" aria-label="候选字体"></select><label for="points">字号</label><input type="number" id="points" min="10" max="72" required aria-label="候选字号" title="字号 10 至 72"></div>
+          <div class="axisRow" id="candidateWeight"></div>
           <p>只影响 WTM 内的候选窗预览，不改变清风的日用字体。</p>
           <button id="fontReset">恢复默认字体设置</button>
         </section>
@@ -569,6 +828,13 @@ function showSettings(){
       <p>快捷键仅在 WTM 内生效。输入文字时，单个字母和数字仍用于打字。</p>
     </div>
     <div id="storagePrefs" hidden>
+      <div id="personalData">
+        <h3>个人数据目录</h3>
+        <bdi id="dataDir" dir="ltr" tabindex="0" title="按 Ctrl+C 复制完整路径">${esc(s.dataDir)}</bdi>
+        <p>收藏、分组、主题方案、使用记录和设置保存在这里。</p>
+        <button id="openDataDir" class="secondary" aria-label="打开文件夹（个人数据目录）">${icon('folder')}打开文件夹</button>
+        <p id="dataDirError" role="alert" hidden></p>
+      </div>
       <div id="activityPrefs">
         <div class="activitySetting">
           <h3>主题方案执行记录 <span id="activityUsage"></span></h3>
@@ -593,37 +859,30 @@ function showSettings(){
     <div id="aboutPrefs" hidden>
       <div id="wtmInfo">
         <div class="wtmTitle">
-          <img alt="" src="${$('.brand img').src}">
-          <strong>{{WTM_NAME}}</strong>
+          ${$('#productLogo').innerHTML}
+          <h3>{{WTM_NAME}}</h3>
           <div lang="en">{{WTM_EN}} · {{WTM_SHORT}}</div>
         </div>
         <p>为清风输入法打造的主题画廊与管理工具。</p>
-        <div class="wtmDivider" aria-hidden="true">
-          <svg viewBox="0 0 108 32" fill="none" stroke-linecap="round">
-            <path stroke="#248e81" stroke-width="2" d="M5 20C35 -3 68 37 103 12"/>
-            <path stroke="#69baa5" stroke-width="1.5" d="M21 23C49 12 67 37 94 22"/>
-            <path stroke="#eab35e" stroke-width="2" d="M63 10Q85 16 96 7"/>
-          </svg>
+      </div>
+      <div class="aboutBody">
+        <div class="releaseRow">
+          <div>当前版本 <strong id="currentRelease">{{WTM_VERSION}}</strong></div>
+          <button id="checkUpdate" class="secondary" aria-controls="updateStatus updateDetails">${icon('refresh')}检查更新</button>
         </div>
+        <div class="releaseReply">
+          <div id="updateStatus" role="status" hidden></div>
+          <div id="updateDetails" hidden>
+            <button data-site="latest" hidden>前往下载 ${icon('external')}</button>
+            <details><summary>更新说明</summary><div id="releaseNotes"></div></details>
+          </div>
+        </div>
+        <div class="aboutLinks">
+          ${[['guide','book','使用手册'],['releases','time','版本记录'],['issues','phrase','问题反馈'],['github','code','GitHub 项目主页']].map(([key,glyph,title])=>
+            `<button data-site="${key}">${icon(glyph)}<span>${title}${icon('external')}</span></button>`).join('')}
+        </div>
+        <button data-site="license">开源许可 <span>LGPL-3.0-only</span>${icon('external')}</button>
       </div>
-      <div class="settingRow releaseRow">
-        <div>当前版本 <strong id="currentRelease">{{WTM_VERSION}}</strong></div>
-        <button id="checkUpdate" class="secondary">${icon('refresh')}检查更新</button>
-      </div>
-      <div id="updateStatus" role="status" hidden></div>
-      <div id="updateDetails" hidden>
-        <button data-site="latest" hidden>前往下载 ${icon('external')}</button>
-        <details><summary>更新说明</summary><div id="releaseNotes"></div></details>
-      </div>
-      <div class="aboutLinks">
-        ${[['github','code','GitHub 项目主页'],['releases','time','版本记录'],['guide','book','使用手册'],['issues','phrase','问题反馈']].map(([key,glyph,title])=>
-          `<button data-site="${key}">${icon(glyph)}${title}${icon('external')}</button>`).join('')}
-      </div>
-      <div class="settingRow"><label for="dataDir">个人数据目录</label>
-        <input id="dataDir" type="text" readonly value="${esc(s.dataDir)}" title="${esc(s.dataDir)}">
-        <button data-site="data" title="打开个人数据目录" aria-label="打开个人数据目录">${icon('folder')}</button>
-      </div>
-      <div class="settingRow">开源许可<button data-site="license">LGPL-3.0-only ${icon('external')}</button></div>
     </div>
   </div>
   <div class="actions"><button class="secondary" id="discard">取消</button><button class="primary" id="saveOptions">保存设置</button></div>`;
@@ -652,7 +911,16 @@ function showSettings(){
     toast('已预览默认顺序，保存设置后生效');
   };
   const back=$('#exitSettings'), discard=$('#discard');
-  back.onclick=discard.onclick=leaveSettings;
+  const fromPhrases=origin?.fromPhrases;
+  if(fromPhrases){
+    back.title='返回主题短语 (Esc)';
+    back.setAttribute('aria-label','返回主题短语');
+  }
+  back.onclick=discard.onclick=()=>{
+    if(busy)return;
+    leaveSettings();
+    if(fromPhrases)openThemePhrases(fromPhrases);
+  };
   back.focus({preventScroll:true});
   const pick=(op,field)=>run(async()=>{const path=await send(op);if(path)field.value=path;});
   const readDirectories=setupDirectories(s.directories);
@@ -667,16 +935,18 @@ function showSettings(){
   }
   const pages=['general','theme','workspace','key','storage','about'];
   const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100});
+  const launch=setupLaunchPhrase();
   // Compare only editable values. Opening a tab can populate font options and
   // storage statistics asynchronously without changing any saved preference.
+  const invalidFontField=()=>!$('#fontsReady').hidden&&$('#fontPrefs input[type=number]:invalid');
   const settingsValues=()=>JSON.stringify([
     enabled,$('#defaultCount').value,$('#searchLimit').value,$('#planNotices').value,
     $('#authorName').value,exe.value,opener.value,choices.querySelector(':checked')?.value,
     s.directories?readDirectories():null,prefs,shortcuts,draftMainOrder||s.mainOrder,
-    !$('#fontsReady').hidden&&$$('#fontPrefs input[type=number]').some(el=>!el.value||!el.validity.valid)
+    !!invalidFontField()
   ]);
   const initialValues=settingsValues();
-  settingsPane.hasDraft=()=>storage.readPolicy()!==null||settingsValues()!==initialValues;
+  settingsPane.hasDraft=()=>launch.dirty()||storage.readPolicy()!==null||settingsValues()!==initialValues;
   let loadingFonts=false;
   async function tab(name){
     for(const id of pages){
@@ -685,6 +955,7 @@ function showSettings(){
       button.classList.toggle('selected',id===name);
       button.setAttribute('aria-pressed',String(id===name));
     }
+    syncSettingsActions();
     $('#prefScroll').scrollTop=0;
     if(name==='storage')return storage.load();
     if(name!=='theme'||loadingFonts||!$('#fontsReady').hidden)return;
@@ -694,7 +965,7 @@ function showSettings(){
       if(fontBox.isConnected){
         fontList=inventory.families||inventory;
         $('#fontLoading').hidden=true;$('#fontsReady').hidden=false;
-        setupFonts(prefs,inventory.saved);
+        setupFonts(prefs,inventory.saved,inventory.renderNames);
       }
     }catch(err){
       if(fontBox.isConnected)$('#fontLoading').textContent='暂时无法读取字体，重新打开外观页可重试。';
@@ -703,7 +974,13 @@ function showSettings(){
   for(const name of pages)$('#'+name+'Tab').onclick=()=>tab(name);
   tab('general');
   setupAbout();
+  if(fromPhrases)$('#launchToggle').click();
   $('#saveOptions').onclick=()=>run(async()=>{
+    if(launch.dirty()){
+      await tab('general');
+      launch.showDraft();
+      return;
+    }
     const activityPolicy=storage.readPolicy();
     if(activityPolicy===false){
       if($('#storagePrefs').hidden)await tab('storage');
@@ -711,10 +988,9 @@ function showSettings(){
       $($('#activityConsent').hidden?'#activityLimit':'#activityConfirm').focus();
       return;
     }
-    for(const field of $$('#fontPrefs input[type=number]')){
-      if(!$('#fontsReady').hidden&&(!field.value||!field.validity.valid)){
-        tab('theme');field.reportValidity();return;
-      }
+    const field=invalidFontField();
+    if(field){
+      await tab('theme');field.focus();field.reportValidity();return;
     }
     const uiTheme=choices.querySelector(':checked').value;
     if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
@@ -736,15 +1012,16 @@ function showSettings(){
         $('#paneBody').scrollTop=0;
       }
       leaveSettings();setState(next,modeChanged);lastScan=Date.now();
+      if(fromPhrases&&!afterBusy)afterBusy=()=>openThemePhrases(fromPhrases);
       toast('设置已保存');
     }finally{choices.inert=button.disabled=back.disabled=discard.disabled=false;}
   });
 }
-function setupFonts(f,saved={}){
+function setupFonts(f,saved={},renderNames={}){
   const names=Object.keys(fontList).sort((a,b)=>a.localeCompare(b,'zh-CN'));
   const options=[true,false].map(variable=>'<optgroup label="'+(variable?'可变字体':'常规字体')+'">'+
     names.filter(n=>!!fontList[n].length===variable).map(n=>'<option value="'+esc(n)+'">'+esc(n)+'</option>').join('')+'</optgroup>').join('');
-  const ui=$('#uiFamily'), cand=$('#candidateFont'), weight=$('#weight');
+  const ui=$('#uiFamily'), cand=$('#candidateFont');
   function choices(select,name,empty){
     select.innerHTML='<option value="">'+empty+'</option>'+options;
     if(name&&!Object.hasOwn(fontList,name)){
@@ -757,36 +1034,53 @@ function setupFonts(f,saved={}){
   const axesFor=name=>Object.hasOwn(fontList,name)?fontList[name]:Object.hasOwn(saved,name)?saved[name]:[];
   choices(ui,f.ui,'系统默认');
   choices(cand,f.candidate,'跟随清风');
-  const sample=()=>styleText($('#sampleText'),f);
+  const sample=()=>{
+    const missing=f.ui&&!Object.hasOwn(fontList,f.ui)&&!Object.hasOwn(saved,f.ui);
+    styleText($('#sampleText'),f,missing?null:axesFor(f.ui),Object.hasOwn(renderNames,f.ui)?renderNames[f.ui]:null);
+  };
   function axes(){
     $('#axisList').replaceChildren();
     for(const a of axesFor(f.ui)){
-      const label=document.createElement('label');
+      const label=document.createElement('div');
       label.className='axisRow';
-      const name=({wght:'字重',wdth:'字宽',opsz:'光学尺寸',slnt:'倾斜',ital:'斜体'})[a.tag]||a.name;
-      label.innerHTML=esc(name)+'<input type="range"><output></output>';
-      const range=label.querySelector('input');
-      range.min=a.min;range.max=a.max;range.step=a.max-a.min<5?0.01:0.1;
-      range.value=f.axes[a.tag]??a.default;
-      const value=label.querySelector('output');value.textContent=range.value;
-      range.oninput=()=>{value.textContent=range.value;f.axes[a.tag]=+range.value;sample();};
+      const name=({wght:'正文字重',wdth:'字宽',opsz:'光学尺寸',slnt:'倾斜',ital:'斜体'})[a.tag]||a.name;
+      const value=Math.max(a.min,Math.min(a.max,f.axes[a.tag]??(a.tag==='wght'?400:a.default)));
+      const {range,field}=UiType.slider(label,{...a,name,value},n=>{f.axes[a.tag]=n;sample();});
       $('#axisList').appendChild(label);
+      if(a.tag==='opsz'){
+        const auto=document.createElement('label'), toggle=document.createElement('input');
+        auto.className='opticalAuto';toggle.type='checkbox';
+        toggle.checked=!Object.hasOwn(f.axes,'opsz');
+        label.classList.add('opticalRow');
+        auto.title='光学尺寸跟随字号';toggle.setAttribute('aria-label',auto.title);
+        auto.append(toggle,'自动');label.firstChild.after(auto);
+        field.placeholder='—';
+        function refresh(){
+          range.disabled=field.disabled=toggle.checked;
+          field.value=toggle.checked?'':f.axes.opsz;
+        }
+        toggle.onchange=()=>{
+          if(toggle.checked)delete f.axes.opsz;
+          else f.axes.opsz=+range.value;
+          refresh();sample();
+        };
+        refresh();
+      }
     }
     sample();
   }
   function weightRange(){
     const axis=axesFor(f.candidate).find(a=>a.tag==='wght');
-    weight.min=axis?Math.max(1,Math.ceil(axis.min)):100;
-    weight.max=axis?Math.min(950,Math.floor(axis.max)):900;
-    weight.value=f.weight||400;
-    $('#weightValue').textContent=f.weight||'默认';
+    const min=axis?Math.max(1,Math.ceil(axis.min)):100,max=axis?Math.min(950,Math.floor(axis.max)):900;
+    const {range,field}=UiType.slider($('#candidateWeight'),{name:'字重',tag:'wght',min,max,
+      value:f.weight||null,optional:true},n=>{f.weight=n??0;});
+    range.id='weight';field.id='weightValue';
   }
   ui.onchange=()=>{f.ui=ui.value;f.axes={};axes();};
   cand.onchange=()=>{f.candidate=cand.value;f.weight=0;weightRange();};
-  weight.oninput=()=>{$('#weightValue').textContent=weight.value;f.weight=+weight.value;};
   $('#uiSize').value=f.size;$('#points').value=f.points;
   $('#uiSize').oninput=e=>{if(e.target.validity.valid&&e.target.value){f.size=+e.target.value;sample();}};
   $('#points').oninput=e=>{f.points=+e.target.value;};
-  $('#fontReset').onclick=()=>{Object.assign(f,{ui:'',size:14,axes:{},candidate:'',points:28,weight:0});setupFonts(f);};
+  $('#fontReset').onclick=()=>{Object.assign(f,{ui:'',size:14,axes:{},candidate:'',points:28,weight:0});setupFonts(f,saved,renderNames);};
   axes();weightRange();
 }

@@ -24,6 +24,8 @@ $licenses = [ordered]@{
     'Microsoft-THIRD-PARTY-NOTICES.TXT' = '6D15E10A101C6BFFF2AB4429ED061BF76C456FC4B23AD6B03E0D0F8377148A21'
     'SQLitePCLRaw-LICENSE.txt' = 'CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30'
     'Tomlyn-LICENSE.txt' = '48466291C29A20294CBC70944DED1C6C623640BEF82C563026E6E86F620DDDDB'
+    'markdown-it-LICENSE.txt' = '792C48C5A849A15FDF9E37E8BCF9E6D1DD13B32B46C642A748A0A46A9919D473'
+    'markdown-it-NOTICE.txt' = '80785603BCE434A34DD7BF179391C1D9F7B7048CB33E07C1D049A41B04C67723'
     'WebView2-LICENSE.txt' = '0AF8F1B807512AAE39C2AC1AA4D0CAE65CABECB6FD554B8439A5162A0D6ECA55'
     'WebView2-NOTICE.txt' = '106423785C5B7EBA0A8E61D1837F2132E9C828E20AD530F565D981C1DF60DD90'
 }
@@ -83,8 +85,9 @@ try {
         'System.Text.Json.dll', 'System.Threading.Tasks.Extensions.dll'
     )) { $entries[$name] = Join-Path $bin $name }
     foreach ($name in @(
-        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'style.css',
+        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'design.css', 'typography.js', 'style.css', 'palettes.json',
         'batch.css', 'batch.js', 'group.css', 'group.js', 'mode.css', 'mode.js',
+        'reader.css', 'reader.js', 'markdown-it.min.js',
         'navigation.css', 'navigation.js', 'phrases.js', 'plans.js', 'plan-insights.js', 'room.css', 'room.js', 'works.css', 'works.js'
     )) { $entries["desktop/$name"] = Join-Path $root "desktop\$name" }
     foreach ($doc in @('LICENSE', 'LICENSES/GPL-3.0.txt', 'NOTICE.md')) {

@@ -31,7 +31,8 @@ public sealed class ThemeActions
         }
     }
 
-    private sealed record Job(string Key, string? Source, byte[]? Stamp, ReplacementState? Previous);
+    private sealed record Job(string Key, string? Source, byte[]? Stamp, ReplacementState? Previous, MarketCatalog.Entry? Market);
+    internal MarketDownload Downloader { get; set; } = new();
 
     private readonly Manager _lib;
     private readonly Dictionary<string, Job> _jobs = new(StringComparer.Ordinal);
@@ -41,7 +42,11 @@ public sealed class ThemeActions
 
     public ThemeActions(Manager lib) => _lib = lib;
 
-    public void Clear() => _jobs.Clear();
+    public void Clear(IEnumerable<string>? tokens=null)
+    {
+        if (tokens == null) _jobs.Clear();
+        else foreach (var token in tokens) _jobs.Remove(token);
+    }
 
     private void Guard()
     {
@@ -58,9 +63,15 @@ public sealed class ThemeActions
         if (matches.Count != 1 || matches[0].Length > 4L * 1024 * 1024)
             throw new InvalidDataException("主题配置缺失、重复或过大。");
         using var s = matches[0].Open();
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(ms.ToArray()));
+        var raw = new byte[(int)matches[0].Length];
+        for (int offset=0; offset<raw.Length;)
+        {
+            int read=s.Read(raw,offset,raw.Length-offset);
+            if (read==0) throw new InvalidDataException("主题配置不完整。");
+            offset+=read;
+        }
+        if (s.ReadByte()!=-1) throw new InvalidDataException("主题配置大小与包内声明不符。");
+        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("主题配置格式无效。");
         var name = TomlMini.GetString(meta, "name");
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("缺少主题名。");
@@ -159,7 +170,7 @@ public sealed class ThemeActions
             Regex.IsMatch(name.Substring(stem.Length),@"\A \([0-9]+\)\z"));
     }
 
-    private static string ExportOne(WindClient wind, string key, string folder, bool removal = false)
+    private static string ExportOne(WindClient wind, string key, string folder, bool removal = false, bool market = false)
     {
         PathUtil.SafePart(key);
         var tempDir = Path.Combine(folder, $".wtm-exp-{Guid.NewGuid():N}");
@@ -167,10 +178,15 @@ public sealed class ThemeActions
         try
         {
             var path = Path.Combine(tempDir, "export.wtheme");
-            wind.Cli("theme", "export", key, path);
+            if (market)
+            {
+                var result = Json.AsDict(wind.Exchange("theme.exportPackage",new() { ["slug"]=key,["path"]=path }));
+                if (Json.GetBool(result,"ok") != true) throw new InvalidOperationException("清风未确认备份，已保留原版。");
+            }
+            else wind.Cli("theme", "export", key, path);
             var (_, version) = PackageMeta(path);
             VerifyZipIntegrity(path);
-            if (removal) wind.Cli("theme", "preview", path);
+            if (removal && !market) wind.Cli("theme", "preview", path);
             var stem = ExportStem(key,version);
             var dest = Path.Combine(folder, stem + ".wtheme");
             int i = 1;
@@ -316,7 +332,7 @@ public sealed class ThemeActions
         return PathUtil.TrimEndSep(dir);
     }
 
-    private static ReplacementState GetReplacementState(WindClient wind, string key)
+    private static ReplacementState GetReplacementState(WindClient wind, string key, string? expectedName = null)
     {
         var row = wind.InstalledInfo(key);
         if (row == null || Json.GetBool(row, "builtin") != false || Json.GetString(row, "name") != key)
@@ -331,7 +347,7 @@ public sealed class ThemeActions
         }
         var config = TomlMini.Parse(PathUtil.ReadUtf8Lenient(Path.Combine(folder, "theme.toml")));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
-        if (TomlMini.GetString(meta, "name") != key)
+        if (TomlMini.GetString(meta, "name") != (expectedName ?? key))
             throw new InvalidOperationException("主题名与安装 ID 不符，保留原版。");
         var ver = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
         return new ReplacementState(folder, files, ver);
@@ -380,8 +396,9 @@ public sealed class ThemeActions
         Guard();
         bool hasFiles = files is { Count: > 0 };
         bool hasKeys = keys is { Count: > 0 };
-        if (action is not ("install" or "remove" or "backup") || (hasFiles && (hasKeys || action != "install")))
+        if (action is not ("install" or "remove" or "backup" or "update") || (hasFiles && (hasKeys || action != "install")))
             throw new ArgumentException("无效的主题操作。");
+        if (action == "update") SwitchGate.Check(_lib);
 
         _action = action;
         _wind = _lib.Wind;
@@ -397,7 +414,7 @@ public sealed class ThemeActions
             _folder = Path.Combine(_lib.Profile, "Backups", "Uninstalled", DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff"));
         }
 
-        var (rows, current) = _wind.Listing();
+        var (rows, current) = action == "update" ? (_lib.Items,_lib.Current ?? "") : _wind.Listing();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var entries = new List<Dictionary<string, object?>>();
         var skipped = new List<Dictionary<string, object?>>();
@@ -429,7 +446,16 @@ public sealed class ThemeActions
                 if (!seen.Add(key)) throw new InvalidOperationException("已选择同名主题。");
 
                 ReplacementState? previous = null;
-                if (hasFiles && rows.TryGetValue(key, out var existingRow))
+                MarketCatalog.Entry? market = null;
+                if (action == "update")
+                {
+                    market = _lib.Market.Find(item!) ?? throw new InvalidOperationException("没有匹配的市场主题。");
+                    previous = GetReplacementState(_wind,key,market.Name);
+                    if (previous.Version != version || !MarketCatalog.Newer(market.Version,previous.Version))
+                        throw new InvalidOperationException("本地版本已变化或无需更新，请刷新主题库。");
+                    version = market.Version;
+                }
+                else if (hasFiles && rows.TryGetValue(key, out var existingRow))
                 {
                     if (existingRow["builtin"] is true) throw new InvalidOperationException("内置主题不能覆盖。");
                     previous = GetReplacementState(_wind, key);
@@ -445,7 +471,7 @@ public sealed class ThemeActions
                 byte[]? stamp = null;
                 if (source != null)
                     stamp = PathUtil.Sha256File(File.Exists(source) ? source : Path.Combine(source, "theme.toml"));
-                _jobs[token] = new Job(key, source, stamp, previous);
+                _jobs[token] = new Job(key, source, stamp, previous, market);
 
                 var origin = source != null ? (Directory.Exists(source) ? "工程临时制包" : Path.GetFileName(source)) : "";
                 var entry = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -455,6 +481,12 @@ public sealed class ThemeActions
                     ["version"] = version,
                     ["origin"] = origin
                 };
+                if (market != null)
+                {
+                    entry["market"]=true;
+                    entry["bytes"]=market.Bytes;
+                    entry["origin"]=market.Name == key ? "" : market.Name;
+                }
                 if (previous != null)
                 {
                     _folder ??= Path.Combine(_lib.Profile, "Backups", "Overwritten", DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff"));
@@ -489,6 +521,25 @@ public sealed class ThemeActions
             throw new InvalidOperationException("请重新确认主题清单。");
         _jobs.Remove(token);
         Guard();
+        if (job.Market is { } market)
+        {
+            if (!overwrite || job.Previous == null) throw new InvalidOperationException("未确认更新，已保留原版。");
+            SwitchGate.Check(_lib);
+            if (!_lib.Items.TryGetValue(job.Key,out var item) || _lib.Market.Find(item) != market ||
+                !GetReplacementState(_wind!,job.Key,market.Name).Matches(job.Previous))
+                throw new InvalidOperationException("主题或市场目录已变化，请重新确认。");
+            return Downloader.Install(market,pkg =>
+            {
+                var preview = Json.AsDict(_wind!.Exchange("theme.previewPackage",new() { ["path"]=pkg }));
+                if (Json.GetString(preview,"display_name") != market.Name || Json.GetString(preview,"version") != market.Version)
+                    throw new InvalidOperationException("清风未确认目标主题和版本，未安装。");
+                return SwitchGate.Enter(() =>
+                {
+                    SwitchGate.Check(_lib);
+                    return Replace(job.Key,pkg,job.Previous,market);
+                });
+            });
+        }
         var (rows, current) = _wind!.Listing();
         if (job.Previous != null)
         {
@@ -558,23 +609,35 @@ public sealed class ThemeActions
         return backup;
     }
 
-    private string Replace(string key, string pkgPath, ReplacementState previous)
+    private string Replace(string key, string pkgPath, ReplacementState previous, MarketCatalog.Entry? market = null)
     {
+        if (market!=null && !PathUtil.IsDirectPath(_folder!)) throw new InvalidOperationException("备份目录无效，已取消覆盖。");
         Directory.CreateDirectory(_folder!);
-        var backup = ExportOne(_wind!, key, _folder!, removal: true);
-        if (PackageMeta(backup).Name != key)
+        var backup = ExportOne(_wind!, key, _folder!, removal: true, market: market!=null);
+        if (PackageMeta(backup).Name != (market?.Name ?? key))
             throw new InvalidOperationException("备份的主题 ID 不匹配，已取消覆盖。");
         var info = _wind!.InstalledInfo(key);
         if (info == null || Json.GetBool(info, "builtin") != false)
             throw new InvalidOperationException("未能确认原版，已取消覆盖。");
         VerifyInstalled(info, backup);
         Guard();
-        if (!GetReplacementState(_wind, key).Matches(previous))
+        if (!GetReplacementState(_wind, key,market?.Name).Matches(previous))
             throw new InvalidOperationException("安装内容已变化，已取消覆盖。");
         try
         {
-            _wind.Cli("theme", "import", pkgPath, "--id", key, "--force");
-            var after = GetReplacementState(_wind, key);
+            if (market == null) _wind.Cli("theme", "import", pkgPath, "--id", key, "--force");
+            else
+            {
+                var result = Json.AsDict(_wind.Exchange("theme.importPackage",new() {
+                    ["path"]=pkgPath, ["slug"]=key, ["force"]=true,
+                    ["origin"]=new { kind="market", market_id=market.Id, version=market.Version }
+                }));
+                if (Json.GetBool(result,"ok")!=true || Json.GetString(result,"slug")!=key)
+                    throw new InvalidOperationException("清风未确认更新。");
+            }
+            var after = GetReplacementState(_wind, key,market?.Name);
+            if (market != null && after.Version != market.Version)
+                throw new InvalidOperationException("安装后的版本号与目标版本不符。");
             using var zip = ZipFile.OpenRead(pkgPath);
             var expected = zip.Entries
                 .Where(e => e.FullName == "theme.toml" || (e.FullName.StartsWith("assets/", StringComparison.Ordinal) && !e.FullName.EndsWith("/", StringComparison.Ordinal)))
@@ -593,6 +656,6 @@ public sealed class ThemeActions
         {
             throw new InvalidOperationException($"未能确认覆盖结果。{ex.Message} 原版备份在 {backup}", ex);
         }
-        return "已覆盖，原版备份在 " + backup;
+        return market != null ? $"已更新至 v{market.Version}" : "已覆盖，原版备份在 " + backup;
     }
 }

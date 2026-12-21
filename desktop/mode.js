@@ -2,18 +2,37 @@
 const big=$('#stageView');
 const countOptions=quantity.innerHTML;
 let lastDefault;
+// 同一缕风，工作台用笔尖起笔。侧栏与设置里的模式选择共用图形。
+function workspaceMark(studio){
+  const wind='<path d="M1 16C9 4 23 21 27 11C28.4 6.8 23.1 5.7 22.6 9.8C20.2 5.2 27.1 2.2 29.5 6.8C32.7 13.1 26 19.1 17.8 16.6C10.1 14.1 7.6 12.4 1 16Z"/>'+
+    '<path d="M1 22.4C7.8 10.6 20 25.4 27.7 18C22 30.9 9 16.3 1 22.4Z"/>'+
+    '<path class="windTail" d="M2.5 28C8.2 18.1 16 30 22 25.4C17.8 34 8.9 23.4 2.5 28Z"/>';
+  const nib='<path fill-rule="evenodd" d="M4 21.8L8.1 9.1 16 7.1 24.9 16 22.9 23.9 10.4 27 6.1 24.1 13.6 16.6A2.7 2.7 0 1 0 12 15L4 22.9Z"/>'+
+    '<path class="windTail" d="M17.5 5.8L21 2.3Q22.3 1 23.6 2.3L29.7 8.4Q31 9.7 29.7 11L26.2 14.5Z"/>'+
+    '<path d="M1 30C8.5 23.5 21 34.6 31 24.2C24.7 36.6 9.9 27.2 1 30Z"/>';
+  return '<svg class="workspaceMark" aria-hidden="true" viewBox="0 0 32 32" fill="currentColor">'+(studio?nib:wind)+'</svg>';
+}
+function syncBrand(studio){
+  const brand=$('.brand'),name=studio?'WTM 工作台':'WTM';
+  const line=studio?'管理主题工程、素材与版本':'为清风输入法打造的主题画廊与管理工具';
+  if(brand.dataset.studio===String(studio))return;
+  brand.dataset.studio=String(studio);
+  brand.querySelector('svg')?.remove();
+  brand.insertAdjacentHTML('afterbegin',workspaceMark(studio));
+  brand.querySelector('small').textContent=line;
+  brand.title=name+'\n'+line;
+  brand.setAttribute('aria-label',name+'，'+line);
+}
 function syncMode(s){
   creator=s.creator;
   document.body.classList.toggle('reader',!creator);
-  $('#brandMode').textContent=creator?'制作模式':'浏览模式';
-  $('.brand').title='{{WTM_NAME}} · {{WTM_EN}} ({{WTM_SHORT}}) · {{WTM_VERSION}}';
+  syncBrand(creator);
   initSidebar(s.sidebar,s.paneWidth);
   if(settingsPane.hidden)applyUiTheme(s.uiTheme);
-  styleText(document.documentElement,s.font);
+  styleText(document.documentElement,s.font,s.uiAxes,s.uiRenderName);
   $('#stage').hidden=!creator;
   $('#worksPanel').hidden=!creator||!hasLocal(s);
   if(!creator){
-    if(['mine','local','shelf'].includes(scope))scope='all';
     stage.value='all';
     contrast=false;
   }
@@ -47,6 +66,8 @@ function stepTheme(direction){
 // 只采样原生预览的色相，避免修改候选窗的实际颜色或将图片另存到磁盘。
 const stageImage=$('#large img');
 stageImage.onload=()=>{
+  // 小尺寸提示和工具栏在大屏上限制放大倍数，纯图模式仍可铺满。
+  stageImage.style.setProperty('--window-width',stageImage.naturalWidth*1.5+'px');
   if(!big.open||!stageImage.src.startsWith('data:image/'))return;
   const canvas=document.createElement('canvas');
   canvas.width=64;canvas.height=32;
@@ -72,8 +93,9 @@ function renderStage(){
   updateSteps();
   big.classList.toggle('night',style==='dark');
   big.classList.toggle('artwork',local);
+  big.classList.toggle('auxiliary',stageWindow>=0);
   $('#stageTitle').textContent=$('#stageTitle').title=titleOf(t);
-  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程图片':!data.current?'离线预览':''].filter(Boolean).join('  ·  ');
+  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',windowNames[stageWindow]].filter(Boolean).join('  ·  ');
   $('#stageDesc').textContent=t.description;
   $('#stageTags').innerHTML=t.tags.map(tag=>'<span>'+esc(tag)+'</span>').join('');
   $('#stageInfo').hidden=!t.description&&!t.tags.length;$('#stageInfo').scrollTop=0;
@@ -81,11 +103,17 @@ function renderStage(){
   $('#stageLike').title=fav(t)?'取消收藏':'收藏';
   for(const b of $$('[data-stage-layout]'))b.setAttribute('aria-pressed',b.dataset.stageLayout===layout);
   for(const b of $$('[data-stage-style]'))b.setAttribute('aria-pressed',b.dataset.stageStyle===style);
-  $('.stageControls').hidden=local||!data.current;
+  $('.stageControls').hidden=(local||!data.current)&&!data.settings.windows;
+  $('[data-stage-layout=expanded]').hidden=!data.settings.windows;
+  $('[data-stage-layout]').parentElement.hidden=stageWindow>=0;
+  $('#stageWindows').hidden=stageWindow<0;
+  $('#stageQuantity').hidden=stageWindow>=0;
+  for(const b of $$('#stageWindows button'))b.setAttribute('aria-pressed',Number(b.dataset.window)===stageWindow);
   $('#stageQuantity').value=quantity.value;
   const panel=$('#large');
   panel.className='preview '+style;
-  if(local){
+  if(stageWindow>=0){stageAuxImage();return;}
+  if(local&&!data.settings.windows){
     if(view==='names')clearPaneFrames();
     stageImage.removeAttribute('src');
     big.style.removeProperty('--hue');
@@ -107,6 +135,7 @@ function openStage(){
 }
 $('#stageQuantity').innerHTML=countOptions;
 function redrawStage(){
+  if(stageWindow>=0){drawAux(byId.get(selected),true);return;}
   if(view==='names')drawNative(byId.get(selected),true);else drawPane(true);
   renderStage();
 }
@@ -139,6 +168,7 @@ big.onkeydown=e=>{
 };
 big.onclose=()=>{
   ++stageRevision;
+  stageWindow=-1;
   setStageFocus(false);
   big.style.removeProperty('--hue');
   stageImage.removeAttribute('src');
@@ -147,7 +177,7 @@ big.onclose=()=>{
 };
 big.onclick=e=>{if(e.target===big)big.close();};
 function previewState(){
-  if(!room.hidden||roomPending||metaDrafts.size||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return null;
+  if(!room.hidden||roomPending||metaDrafts.size||reading.active||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return null;
   if(!initialized||busy||modal.open||big.open||!settingsPane.hidden||!albumView.hidden||navDrag||groupDrag||$('#groupDraft'))return null;
   return {selected,scope,paneOpen,layout,style,sort:sort.value,stage:stage.value,quantity:quantity.value,
           tags:[...tags],q:q.value,scroll:$('#scroll').scrollTop,right:$('#paneBody').scrollTop};

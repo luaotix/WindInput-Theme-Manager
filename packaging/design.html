@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>界面设计基线 · 排版与配色样张</title>
+<style>
+/*design.css*/
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);background-image:var(--window-fill);background-attachment:fixed}
+main{max-width:1040px;padding:clamp(18px,5vw,56px) 24px;margin:auto}
+header,section,footer,nav,label{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:28px}
+h1,h2,p{margin:0}
+h1{font-size:1.65rem;letter-spacing:.03em}
+h2{font-size:var(--type-heading)}
+small,label,footer,output{font-size:max(12px,var(--type-meta));color:var(--muted)}
+small{display:block;letter-spacing:.04em}
+button,select{cursor:pointer;min-height:var(--control-height);padding:4px 14px;border:1px solid var(--line);
+  background:var(--control);border-radius:var(--radius-control);font-size:var(--type-control);font-weight:var(--weight-control)}
+button:hover,select:hover{background:var(--hover)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[aria-pressed=true]{background:var(--selected);font-weight:var(--weight-selected);color:var(--accent)}
+button.primary{color:var(--on-accent);background:var(--accent);border-color:transparent}
+button.primary:hover{background:var(--accent-hover)}
+label{gap:8px}
+#size{width:110px;accent-color:var(--accent)}
+#weightAxis{flex:1 1 310px;min-width:min(100%,285px)}
+output{min-width:3ch;font-variant-numeric:tabular-nums}
+section{padding-bottom:var(--space-4);border-bottom:1px solid var(--divider);gap:var(--space-4)}
+section button{margin-left:auto}
+#status{min-height:1.5em;margin:12px 0 26px}
+.spread{display:grid;grid-template-columns:1fr 1.6fr;gap:var(--gap)}
+aside,article{min-width:0;border-radius:var(--radius-panel)}
+aside{display:grid;gap:10px}
+aside button{padding:16px;text-align:left;background:var(--card);border-radius:var(--radius-panel);box-shadow:var(--shadow-card)}
+aside b{display:block;margin:0 0 6px;font-size:1.08rem;font-weight:var(--weight-name)}
+article{background:var(--detail-fill);border:1px solid var(--detail-border);padding:clamp(20px,4vw,40px)}
+article p{line-height:1.9;margin:14px 0;color:var(--text);text-wrap:balance}
+.sample{font-size:2.8rem;line-height:1.4;color:var(--accent);margin-bottom:24px;letter-spacing:.04em}
+footer{margin-top:24px;gap:8px 20px}
+@media(max-width:720px){.spread{grid-template-columns:1fr}section button{margin-left:0}}
+</style>
+<main>
+  <header><div><small>界面设计基线　/　01</small><h1>排版与配色</h1></div>
+    <nav aria-label="配色"><button data-palette="nord">Nord 浅色</button><button data-palette="nord-dark">Nord 深色</button><button data-palette="green">青绿</button></nav>
+  </header>
+  <section aria-label="排版">
+    <label>字体<select id="family"><option>系统默认</option><option>微软雅黑</option><option>文渊黑体 VF</option><option>Noto Sans SC</option><option>Segoe UI Variable</option></select></label>
+    <label>字号<input id="size" type="range" min="12" max="18" value="14"><output id="px"></output></label>
+    <div id="weightAxis"></div>
+    <button id="reset" class="primary">恢复默认</button>
+  </section>
+  <small id="status" aria-live="polite"></small>
+  <div class="spread">
+    <aside aria-label="选择篇目">
+      <button><b>水边的早晨</b><small>01　随笔 · 五月</small></button>
+      <button><b>一条穿过树林的小路</b><small>02　随笔 · 八月</small></button>
+      <button><b>雪夜归来</b><small>03　随笔 · 十二月</small></button>
+    </aside>
+    <article aria-live="polite"><div class="sample">清 Aa 0123</div><h2></h2><p></p><small></small></article>
+  </div>
+  <footer></footer>
+</main>
+<script>
+/*typography.js*/
+const palettes=/*palettes.json*/;
+const root=document.documentElement, qs=s=>document.querySelector(s);
+const family=qs('#family'),size=qs('#size');
+const themes=document.querySelectorAll('nav button'),items=document.querySelectorAll('aside button');
+function palette(key){
+  for(const [k,v] of Object.entries(palettes[key]))root.style.setProperty('--'+k,v);
+  for(const button of themes)button.setAttribute('aria-pressed',button.dataset.palette===key);
+}
+for(const b of themes)b.onclick=()=>palette(b.dataset.palette);
+const texts=[
+  '天刚亮，湖面上还浮着一层薄雾。渡船离岸的时候，岸边的芦苇一茎接一茎地弯下腰去。',
+  '路从两棵老榆树之间穿过去。阳光落在青石板上，走快几步，鞋尖就能追上一小片树荫。',
+  '雪落得很轻。走到巷子口，才听见从家里传来的声音，有人在厨房里把碗筷一双双摆好。'
+];
+function read(index){
+  items.forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+  qs('h2').textContent=items[index].firstChild.textContent;
+  qs('article p').textContent=texts[index];
+  qs('article small').textContent='Field Notes　/　0'+(index+1)+'　·　'+items[index].lastChild.textContent.split('· ')[1];
+}
+items.forEach((b,i)=>b.onclick=()=>read(i));
+// These presets describe the sample faces only. Applications read the installed font's axes.
+const presets=[[],[],[{tag:'wght',min:100,max:900}],[{tag:'wght',min:100,max:900}],
+  [{tag:'wght',min:300,max:700},{tag:'opsz',min:5,max:36}]];
+let revision=0,weight=400;
+async function render(){
+  const id=++revision,i=family.selectedIndex,axes=presets[i],axis=axes[0];
+  const font={ui:i?family.value:'',size:+size.value,axes:axis?{wght:weight}:{}};
+  const name=['','Microsoft YaHei','WenYuan Sans SC VF'][i];
+  const type=UiType.apply(root,UiType.resolve(font,axes,name));
+  qs('#px').textContent=size.value+' px';
+  const loaded=await type.ready;
+  if(id!==revision)return;
+  qs('#status').textContent=axis?loaded?.status==='loaded'?
+    (i===4?'光学尺寸随字号变化，中文由系统字体补齐。':'连续字重已启用，拖动滑块可比较标题与正文。'):
+    '未能加载本机可变字体，已使用备用字形。':'使用系统提供的字形，字号、留白和选中底色共同区分层次。';
+  const labels={body:'正文',control:'控件',selected:'选中',name:'名称',heading:'标题'};
+  qs('footer').replaceChildren(...Object.entries(labels).map(([key,text])=>{
+    const span=document.createElement('span');span.style.fontWeight='var(--weight-'+key+')';
+    span.textContent=text+' '+Math.round(type.weights[key]);return span;
+  }));
+}
+family.onchange=()=>{
+  weight=400;
+  const axis=presets[family.selectedIndex][0];
+  const {range,field}=UiType.slider(qs('#weightAxis'),{name:'正文字重',tag:'wght',
+    min:axis?.min??100,max:axis?.max??900,value:weight},n=>{weight=n;render()});
+  range.disabled=field.disabled=!axis;
+  render();
+};
+size.oninput=render;
+qs('#reset').onclick=()=>{palette('nord');family.selectedIndex=0;size.value=14;family.onchange();read(0)};
+qs('#reset').click();
+</script>
+</html>
