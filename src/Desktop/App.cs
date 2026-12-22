@@ -32,7 +32,7 @@ static class WtmInfo
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
     public const string Release = "0.9.0";
-#if WTM_PREVIEW || (UITEST && !WTM_GALLERY)
+#if WTM_PREVIEW
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
 #else
@@ -73,14 +73,10 @@ static class Program
         {
             Manager Open(bool write)
             {
-#if UITEST
-                return MainWindow.TestCommandManager();
-#else
                 MainWindow.DetectWind();
                 var (profile,existing) = MachineConfig.CurrentLocation;
                 return new Manager(profile,existing,new WindClient(),headless:true,
                     programFile:Application.ExecutablePath, readOnlyProfile:!write);
-#endif
             }
             using var input = new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false);
             using var output = new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false));
@@ -94,12 +90,8 @@ static class Program
             string? noticeTheme = null;
             try
             {
-#if UITEST
-                using var manager = MainWindow.TestCommandManager();
-#else
                 MainWindow.DetectWind();
                 using var manager = new Manager(MachineConfig.CurrentLocation.Profile, true, new WindClient(), headless:true);
-#endif
                 manager.Plans.ExecutePhrase(args[1], text => {
                     notice = text;
                     try { noticeTheme = manager.GetPref("uiTheme") as string; }
@@ -118,9 +110,6 @@ static class Program
                         SetProcessDpiAwarenessContext(new IntPtr(-4));
                         Application.EnableVisualStyles();
                         using var tip = new PlanNotice(notice, noticeTheme);
-#if UITEST
-                        MainWindow.HideTestNotice(tip);
-#endif
                         using var loop = new ApplicationContext();
                         tip.FormClosed += (_, _) => loop.ExitThread();
                         tip.ShowNotice();
@@ -134,9 +123,6 @@ static class Program
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-#if UITEST
-        string key = @"Local\WTM-UiTest";
-#else
         string key;
         try { key = WtmData.WindowKey(MachineConfig.CurrentLocation.Profile); }
         catch (Exception ex)
@@ -144,17 +130,12 @@ static class Program
             MessageBox.Show(ex.GetBaseException().Message, WtmInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
-#endif
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, key + ".Activate");
         using var gate = new Mutex(true, key, out bool first);
         if (!first)
         {
-#if UITEST
-            return 2;
-#else
             activate.Set();
             return 0;
-#endif
         }
         using var window = new MainWindow();
         RegisteredWaitHandle? listener = null;
@@ -251,12 +232,8 @@ sealed partial class MainWindow : Form
             if (!File.Exists(path)) throw new IOException("图片已移除，请刷新。");
             var data = new DataObject();
             data.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
-#if UITEST
-            CheckPhotoDrop(data);
-#else
             if (GetAsyncKeyState(0x01) < 0)
                 DoDragDrop(data, DragDropEffects.Copy);
-#endif
             PostJson(new { id, data = true });
         }
         catch (Exception ex)
@@ -522,12 +499,8 @@ sealed partial class MainWindow : Form
             try
             {
                 DetectWind();
-#if UITEST
-                _manager = CreateUiTestManager();
-#else
                 var (profile, existing) = MachineConfig.CurrentLocation;
                 _manager = new Manager(profile, existing, new WindClient(), programFile: Application.ExecutablePath);
-#endif
                 foreach (var (id, op, args, shutdown) in _queue.GetConsumingEnumerable())
                 {
                     if (closing) break;
@@ -544,11 +517,7 @@ sealed partial class MainWindow : Form
                                 MarketCatalog? catalog = null;
                                 try
                                 {
-#if UITEST
-                                    catalog = TestMarket();
-#else
                                     catalog = MarketCatalog.Fetch();
-#endif
                                 }
                                 catch (Exception ex) { TraceRequestError(ex); }
                                 RunUi(() =>
@@ -689,9 +658,6 @@ sealed partial class MainWindow : Form
                 try { _manager?.Dispose(); }
                 catch (Exception ex) { Trace.WriteLine(ex); }
                 _queue.Dispose();
-#if UITEST
-                CleanupUiTestDir();
-#endif
             }
         })
         {
@@ -767,10 +733,6 @@ sealed partial class MainWindow : Form
         if (failure != null)
         {
             Enabled = true;
-#if UITEST
-            TestFailure(failure);
-            return;
-#else
             if (MessageBox.Show(this,
                     $"未能确认试打恢复结果。\n{failure}\n\n仍然退出？下次启动会保留未完成的试打记录。",
                     CaptionText, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
@@ -779,7 +741,6 @@ sealed partial class MainWindow : Form
                 _shutdown = null;
                 return;
             }
-#endif
         }
         allowClose = true;
         BeginInvoke((Action)Close);
@@ -798,12 +759,8 @@ sealed partial class MainWindow : Form
         if (closing) return;
         Opacity = 1;
         allowClose = true;
-#if UITEST
-        TestFailure(text);
-#else
         MessageBox.Show(this, text, CaptionText, MessageBoxButtons.OK, MessageBoxIcon.Error);
         Close();
-#endif
     }
 
     private string ReadAsset(string file) =>
@@ -906,10 +863,6 @@ sealed partial class MainWindow : Form
             var browser = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 WtmInfo.ShortName, WtmInfo.Channel, "WebView2");
-#if UITEST
-            string dummyCmd = "";
-            ConfigureTest(ref dummyCmd, ref browser);
-#endif
             StartBackend();
             // 仅注册到此 WebView2 环境。使用专用地址避免浏览器对虚拟 HTTPS 站点预连接。
             var local = new CoreWebView2CustomSchemeRegistration(new Uri(PageUrl).Scheme)
@@ -968,22 +921,15 @@ sealed partial class MainWindow : Form
                         using (var g = CreateGraphics()) ratio = g.DpiX / 96.0;
                     if (WindowState == FormWindowState.Normal) FitWindow(ratio);
                     _fitted = true;
-#if UITEST
-                    Location = new Point(-10000, -10000);
-                    ready = true;
-                    Reveal();
-                    RunTest(ratio);
-#else
                     Reveal();
                     await Task.Delay(1800);
                     ready = true;
                     Reveal();
-#endif
                 }
                 catch (Exception ex) { if (!closing) ReportError("界面初始化失败。\n" + ex.Message); }
             };
             RefreshUI("{}");
-#if WTM_PREVIEW || UITEST
+#if WTM_PREVIEW
             _watch.Tick += CheckFiles;
             _watch.Start();
 #endif
@@ -1003,14 +949,6 @@ sealed partial class MainWindow : Form
             var op = Json.GetString(req, "op") ?? "";
             var args = req.TryGetValue("args", out var ao) ? (Json.AsDict(ao) ?? new()) : new();
 
-#if UITEST
-            if (op is "editor" or "market" || (op == "aboutLink" && Json.GetString(args, "key") != "data"))
-            {
-                _testLinks.Add(op == "aboutLink" ? Json.GetString(args, "key") ?? "" : op);
-                PostJson(new { id, data = true });
-                return;
-            }
-#endif
             if (op == "captionMask") { SetCaptionMask(Json.GetLong(args,"dpi"), Json.GetString(args,"mask")); return; }
             if (op == "captionSettings")
             {

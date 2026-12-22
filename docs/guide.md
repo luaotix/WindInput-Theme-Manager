@@ -505,71 +505,21 @@ $draft | & $exe --ai preview --draws 10 | ConvertFrom-Json
 
 ## 构建和开发
 
-每次更新先参阅 [WTM 产品设计规范](产品设计规范.md) 和 [开发约定](../AGENTS.md)。
+在 Windows x64 上安装 .NET 10 SDK，下载 [Microsoft.Web.WebView2 1.0.2210.55](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2210.55) 的 NuGet 包，将包内文件解压到仓库根目录下的 `sdk/`，保留 `lib/net45/` 和 `runtimes/win-x64/native/` 的目录结构。构建脚本会校验所需的三个 WebView2 文件。首次构建还会通过 NuGet 还原项目依赖。
 
-### C#（.NET Framework 4.8）架构（`refactor/csharp-net48` 分支）
-
-构建需要 Windows x64、**.NET 10 SDK**（仅开发机编译用，不随发行包分发）与固定版本的 Microsoft.Web.WebView2 SDK `1.0.2210.55` 运行文件。用户端只需 Windows 自带的 .NET Framework 4.8 与 WebView2 Runtime，**无需安装 Python**。
+在仓库根目录打开 PowerShell，运行以下命令即可构建正式版并启动。
 
 ~~~powershell
-# 日常开发只更新并使用这个固定入口
-./build.ps1 -Preview
-& '.\src\Desktop\bin\Release\net48\清风输入法主题管理器 Preview.exe'
+./build.ps1
+& '.\src\Desktop\bin\Release\net48\清风输入法主题管理器.exe'
 ~~~
 
-日常体验和关联短语始终使用上面的预览程序。只改界面时，将仓库 `desktop/` 中改动的资源同步到 `net48/desktop/`，预览版会检测文件变化并刷新。修改 C# 或依赖时，先正常退出旧窗口，重新编译后从同一位置打开。只有明确要求打包、发行验收或正式发布时才更新 `dist/`，发行验收使用完整解压包。
+如需生成可分发的 Windows x64 压缩包，运行 `./packaging/pack.ps1`。脚本会构建正式版，核对[第三方许可](../LICENSES/)和压缩包内的文件，并将 ZIP 和 SHA-256 校验文件写入 `dist/`。分发时请保留 [NOTICE.md](../NOTICE.md) 和许可文件。
 
-自动化测试在独立的临时工作副本和 PowerShell 窗口中进行，避免测试构建与开发预览共用输出文件。
-
-~~~powershell
-$env:WTM_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) ("wtm-test-" + [guid]::NewGuid().ToString('N'))
-./build.ps1 -Preview -Test
-
-# 编译新版窗口自动化测试（接入 tests/UiTest.cs + 只读模拟宿主 UiTestHost.cs）
-./build.ps1 -UiTest
-& '.\src\Desktop\bin\Release\net48\ManagerUITest.exe'
-~~~
-
-正式版构建用 `./build.ps1`，正式发行打包用 `./packaging/pack.ps1 -Channel Stable -StrictLicenses`。
-
-`build.ps1` 会按 SHA-256 校验 WebView2 SDK `1.0.2210.55` 的 3 个运行文件。窗口测试使用独立数据目录，成功返回 0，失败返回 1，已有测试实例运行时返回 2。测试结果保存在测试程序旁的 `checks/ui-result.txt`。
-
-预览包使用 `./packaging/pack.ps1 -Channel Preview`，包名默认读取编译后的程序版本。所有渠道都会校验 [LICENSES](../LICENSES/) 中的第三方原文，缺失或内容变化时中止，旧命令中的 `-StrictLicenses` 仍可使用。打包脚本逐项比对 ZIP 内容与源文件的 SHA-256，再替换 ZIP 和校验文件。升级依赖时请同步核对 [NOTICE.md](../NOTICE.md)、运行文件清单与原文哈希。
-
-本地开发与测试构建检测到项目的 `tools/isolated_theme_test.py` 时，会复制 `sample_windows.py`、记录本机工具路径并编译透明图层合成器。隔离采集依赖 Python 3.11 以上版本和本机清风测试环境，复用 `src/Core/ExternalPreview.cs`。窗口测试使用 `WTM_TEST_WINDOWS=1`，同时开启 `WTM_TEST_FIXTURE=1` 可检查未安装工程。正式发行包不携带这套本机工具。
-
-在独立 PowerShell 窗口中设置 `$env:WTM_TEST_FOLDERS='1'` 后运行 `ManagerUITest.exe`，可单独验证三级分组、右键菜单、图标、短语范围与批量入组。单独设置 `$env:WTM_TEST_STORAGE='1'` 可用临时生成的备份验证保留数量、取消与确认清理。窗口测试要求清风在线，使用只读模拟宿主和临时偏好目录，结果与截图位于 `checks`。完成后按[每轮开发收尾](../AGENTS.md#每轮开发收尾)清理隔离副本与测试缓存。
-
-设置 `$env:WTM_TEST_PHRASES='1'` 可单独测试主题短语的调宽、新增、多选、表达式展示、搜索、改码、停用、排序和删除确认。窗口测试只在内存中增删改短语。
-
-设置 `$env:WTM_TEST_ROOM='1'` 可在窗口测试中验证稿纸默认背景和浅色界面的偏好记忆，并模拟切换编码、切出切回、断连与恢复，核对稿纸选区、筛选和日用设置。试打参数只在模拟清风中写入。
-
-设置 `$env:WTM_TEST_ABOUT='1'` 可检查「关于」在两套配色、不同窗口尺寸和字号下的布局，验证目录选择、草稿保留、项目链接和版本提示。文件夹入口与网站跳转由测试拦截。可同时设置 `$env:WTM_TEST_STORAGE='1'` 为截图填充模拟备份。
-
-设置 `$env:WTM_TEST_MARKET='1'` 可在独立构建目录验证主题更新。测试使用模拟清风和市场目录，覆盖主动检查、筛选、断网保留结果、窄窗口、取消、批量更新、损坏文件跳过、单款重试和备份回读，无需联网或启动日用清风。
-
-同时设置 `$env:WTM_TEST_OFFLINE='1'` 和 `$env:WTM_TEST_FIXTURE='1'`，在独立构建目录验证启动、空闲、主题浏览、图片库、试打和联网按钮。测试模拟更新结果和网站跳转。需要核对 WebView2 后台连接时，给本次测试进程添加 `--log-net-log` 参数，退出后检查域名解析、TCP、UDP 和发送事件。只在隔离目录记录，验收后清除原始日志。
-
-设置 `$env:WTM_TEST_EDGES='1'` 可单独测试空范围重装、完整一轮与下一轮概率、草稿保存后跳转以及隐藏命令的退出和提示。此项通过测试宿主的独立子进程和临时库模拟关联短语，不会切换日用清风主题。
-
-以下开关每次只设一个，值均为 1。测试宿主和对应的命令子进程共用本轮独立的切换锁和试打标识。
-
-| 窗口测试开关 | 验证内容 |
-| --- | --- |
-| `WTM_TEST_RECHECK` | 已执行的周期规则失效后查看覆盖图、编辑并修复，字体别名回显、退出时保护设置草稿和探测程序路径 |
-| `WTM_TEST_CONFIG` | 使用模拟清风与临时工程检查只读和编辑、查找、高亮、字体与文案联动、冲突保护、长文件及窄栏布局 |
-| `WTM_TEST_READCLOSE` | 方案页的只读刷新尚未返回时，无草稿可以一次关闭 |
-| `WTM_TEST_WRITECLOSE` | 保存短语时关闭窗口，模拟失败后保留草稿，模拟成功后接续退出 |
-| `WTM_TEST_PLANS` | 方案和关联短语的增删改、随机权重去重、条件与试算 |
-
-### Legacy（0.6.0 Python 回退基线）
-
-根目录旧版 `*.py`、旧 `desktop/App.cs`、`packaging/Launcher.cs` 与 `packaging/pack.py` 在实窗验收期间暂留作回退对照，可用 `./build.ps1 -Legacy` 编译。正式版 0.6.0 发行包重建需 PowerShell 7、Python 3.14.11 嵌入包和 WebView2 SDK `1.0.2210.55`。
+预览版支持自动刷新界面资源。使用 `./build.ps1 -Preview` 编译，或运行 `./packaging/pack.ps1 -Channel Preview` 打包。需要独立数据目录时，可在启动前将 `WTM_DATA_DIR` 设为新目录的绝对路径。该设置只隔离 WTM 的资料，切换主题等操作仍会作用于当前运行的清风输入法。
 
 ## 数据隔离
 
 WTM 默认离线。启动、浏览主题、试打、打开图片库和进入「关于」都无需联网。设置、使用记录与所选路径留在本机。在主题库主动检查主题更新时，WTM 向清风主题市场请求公开目录，在本机比对，不上传安装清单。确认更新后才会请求所选条目的详情并下载主题文件。在「设置 → 关于」主动检查软件更新时，WTM 向 GitHub 请求公开的正式版信息。点击主题市场、官方编辑器、软件下载或项目链接时，WTM 将固定站点地址交给默认浏览器。
 
 界面和图片使用 WTM 窗口内部的 `wtm-local://app` 地址，只读取程序提供的页面和本次登记的图片。WTM 限制自己的 WebView2 后台联网并关闭自动上报崩溃转储，保留系统安全设置。WebView2 的网络服务进程仍可能存在。运行时升级后应复测后台行为，其他软件及 Windows 组件的联网由各自管理。
-
-源码仓库按允许清单跟踪文件。请从 Git 导出源码，不要直接分享整个运行目录。个人配置、安装路径、主题、素材、截图、数据库及测试输出均不应提交。

@@ -2,9 +2,6 @@
 param(
     [string]$SdkRoot = "$PSScriptRoot/sdk",
     [switch]$Preview,
-    [switch]$Test,
-    [switch]$UiTest,
-    [switch]$Legacy,
     [switch]$NoRestore
 )
 $ErrorActionPreference = 'Stop'
@@ -29,41 +26,11 @@ try {
         if ((Get-FileHash -LiteralPath $name).Hash -ne $files[$name]) { throw "Unexpected library $name" }
     }
 
-    if ($Legacy) {
-        $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-        if (!(Test-Path 'desktop\SceneEncoder.exe') -or
-            (Get-Item 'desktop\SceneEncoder.cs').LastWriteTime -gt (Get-Item 'desktop\SceneEncoder.exe').LastWriteTime) {
-            & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /r:System.Drawing.dll /r:System.Xaml.dll /r:WPF\WindowsBase.dll /r:WPF\PresentationCore.dll /out:desktop\SceneEncoder.exe desktop\SceneEncoder.cs
-            if ($LASTEXITCODE) { throw 'Preview encoder compilation failed' }
-        }
-        $options = @(
-            '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
-            '/r:Microsoft.Web.WebView2.Core.dll', '/r:Microsoft.Web.WebView2.WinForms.dll',
-            '/r:System.Web.Extensions.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll'
-        )
-        if (Test-Path -LiteralPath 'desktop\app.ico') { $options += '/win32icon:desktop\app.ico' }
-        if ($UiTest) { $options += @('/define:UITEST', '/out:ManagerUITest.exe', 'tests\UiTest.cs') }
-        elseif ($Preview) { $options += @('/define:WTM_PREVIEW', '/out:清风输入法主题管理器 Preview.exe') }
-        else { $options += '/out:清风主题管理器.exe' }
-        & $compiler @options 'desktop\App.cs'
-        if ($LASTEXITCODE) { throw 'Legacy desktop compilation failed' }
-        return
-    }
-
-    $channel = if ($UiTest) { 'UiTest' } elseif ($Preview) { 'Preview' } else { 'Stable' }
+    $channel = if ($Preview) { 'Preview' } else { 'Stable' }
     $buildArgs = @('build', 'src\Desktop\Wtm.Desktop.csproj', '-c', 'Release', "-p:WtmChannel=$channel")
     if ($NoRestore) { $buildArgs += '--no-restore' }
     & dotnet @buildArgs
     if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
-
-    if ($Test) {
-        $testArgs = @('build', 'tests\Wtm.Tests.csproj', '-c', 'Release')
-        if ($NoRestore) { $testArgs += '--no-restore' }
-        & dotnet @testArgs
-        if ($LASTEXITCODE) { throw 'Test compilation failed' }
-        & 'tests\bin\Release\net48\Wtm.Tests.exe'
-        if ($LASTEXITCODE) { throw 'Tests failed' }
-    }
 } finally {
     Pop-Location
 }

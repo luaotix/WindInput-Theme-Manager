@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>Wtm.Desktop</RootNamespace>
-    <AssemblyName>WTM</AssemblyName>
+    <WtmChannel Condition="'$(WtmChannel)' == ''">Stable</WtmChannel>
     <ApplicationIcon>..\..\desktop\app.ico</ApplicationIcon>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
@@ -23,24 +23,6 @@
 
   <PropertyGroup Condition="'$(WtmChannel)' == 'Stable'">
     <AssemblyName>清风输入法主题管理器</AssemblyName>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(WtmChannel)' == 'UiTest'">
-    <DefineConstants>$(DefineConstants);UITEST;NATIVE_PHRASES</DefineConstants>
-    <AssemblyName>ManagerUITest</AssemblyName>
-    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8604;CS8618</NoWarn>
-  </PropertyGroup>
-
-  <ItemGroup Condition="'$(WtmChannel)' == 'UiTest'">
-    <Compile Include="..\..\packaging\GalleryCapture.cs" Condition="'$(WtmGallery)' == 'true'" />
-    <Compile Include="..\..\tests\UiTest.cs" Link="UiTest.cs" />
-    <Compile Include="..\..\tests\PhraseFixture.cs" Link="PhraseFixture.cs" />
-    <Reference Include="System.IO.Compression" />
-    <Reference Include="System.IO.Compression.FileSystem" />
-  </ItemGroup>
-
-  <PropertyGroup Condition="'$(WtmChannel)' == 'UiTest' And '$(WtmGallery)' == 'true'">
-    <DefineConstants>$(DefineConstants);WTM_GALLERY</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -58,8 +40,8 @@
       <Private>true</Private>
     </Reference>
     <Reference Include="System.Drawing" />
-    <Reference Include="WindowsBase" Condition="'$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest'" />
-    <Reference Include="PresentationCore" Condition="'$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest'" />
+    <Reference Include="WindowsBase" Condition="'$(WtmChannel)' == 'Preview'" />
+    <Reference Include="PresentationCore" Condition="'$(WtmChannel)' == 'Preview'" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 
@@ -71,16 +53,6 @@
              Link="desktop\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-
-  <!-- Only local preview and test builds use this checkout's isolated desktop tools. -->
-  <Target Name="LocalWindowSampler" AfterTargets="Build"
-          Condition="('$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest') And Exists('..\..\..\..\tools\isolated_theme_test.py')">
-    <Copy SourceFiles="..\..\sample_windows.py" DestinationFolder="$(TargetDir)" />
-    <WriteLinesToFile File="$(TargetDir)preview-tools.txt" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\..\..\tools'))" />
-    <Csc Sources="..\..\desktop\SceneEncoder.cs" References="@(ReferencePath)" NoStandardLib="true"
-         TargetType="Exe" OutputAssembly="$(TargetDir)desktop\SceneEncoder.exe" Optimize="true" />
-  </Target>
 
   <!-- Flatten x64 native e_sqlite3.dll into output root for clean single-folder distribution -->
   <Target Name="FlattenNativeSqlite" AfterTargets="Build">
