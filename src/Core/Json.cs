@@ -32,6 +32,27 @@ public static class Json
         return ConvertElement(doc.RootElement);
     }
 
+    // CLI drafts are user input. Reject ambiguous duplicate fields at any depth
+    // without changing how the application reads earlier saved settings.
+    internal static Dictionary<string, object?> ReadDraft(string raw)
+    {
+        using var doc = JsonDocument.Parse(raw);
+        static void Check(JsonElement element)
+        {
+            if (element.ValueKind == JsonValueKind.Array)
+                foreach (var child in element.EnumerateArray()) Check(child);
+            if (element.ValueKind != JsonValueKind.Object) return;
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in element.EnumerateObject())
+            {
+                if (!names.Add(field.Name)) throw new ArgumentException("重复字段 " + field.Name);
+                Check(field.Value);
+            }
+        }
+        Check(doc.RootElement);
+        return AsDict(ConvertElement(doc.RootElement)) ?? throw new ArgumentException("stdin 需要一份 JSON 方案对象。");
+    }
+
     public static T Deserialize<T>(string raw) => JsonSerializer.Deserialize<T>(raw)!;
 
     private static object? ConvertElement(JsonElement el) => el.ValueKind switch

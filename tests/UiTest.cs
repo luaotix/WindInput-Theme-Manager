@@ -105,8 +105,29 @@ partial class MainWindow {
             }
         }
         $('#filters').style.width='';root.style.fontSize=old;
+        $('#extraTags [data-tag]').click();
+        $('#toggleTags').click();
+        if(!$('#extraTags').hidden||tags.size!==1||!$('#toggleTags').textContent.includes('已选 1'))
+            throw Error('收起后没有保留标签筛选');
+        setState({...data,favorites:[],settings:{...data.settings,creator:!creator}});
+        choose('fav');choose('all');
+        if(!$('#extraTags').hidden)throw Error('切换模式或经过空范围后标签自动展开');
         setState(tagFixture);resetTravel()");
         await Wait("!rendering&&scope==='all'&&!tags.size");
+#if NATIVE_PHRASES
+        await Script("refresh(true)");
+        await Wait("!busy&&data.settings.tagFiltersExpanded===false&&$('#filters').classList.contains('folded')");
+        await Script("window.beforeTagReload=true");
+        RefreshUI(await web.CoreWebView2.ExecuteScriptAsync("previewState()"));
+        await Wait("!window.beforeTagReload&&initialized&&!busy&&data.settings.tagFiltersExpanded===false");
+        await Script(@"setState({...data,items:data.items.map(t=>({...t,tags:['一','二','三','四','五','六']}))});
+            const toggle=$('#toggleTags');
+            if(!$('#extraTags').hidden||toggle.getAttribute('aria-expanded')!=='false')throw Error('重载后标签自动展开');
+            toggle.click();toggle.click();toggle.click();
+            if($('#extraTags').hidden||toggle.getAttribute('aria-expanded')!=='true')throw Error('标签未展开');
+            refresh(true)");
+        await Wait("!busy&&!rendering&&data.settings.tagFiltersExpanded===true&&!$('#filters').classList.contains('folded')");
+#endif
         await CaptureGroupPanel("scoped-tags","#filters");
     }
     async Task CheckPhotoFiles(){
@@ -248,7 +269,9 @@ partial class MainWindow {
     }
     async Task CheckPhraseHeading(){
         await Wait(@"!$('.pmHeading details')&&$('#pmRows').clientHeight>100&&
-            ['.pmHeading','.pmIdentity h1','.pmLead','.pmExample','.pmTools'].every(s=>{
+            ($('#planNew') ? $('#pmAi svg')&&$('#pmAi code')?.innerText==='--ai'&&!$('.pmIdentity button')&&
+                $('#pmAi').getBoundingClientRect().top>=$('.pmExample').getBoundingClientRect().bottom : !$('#pmAi'))&&
+            ['.pmHeading','.pmIdentity h1','.pmLead','.pmExample','.pmTools',...($('#planNew')?['#pmAi']:[])].every(s=>{
                 const el=$(s),rect=el.getBoundingClientRect();
                 return rect.height>0&&rect.top>=0&&rect.bottom<=$('.pmLayout').getBoundingClientRect().top+1&&
                     el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
@@ -516,6 +539,44 @@ partial class MainWindow {
             ['all','fav','author','series','group'].every(k=>[...el.options].some(o=>o.value===k)))");
         await Script("$('.pmRow').click();$('#pmDiscard').click()");
         await Wait("!busy&&!hasPhraseDraft()&&$('.ruleTarget').value==='mine'");
+    }
+    async Task CheckCombinedPlans(double scale){
+        await Script("resizeSide(180);$('#themePlans').click()");
+        await Wait("!busy&&$('#planForm')&&!modal.open&&$('#planName')");
+        await Script(@"window.setRule=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))};
+            $('#planConditional').click();setRule($('#planName'),'万象时轮');setRule($('.ruleTarget'),'all')");
+        await Wait("!$('#planSave').disabled&&$$('.planTrail span').length===2");
+        await Script("$('#planSave').click()");
+        await Wait("!busy&&$('.pmRow')&&!$('#planRun').disabled");
+        await Script(@"window.innerPlan=$('.pmRow').dataset.id;$('#planNew').click();$('#planConditional').click();
+            setRule($('#planName'),'两套方案轮换');$('#planPick').value='cycle';$('#planPick').dispatchEvent(new Event('change'))");
+        await Wait("$$('.ruleTarget').length===2&&!$('.ruleSpan').offsetWidth&&!$('#ruleAt').offsetWidth");
+        await Script("setRule($('.ruleTarget'),innerPlan);setRule($$('.ruleTarget')[1],'all')");
+        await Wait("!$('#planSave').disabled&&$$('.planTrail span').length===3&&$('#ruleAt').offsetWidth");
+        await Script("$('#planSave').click()");
+        await Wait("!busy&&$$('.pmRow').length===2&&!$('#planRun').disabled&&$('#planPick').value==='cycle'&&$$('.planTrail span').length===3&&$('#toast').hidden");
+        await CheckPhraseHeading();
+        await CaptureRegion("ai-hint","const {x,y,width,height}=$('.pmHeading').getBoundingClientRect();return {x,y,width,height,scale:1/devicePixelRatio}");
+        await CaptureRegion("composition","return {x:0,y:0,width:innerWidth,height:innerHeight,scale:1/devicePixelRatio}");
+        await Script("$('#drawToggle').click()");
+        await Wait("$('#drawBody tbody tr')&&!$('[data-samples]').disabled");
+        await Script("$('[data-samples]').click()");
+        await Wait("$$('.probeOrder span').length===10&&$$('.probeOrder span').every((e,i)=>e.textContent.includes('万象时轮')===(i%2===0))");
+        await Script("$('#drawToggle').click();$('.pmForm').scrollTop=0");
+        ClientSize=new Size((int)(880*scale),(int)(610*scale));
+        await Wait("innerWidth<940&&['#planForm','#pmDetail','#phrasePage','.ruleDestination','.planTrail','.ruleOrder'].every(s=>$(s).scrollWidth<=$(s).clientWidth+1)");
+        await CheckPhraseHeading();
+        await CaptureRegion("composition-small","return {x:0,y:0,width:innerWidth,height:innerHeight,scale:1/devicePixelRatio}");
+        await Wait("!$('#planRun').disabled");
+        await Script("$('#planRun').click()");
+        await Wait("!busy&&!$('#planRun').disabled&&$$('.planTrail span').length===2");
+        await Script("$('#planActivity summary').click()");
+        await Wait("$('#planActivity .logRow.switched')?.innerText.includes('第 3 层')");
+        await Script("$('#planRefs button').click()");
+        await Wait("$('#planName').value==='万象时轮'&&$('#pickNote').textContent.includes('已被引用')&&!$('.ruleTarget optgroup[label=引用组合方案]')");
+        await Script("$('#themePhrases').click()");
+        await Wait("!busy&&$('#pmNew')&&$('#pmLaunch')");
+        await CheckPhraseHeading();
     }
     async Task CheckThemePlans(double scale){
         await Script("resizeSide(180);$('#themePlans').click()");
@@ -796,7 +857,7 @@ partial class MainWindow {
         await Script("$('#coverMap summary').click();$('#coverMap').scrollIntoView({block:'center'})");
         await CaptureRegion("coverage","return {x:0,y:0,width:innerWidth,height:innerHeight,scale:1/devicePixelRatio}");
         await Script("$('#planCancel').click()");
-        await Wait("$$('.pmHeading button').length===2&&$('#pmRefresh')&&$('#planNew')");
+        await Wait("$$('.pmTools button').length===2&&$('#pmAi')&&$('#pmRefresh')&&$('#planNew')");
         await PressKey("Escape",27);
         await Wait("!$('#phrasePage').hidden&&!$('#pmGuard')");
         await Script("$('#nav [data-scope=all]').click()");
@@ -1263,6 +1324,17 @@ partial class MainWindow {
 
 #if UITEST && NATIVE_PHRASES
     async Task CheckCaptionSettings() {
+        using(var signal=new System.Threading.AutoResetEvent(false)){
+            int activations=0;
+            var listener=Program.WatchActivation(signal,this,()=>{if(!InvokeRequired)activations++;});
+            try{
+                for(int i=1;i<=2;i++){
+                    signal.Set();
+                    for(int n=0;n<100&&activations<i;n++)await Task.Delay(20);
+                    if(activations!=i)throw new Exception("Window activation was missed or repeated");
+                }
+            }finally{listener.Unregister(null);}
+        }
         const string fits=@"$('.connection').scrollWidth<=$('.connection').clientWidth&&
             $('.connection').offsetHeight<=39&&$('.connection i').offsetWidth&&$('#collapseNav').offsetWidth>=26&&
             !$('.connection #settings')&&$('#settings').hidden&&$('.connection').title==='清风已连接'&&$('.connection').getAttribute('aria-label')==='清风已连接'";
@@ -1428,6 +1500,260 @@ partial class MainWindow {
         await Script("$('#saveOptions').click()");
         await Wait("settingsPane.hidden&&!busy&&!phrasePage.hidden&&$('#pmSearch').value==='深色'&&$('#phName').value==='深色随机'");
         if(serializer.Serialize(rows)!=before)throw new Exception("Saved a launcher with general settings");
+    }
+    async Task CheckGalleryRequests() {
+        await Wait("!rendering&&!busy&&byId.has('示例·春山')");
+        await Script("""
+            window.galleryProbe='';
+            (async()=>{
+              const t=byId.get('示例·春山'),key=imageKey(t,'horizontal','light');
+              const get=()=>send('preview',{key:t.id,layout:'horizontal',style:'light'});
+              const first=await get();
+              if(!first.startsWith('wtm-local://app/previews/'))throw Error('expected binary URL');
+              cacheThumbnail(key,first);
+              for(let i=0;i<130;i++)await get();
+              if(images.has(key))throw Error('expired image still cached');
+              const stale=new Image();
+              stale.src=first;
+              if(await stale.decode().then(()=>true,()=>false))throw Error('expired URL still usable');
+              const img=new Image();
+              img.src=await imageFor(t,'horizontal','light');
+              await img.decode();
+              if(!img.naturalWidth||img.src===first)throw Error('missing replacement image');
+              window.galleryProbe='ok';
+            })().catch(e=>window.galleryProbe=e.message);
+            """);
+        await Wait("window.galleryProbe");
+        await Script("if(galleryProbe!=='ok')throw Error(galleryProbe)");
+        if(_thumbnails.Count!=128 || _thumbnailBytes>24*Wtm.Core.PreviewCache.MB)throw new Exception("Unbounded gallery images");
+        await Script("""
+            window.responseOrder='';
+            (async()=>{
+              const original=send,saved=data.settings.searchHistory,groupsBefore=data.groups;
+              const history=[];
+              let memberWrites=0,failMember;
+              try{
+                send=(op,...args)=>{
+                  if(op==='searchHistory')return new Promise(resolve=>history.push(resolve));
+                  if(op==='member'){
+                    memberWrites++;
+                    return new Promise((_,reject)=>failMember=()=>reject(Error('测试写入失败')));
+                  }
+                  return original(op,...args);
+                };
+                for(const word of ['春','春山']){
+                  q.value=word;
+                  q.dispatchEvent(new Event('input',{bubbles:true}));
+                  q.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                }
+                if(history.length!==2)throw Error('search submissions');
+                history[1]({themes:['春山']});await Promise.resolve();
+                history[0]({themes:['春']});await Promise.resolve();
+                if(data.settings.searchHistory.themes[0]!=='春山')throw Error('stale history');
+                q.value='';q.dispatchEvent(new Event('input',{bubbles:true}));
+                data.groups=[1,2].map(id=>({id,name:'分组'+id,icon:'default',ancestors:[],members:[]}));
+                groups(byId.get('示例·春山'));
+                const [one,two]=$$('.groupRow input');
+                one.click();two.click();
+                if(!busy||!one.disabled||!two.disabled||!$('#addGroup').disabled||memberWrites!==1)
+                    throw Error('concurrent group edits');
+                failMember();
+                await new Promise(resolve=>setTimeout(resolve,0));
+                if(busy||one.checked||two.checked||one.disabled||two.disabled||$('#addGroup').disabled)
+                    throw Error('group write rollback');
+                window.responseOrder='ok';
+              }finally{
+                send=original;data.groups=groupsBefore;data.settings.searchHistory=saved;
+                if(modal.open)modal.close();
+                $('#toast').hidden=true;
+              }
+            })().catch(e=>window.responseOrder=e.message);
+            """);
+        await Wait("window.responseOrder");
+        await Script("if(responseOrder!=='ok')throw Error(responseOrder)");
+    }
+    async Task CheckConfigEditor(double scale) {
+        const string bounds="const {x,y,width,height}=pane.getBoundingClientRect();return {x,y,width,height,scale:1/devicePixelRatio}";
+        const string ready="reading.active&&!$('#configPane').hidden&&$('#readingPane').getAttribute('aria-busy')==='false'&&$('#cfgInput').value";
+        const string fits="$$('#configPane,.cfgBar,.cfgFind,#cfgForm,#cfgFooter,.cfgRole,.cfgCommon').every(x=>x.scrollWidth<=x.clientWidth+1)";
+        var project=Path.Combine(_testTempDir,"themes","sample","theme.toml");
+        var installed=Path.Combine(_testTempDir,"installed","示例·春山","theme.toml");
+        var initial=File.ReadAllBytes(project);
+        var active=File.ReadAllBytes(installed);
+        await Script("""
+            window.enterConfig=(el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));};
+            window.cfgKey=(el,key,ctrlKey=false,shiftKey=false)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey,shiftKey,bubbles:true,cancelable:true}));
+            window.switchConfig=tab=>document.querySelector('[data-cfg-tab='+tab+']').click();
+            details(byId.get('示例·春山'));$('#openConfig').click()
+            """);
+        await Wait(ready+"&&$('#cfgInput').readOnly&&$('#cfgSave').hidden&&$('#cfgInput').value.includes('1.9')");
+        await Script("$('#readBack').click();$('#settings').click();$('#generalTab').click();$('#creator').click();$('#saveOptions').click()");
+        await Wait("creator&&settingsPane.hidden&&!busy&&byId.get('示例·春山')?.project?.editable");
+        await Script("resizePane(402);enterConfig(q,'春山');details(byId.get('示例·春山'));$('#factsBox').open=true");
+        await Wait("$('#facts').textContent.includes('2026-12-01')&&$('#facts').textContent.includes('TOML 创建时间')&&!$('#toast').offsetHeight");
+        await CaptureRegion("config-entry",bounds);
+        await Script("$('#openConfig').click()");
+        await Wait(ready+"&&!$('#cfgInput').readOnly&&$('#cfgInput').value.includes('2.0.0')&&$$('.cfgSwatch').length===3&&$$('#cfgOutline button.cfgArray').length===2");
+        await Script("""
+            if(window.badConfig||$('#cfgMirror img')||!$('#cfgMirror .tok-comment')||!$('#cfgMirror .cfgRef'))throw Error('invalid tokens');
+            const code=$('#cfgInput'),mirror=$('#cfgMirror');
+            if(Math.abs(code.scrollHeight-mirror.scrollHeight)>3)throw Error('unaligned '+code.scrollHeight+'/'+mirror.scrollHeight);
+            window.firstConfigLine=mirror.firstElementChild;
+            code.focus()
+            """);
+        await PressKey("f",70,2);
+        await Wait("document.activeElement===$('#cfgQuery')&&"+fits);
+        await Script("enterConfig($('#cfgQuery'),'FONT_FAMILY');cfgKey($('#cfgQuery'),'Enter')");
+        await Wait("$('#cfgHits').textContent==='2/3'&&!!$('#cfgMirror .cfgHit.active')&&q.value==='春山'");
+        await CaptureRegion("config-search",bounds);
+        await Script("""
+            $('#cfgCase').click();if($('#cfgHits').textContent!=='0/0')throw Error('wrong case');
+            $('#cfgCase').click();enterConfig($('#cfgQuery'),'font_size = -5');
+            if($('#cfgHits').textContent!=='1/1'||$$('.cfgHit.active').length<2)throw Error('cross-token find');
+            """);
+        await PressKey("Escape",27);
+        await Wait("document.activeElement===$('#cfgInput')&&$('#cfgInput').value.slice($('#cfgInput').selectionStart,$('#cfgInput').selectionEnd)==='font_size = -5'");
+        await PressKey("f",70,2);
+        await Wait("document.activeElement===$('#cfgQuery')&&$('#cfgQuery').value==='font_size = -5'");
+        await PressKey("Escape",27);
+        await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.insertText",serializer.Serialize(new {text="font_size = -6"}));
+        await Wait("$('#cfgInput').value.includes('font_size = -6')&&themeConfig.draftCount===1");
+        await Script("""
+            if($('#cfgMirror').firstElementChild!==firstConfigLine)throw Error('unchanged lines rebuilt');
+            if($$('#cfgMirror>div').map(line=>line.textContent).join('\n')!==$('#cfgInput').value)throw Error('mirror mismatch');
+            $('#cfgOutline button.cfgArray').click();
+            const el=$('#cfgInput');if(!el.value.slice(el.selectionStart).startsWith('[[skin.horizontal.decor]]'))throw Error('wrong row');
+            el.scrollTop=0;$('#readWidth').click();applyUiTheme('nord-dark')
+            """);
+        await Wait("$('#cfgOutline').offsetWidth>0&&"+fits);
+        await CaptureRegion("config-wide",bounds);
+        await Script("$('#readWidth').click();applyUiTheme('nord');switchConfig('fonts')");
+        await Wait("$('#cfgFamilies option')&&$('#cfgField0').value==='27'&&"+fits);
+        await Script("enterConfig($('#cfgFamily'),'微软雅黑');$('#cfgAll').click();enterConfig($('#cfgField0'),'31')");
+        await CaptureRegion("config-fonts",bounds);
+        await Script("resizePane(321);switchConfig('intro')");
+        await Wait("$('#cfgTagCount')&&"+fits);
+        await Script("enterConfig($('#cfgForm textarea'),'窗外松影，水上微风。');enterConfig($('[data-field=tags]'),'风景、风景')");
+        await Wait("!$('#cfgNotice').hidden&&$('#cfgSave').disabled");
+        await Script("enterConfig($('[data-field=tags]'),'风景、浅色');switchConfig('source')");
+        await Wait(ready+"&&$('#cfgInput').value.includes('窗外松影')&&!$('#cfgSave').disabled&&$('#cfgNotice').hidden&&"+fits);
+        await Script("$('#readBack').click();if(!guardWindowClose())throw Error('lost draft');$('#exitStay').click();enterConfig(q,'');details(byId.get('示例·夏雨'));$('#openConfig').click()");
+        await Wait(ready+"&&$('#cfgInput').readOnly&&!$('#cfgInput').value.includes('微软雅黑')&&themeConfig.draftCount===1");
+        await Script("$('#readBack').click();details(byId.get('示例·春山'));$('#openConfig').click()");
+        await Wait(ready+"&&$('#cfgInput').value.includes('微软雅黑')");
+        await Script("""
+            const el=$('#cfgInput');window.goodDraft=el.value;
+            if((el.value.match(/微软雅黑/g)||[]).length!==6||!el.value.includes('font_weight = 600')||!el.value.includes('# 保留正文注释'))throw Error('bad form patch');
+            enterConfig(el,el.value+'\n[broken')
+            """);
+        await Wait("$('#cfgNotice').textContent.includes('行')&&$('#cfgSave').disabled");
+        await Script("$('#cfgReload').click();$('#cfgKeep').click();if(!$('#cfgInput').value.endsWith('[broken'))throw Error('lost syntax draft')");
+        if(!initial.SequenceEqual(File.ReadAllBytes(project)))throw new Exception("Premature save");
+        await Script("enterConfig($('#cfgInput'),goodDraft.replace('font_weight = 600','font_weight = 550'));$('#cfgInput').focus()");
+        await PressKey("s",83,2);
+        await Wait(ready+"&&!busy&&!themeConfig.draftCount&&byId.get(selected).description.includes('窗外松影')&&$('#cfgSave').disabled&&document.activeElement===$('#cfgInput')");
+        var written=File.ReadAllText(project);
+        if(!written.Contains("font_size = 31")||!written.Contains("font_size = -6")||!written.Contains("font_weight = 550")||!written.Contains("风景,浅色")||
+           !File.ReadAllBytes(Directory.GetFiles(Path.Combine(_testTempDir,"Backups","ThemeMetadata"),"*.toml",SearchOption.AllDirectories).Single()).SequenceEqual(initial))
+            throw new Exception("Wrong saved config or backup");
+        await Script("$('#readBack').click();$('#metaEdit').click()");
+        await Wait("!metaEditor.hidden");
+        await Script("enterConfig(descriptionField,'保留未保存文案');$('#openConfig').click()");
+        await Wait(ready+"&&$('#cfgInput').value.includes('保留未保存文案')");
+        File.AppendAllText(project,"\n# 新的外部内容");
+        await Script("$('#cfgSave').click()");
+        await Wait("!busy&&$('#cfgNotice').textContent.includes('未覆盖')&&themeConfig.draftCount===1");
+        await Script("$('#cfgReload').click();$('#cfgDiscard').click()");
+        await Wait(ready+"&&$('#cfgInput').value.includes('新的外部内容')&&!themeConfig.draftCount");
+        await Script("""
+            resizePane(264);
+            const code=$('#cfgInput');
+            const extra='\n[preedit_bar.vertical]\nfont_family = "仿宋"\nfont_size = -7\n';
+            const repeated=Array.from({length:115},(_,i)=>'\n[demo.section'+i+']\n# 多行内容 🌿\nbg = {light = "#5381a7", dark = "#77caaa"}\ndescription = "第 '+i+' 段长说明，检查自动换行时文字的位置。"\n').join('');
+            enterConfig(code,code.value+extra+repeated);
+            """);
+        await Wait("$$('#cfgOutline button').length>120&&"+fits);
+        await Script("""
+            const code=$('#cfgInput'),mirror=$('#cfgMirror');
+            if(Math.abs(code.scrollHeight-mirror.scrollHeight)>4)throw Error('long text misaligned '+code.scrollHeight+'/'+mirror.scrollHeight);
+            enterConfig($('#cfgQuery'),'demo.section114');
+            """);
+        await Wait("$('#cfgInput').scrollTop>10000&&$('#cfgHits').textContent==='1/1'&&"+fits);
+        await CaptureRegion("config-narrow",bounds);
+        await Script("$('#cfgWrap').click();$('#cfgInput').scrollLeft=18");
+        await Task.Delay(220);
+        await Script("""
+            const input=$('#cfgInput'),mirror=$('#cfgMirror');
+            if(!input.scrollLeft||Math.abs(mirror.scrollLeft-input.scrollLeft)>1||Math.abs(mirror.scrollHeight-input.scrollHeight)>4)
+                throw Error('scroll '+[input.scrollLeft,mirror.scrollLeft,input.scrollHeight,mirror.scrollHeight,input.scrollWidth,mirror.scrollWidth,devicePixelRatio])
+            """);
+        await Script("$('#cfgInput').scrollLeft=1e6");
+        await Task.Delay(120);
+        await Script("if(Math.abs($('#cfgInput').scrollLeft-$('#cfgMirror').scrollLeft)>1)throw Error('right edge '+[$('#cfgInput').scrollLeft,$('#cfgMirror').scrollLeft])");
+        await Script("$('#cfgWrap').click();switchConfig('fonts')");
+        await Wait("$$('.cfgRole').length===7&&"+fits);
+        await CaptureRegion("config-font-narrow",bounds);
+        await Script("resizePane(295);styleText(document.documentElement,{ui:'',size:18,axes:{}});applyUiTheme('green')");
+        await Wait(fits);
+        await CaptureRegion("config-font-large",bounds);
+        await Script("$('#cfgReset').click();$('#cfgDiscard').click()");
+        await Wait("!themeConfig.draftCount&&$('#cfgSave').disabled&&!$('#cfgInput').value.includes('demo.section')");
+        await Wait(fits);
+        await Script("styleText(document.documentElement,{ui:'',size:14,axes:{}});applyUiTheme('nord');resizePane(360)");
+        var single=File.ReadAllText(project);
+        var changed=single.Replace("font_family = \"微软雅黑\" # 保留正文注释","font_family = \"黑体\" # 保留正文注释");
+        if(changed==single)throw new Exception("Missing text font fixture");
+        await Script("switchConfig('fonts')");
+        await Wait("$('#cfgField1')?.value==='微软雅黑'&&$('#cfgField1').getAttribute('aria-label')==='候选正文字体'");
+        await Script("enterConfig($('#cfgField1'),'黑体');$('#cfgSave').click()");
+        await Wait("!busy&&!themeConfig.draftCount&&!$('#cfgForm').hidden&&$('#cfgField1').value==='黑体'");
+        if(File.ReadAllText(project)!=changed)throw new Exception("A single font edit changed other fields");
+        await Script("$('#cfgField1').focus();enterConfig($('#cfgField1'),'微软雅黑')");
+        await PressKey("s",83,2);
+        await Wait("!busy&&!themeConfig.draftCount&&document.activeElement===$('#cfgField1')");
+        if(File.ReadAllText(project)!=single)throw new Exception("A second edit on the same form was not saved");
+        await Script("$('#readBack').click();$('#paneBody').scrollTop=$('#paneBody').scrollHeight");
+        await CaptureRegion("config-facts",bounds);
+        if(!active.SequenceEqual(File.ReadAllBytes(installed))||!File.ReadAllText(project).EndsWith("新的外部内容"))
+            throw new Exception("Changed installation or overwrote external change");
+        await Script("""
+            if(document.scripts.length!==1||document.scripts[0].src!=='wtm-local://app/desktop/app.js'||
+               !document.querySelector('meta[http-equiv]').content.includes("script-src 'self'"))throw Error('script policy');
+            $('#metaEdit').click()
+            """);
+        await Wait("!metaEditor.hidden");
+        await Script("""
+            enterConfig(descriptionField,'等待切换工作区的草稿');
+            $('#settings').click();$('#generalTab').click();$('#reader').click();$('#saveOptions').click()
+            """);
+        await Wait("$('#exitGuard')&&$('#exitPending').textContent.includes('描述或标签')&&creator&&metaDrafts.size===1");
+        await Script("$('#exitStay').click()");
+        await Wait("!busy&&!settingsPane.inert&&!settingsPane.hidden&&metaDrafts.size===1");
+        await Script("$('#discard').click();$('#openConfig').click()");
+        await Wait(ready+"&&$('#cfgInput').value.includes('等待切换工作区的草稿')&&themeConfig.draftCount===1");
+        await Script("""
+            $('#readBack').click();$('#settings').click();$('#workspaceTab').click();
+            $('#workspacePath').value='relative-path';$('#saveOptions').click()
+            """);
+        await Wait("$('#exitPending')?.textContent.includes('TOML')");
+        await Script("$('#exitDiscard').click()");
+        await Wait("!busy&&!settingsPane.hidden&&!settingsPane.inert&&themeConfig.draftCount===1");
+        await Script("""
+            const dirs=data.settings.directories,root=dirs.projects;
+            const sub=JSON.parse([...themeConfig.draftKeys][0])[1];
+            if(leavingProjects(true,{...dirs,projects:root.toUpperCase()+'/'}).labels.length)throw Error('same project root');
+            if(!leavingProjects(true,{...dirs,exclude:[root+'/'+sub]}).labels.length)throw Error('excluded project');
+            if(leavingProjects(true,{...dirs,exclude:[root+'/'+sub+'2']}).labels.length)throw Error('unrelated project');
+            $('#workspacePath').value=data.settings.directories.projects;
+            $('#saveOptions').click()
+            """);
+        await Wait("!busy&&settingsPane.hidden&&themeConfig.draftCount===1");
+        await Script("$('#settings').click();$('#generalTab').click();$('#reader').click();$('#saveOptions').click()");
+        await Wait("$('#exitPending')?.textContent.includes('TOML')");
+        await Script("$('#exitDiscard').click()");
+        await Wait("!creator&&!busy&&settingsPane.hidden&&!metaDrafts.size&&!themeConfig.draftCount&&previewState()&&!guardWindowClose()");
+        if(File.ReadAllText(project)!=single||!active.SequenceEqual(File.ReadAllBytes(installed)))
+            throw new Exception("Workspace switch saved discarded text");
     }
     async Task CheckDetail(double scale) {
         var example = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WTM_TEST_DETAIL_ROOT"));
@@ -2005,22 +2331,76 @@ partial class MainWindow {
         await CheckRoomRecovery();
         await Task.Delay(12000);
     }
-    async Task CheckWindowPreviews() {
+    async Task CheckPreviewControls() {
+        await Script("applyUiTheme('green');resizePane(376);$('#paneBody').scrollTop=0");
+        const string paneClip=@"const {x,y,width}=pane.getBoundingClientRect();return {x,y,width,height:Math.min($('#auxWindows').getBoundingClientRect().bottom-y+8,innerHeight-y),scale:1}";
+        await CaptureRegion("preview-default",paneClip);
+        await Script("quantity.value=10;quantity.dispatchEvent(new Event('change'));resizePane(264);styleText(document.documentElement,{ui:'',size:18,axes:{}})");
+        await Wait("$('#nativeImage img').naturalWidth>0");
+        await CaptureRegion("preview-narrow",paneClip);
+        await Script("resizePane(520);applyUiTheme('nord-dark');styleText(document.documentElement,data.settings.font)");
+        await CaptureRegion("preview-wide",paneClip);
+        await Script("$('[data-layout=vertical]').click();$('[data-style=dark]').click()");
+        await Wait("$('#nativeImage.vertical.dark img')?.naturalWidth>0");
+        await Script("$('#nativeImage').click()");
+        await Wait("big.open&&$('#stageQuantity').value==='10'&&$('#large img').naturalWidth>0");
+        await Script("big.close();$('[data-layout=horizontal]').click();$('[data-style=light]').click()");
+        await Wait("!big.open&&$('#nativeImage.horizontal.light img')?.naturalWidth>0");
+        await Script(@"let overflow=[];
+            for(const size of [12,14,16,18]){
+                styleText(document.documentElement,{ui:'',size,axes:{}});
+                for(let i=264;i<=576;i+=4){
+                    resizePane(i);
+                    for(const row of $$('.previewHead,.detailBar,.previewCount,.detailBar button')){
+                        if(row.scrollWidth>row.clientWidth+1)overflow.push([i,size,row.className,row.scrollWidth-row.clientWidth]);
+                    }
+                }
+            }
+            resizePane(376);applyUiTheme('green');styleText(document.documentElement,data.settings.font);
+            const r=el=>$(el).getBoundingClientRect();
+            if(r('#redraw').bottom>r('#quantity').top||r('#quantity').bottom>r('#nativeImage').top)throw Error('预览工具顺序异常');
+            if(overflow.length)throw Error(JSON.stringify(overflow.slice(0,12))+' total '+overflow.length)");
+    }
+    async Task CheckWindowPreviews(double scale) {
         await Wait("data.settings.windows&&!$('[data-layout=expanded]').hidden");
         var key=Environment.GetEnvironmentVariable("WTM_TEST_THEME")??"default";
         await Script("details(byId.get("+serializer.Serialize(key)+"));$('[data-layout=expanded]').click();$('#auxWindows summary').click()");
-        const string loaded=@"$('#nativeImage.expanded img')?.naturalHeight>150&&auxCells.every(el=>el.querySelector('img').naturalWidth>0)
+        const string loaded=@"$('#nativeImage.expanded img')?.naturalHeight>150&&auxCells.length===6&&auxCells.every(el=>el.querySelector('img').naturalWidth>0)
             &&auxStatus.hidden&&$('#sampleStatus').hidden&&!auxBusy";
         await Wait(loaded);
         await Script("if($('#paneBody').scrollWidth>$('#paneBody').clientWidth+1)throw Error('详情横向溢出');$('#currentPreview').scrollIntoView({block:'start'})");
         await CaptureRegion("scene-pane",@"const {x,y,width,height}=pane.getBoundingClientRect();return {x,y,width,height,scale:1/devicePixelRatio}");
         await Script("auxWindows.scrollIntoView({block:'center'})");
+        await Script(@"const img=auxCells[1].querySelector('img'), rect=img.getBoundingClientRect();
+            if(rect.width*devicePixelRatio>img.naturalWidth+1)throw Error('状态提示超出原图宽度');
+            if(auxCells[4].querySelector('img').naturalWidth<300)throw Error('工具栏未使用高清预览')");
+        if(key=="fillyitm·月过屋脊")await Script(@"for(const cell of auxCells){
+            const img=cell.querySelector('img'), canvas=document.createElement('canvas');
+            canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+            const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+            if(!pixels.some((v,i)=>i%4===3&&v>0&&v<255))throw Error(img.alt+' 缺少半透明边缘');
+        }");
         await CaptureRegion("scene-windows",@"const {x,y,width,height}=auxWindows.getBoundingClientRect();return {x,y,width,height,scale:1}");
-        await Script("auxCells[0].parentElement.click()");
+        await Script("auxCells[5].parentElement.click()");
+        const string badge="big.open&&stageWindow===5&&stageImage.src===auxCells[5].querySelector('img').src&&stageImage.naturalWidth>0&&$('#stageByline').textContent.includes('模式徽标')";
+        await Wait(badge);
+        await Script("$('#stageWindows [data-window=\"0\"]').click()");
         await Wait("big.open&&stageImage.naturalHeight>stageImage.naturalWidth&&stageWindow===0");
         await Script("$('#stageWindows [data-window=\"2\"]').click();$('[data-stage-style=dark]').click()");
         await Wait(loaded+"&&stageWindow===2&&stageImage.src===auxCells[2].querySelector('img').src&&stageImage.naturalWidth>0");
         await CaptureRegion("scene-stage","return {x:0,y:0,width:innerWidth,height:innerHeight,scale:1/devicePixelRatio}");
+        await Script("$('#stageWindows [data-window=\"5\"]').click()");
+        await Wait(badge);
+        var originalSize=ClientSize;
+        ClientSize=new Size((int)(880*scale),(int)(610*scale));
+        await Wait("innerWidth<940&&$('.stageControls').scrollWidth<=$('.stageControls').clientWidth+1&&$('#stageReload').getBoundingClientRect().right<=innerWidth");
+        await Script("window.badgeBefore=stageImage.src;sceneCache.clear();stopAux();drawAux(byId.get(selected))");
+        await Wait(loaded+"&&"+badge+"&&stageImage.src===badgeBefore");
+        await Script("$('#stageReload').click()");
+        await Wait(loaded+"&&"+badge);
+        await CaptureRegion("scene-badge","return {x:0,y:0,width:innerWidth,height:innerHeight,scale:1/devicePixelRatio}");
+        ClientSize=originalSize;
         await Script("big.close()");
         await Wait("!big.open&&stageWindow<0");
         await Script("$('#nativeImage').click()");
@@ -2131,8 +2511,17 @@ partial class MainWindow {
         await Wait("roomState.values.preedit==='candidate_inline'&&$('#roomControls [data-value=candidate_inline]').getAttribute('aria-pressed')==='true'");
         const string preserved="roomText.value==='试打时切换编码'&&roomText.selectionStart===2&&roomText.selectionEnd===4&&paper.classList.contains('dark')&&$('#roomQuery').value==='测试'";
         await Wait("roomState.values.theme===temporaryTheme&&roomState.values.layout==='vertical'&&!roomText.readOnly&&document.activeElement===roomText&&"+preserved);
+        await Wait("!roomSyncing");
+        await Script("""
+            const original=send,old=structuredClone(roomState);
+            send=(op,...args)=>op==='roomSync'?new Promise(resolve=>window.lateSync=()=>resolve(old)):original(op,...args);
+            syncRoom();send=original;
+            if(!window.lateSync)throw Error('sync not running')
+            """);
         RoomFocus(false);
         await Wait("roomState.paused&&roomText.readOnly");
+        await Script("lateSync()");
+        await Wait("!roomSyncing&&roomState.paused&&roomText.readOnly&&room.classList.contains('paused')");
         wind.ExternalPreedit="candidate_top";
         RoomFocus(true);
         await Wait("!roomState.paused&&roomState.values.preedit==='candidate_top'&&roomState.values.theme===temporaryTheme&&"+preserved);
@@ -2154,6 +2543,10 @@ partial class MainWindow {
         wind.RoomOffline=false;
         await Script("roomRetry.click()");
         await Wait("!roomPending&&roomMessage.hidden&&!roomText.readOnly&&"+preserved);
+        wind.ExternalPreedit="candidate_inline";
+        await Wait("roomState.values.preedit==='candidate_inline'&&"+preserved);
+        wind.ExternalPreedit="candidate_top";
+        await Wait("roomState.values.preedit==='candidate_top'&&"+preserved);
         RoomFocus(false);
         await Wait("roomState.paused&&roomText.readOnly");
         RoomFocus(true);
@@ -2168,10 +2561,19 @@ partial class MainWindow {
 #endif
     async void RunTest(double scale) {
         try {
+#if WTM_GALLERY
+            await CaptureReadmeGallery();
+#else
             const string siteButtons = "['editor','market'].every(id=>$('#'+id).closest('header') && $('#'+id).offsetWidth && $('#'+id).onclick) && !/官方编辑器|主题市场/.test($('#links').textContent) && $('header').scrollWidth<=$('header').clientWidth";
             ClientSize = new Size((int)(1340*scale),(int)(835*scale));
             await Wait("data.current && !busy && gallery.children.length && !rendering && $('#nativeImage img').naturalWidth>0");
 #if UITEST && NATIVE_PHRASES
+            if(ConfigTest){
+                await CheckGalleryRequests();
+                await CheckConfigEditor(scale);
+                TestSuccess();
+                return;
+            }
             if(MarketTest){
                 await CheckMarket(scale);
                 TestSuccess();
@@ -2222,8 +2624,35 @@ partial class MainWindow {
                 TestSuccess();
                 return;
             }
+            if(Environment.GetEnvironmentVariable("WTM_TEST_PREVIEW_CACHE")=="1"){
+                var theme=Environment.GetEnvironmentVariable("WTM_TEST_THEME")??"default";
+                await Script("details(byId.get("+serializer.Serialize(theme)+"))");
+                await Wait("creator&&data.settings.tools&&!$('#contrast').hidden&&$('#nativeImage img').naturalWidth>0");
+                await CheckPreviewControls();
+                await Script("$('#contrast').click()");
+                const string ready="contrast&&quantity.hidden&&!$('#fixedCount').hidden&&$('#sampleStatus').hidden&&$$('#examples img').every(i=>i.naturalWidth>0)&&!liveDraw";
+                await Wait(ready);
+                await Script("$('#currentPreview').scrollIntoView({block:'start'})");
+                await Task.Delay(300);
+                await CaptureRegion("comparison",@"const {x,y,width,height}=document.querySelector('#currentPreview').getBoundingClientRect();return {x,y,width,height,scale:1}");
+                await Script(@"window.frameBefore=$$('#examples img')[1].src;sceneCache.clear();$('#contrast').click()");
+                await Wait("!contrast&&!quantity.hidden&&quantity.value==='10'&&$('#fixedCount').hidden&&$('#nativeImage img').naturalWidth>0");
+                await Script("$('#contrast').click()");
+                await Wait(ready+"&&$$('#examples img')[1].src===frameBefore");
+                await Script("$('#redraw').click()");
+                await Wait(ready);
+                await Script("$('#settings').click();$('#storageTab').click()");
+                await Wait("!$('#clearPreviews').disabled&&$('#cacheUsage').textContent.includes('组')&&!busy");
+                await Script("$('#clearPreviews').click();$('#cancelPreviewClear').click();$('#clearPreviews').click()");
+                await Wait("!$('#previewConfirm').hidden");
+                await CaptureSettings("preview-cache");
+                await Script("$('#confirmPreviewClear').click()");
+                await Wait("!busy&&$('#cacheUsage').textContent.startsWith('0 组')&&$('#clearPreviews').disabled");
+                TestSuccess();
+                return;
+            }
             if(Environment.GetEnvironmentVariable("WTM_TEST_WINDOWS")=="1"){
-                await CheckWindowPreviews();
+                await CheckWindowPreviews(scale);
                 TestSuccess();
                 return;
             }
@@ -2249,6 +2678,10 @@ partial class MainWindow {
                 await Script("$('#planNotices').value='off';$('#storageTab').click()");
                 await Wait("$$('.backupRow').length===5&&$('#storageTotal').textContent.includes('102 个')&&$('[data-kind=Phrases]').innerText.includes('100 个')&&!$('[data-kind=Other] [data-clear]')&&!modal.open");
                 await Wait("$('#activityUsage').textContent.includes('100 条')&&$('#activityLimit').value==='100'");
+                await Wait("$('#cacheLimit').value==='500'&&$('#cacheConsent').hidden");
+                await Script("$('#cacheLimit').value='0';$('#cacheLimit').oninput();$('#saveOptions').click()");
+                await Wait("!busy&&!settingsPane.hidden&&$('#cacheHelp').classList.contains('error')&&document.activeElement===$('#cacheLimit')");
+                await Script("$('#cacheLimit').value='768';$('#cacheLimit').oninput()");
                 await Script("$('#activityMode').value='size';$('#activityMode').onchange()");
                 await Wait("$('#activityUnit').innerText==='MB'&&$('#activityLimit').value==='10'");
                 await CaptureSettings("storage");
@@ -2269,21 +2702,29 @@ partial class MainWindow {
                 await CaptureSettings("notice-compact");
                 await Script("$('#storageTab').click()");
                 await Wait("$('#storageTotal').textContent.startsWith('2 个')");
-                await Wait("$('#activityMode').value==='forever'&&$('#activityLimit').hidden");
+                await Wait("$('#activityMode').value==='forever'&&$('#activityLimit').hidden&&$('#cacheLimit').value==='768'");
+                await Script("$('#cachePrefs').scrollIntoView({block:'center'})");
+                await Wait("$('#cachePrefs').scrollWidth<=$('#cachePrefs').clientWidth");
+                await CaptureSettings("cache-limit-small");
                 await Script("$('#discard').click()");
                 await Wait("settingsPane.hidden");
                 await Script("$('#settings').click();$('#storageTab').click()");
                 await Wait("$('#activityMode').value==='count'&&$('#activityUsage').textContent.includes('100 条')&&$('#planNotices').value==='on'");
-                await Script("$('#planNotices').value='off'");
+                await Wait("$('#cacheLimit').value==='500'");
+                await Script("$('#cacheLimit').value='1';$('#cacheLimit').oninput();$('#saveOptions').click()");
+                await Wait("!busy&&!settingsPane.hidden&&!$('#cacheConsent').hidden&&data.settings.previewLimitMB===500");
+                await CaptureSettings("cache-limit-confirm");
+                await Script("$('#confirmCacheTrim').click();$('#planNotices').value='off'");
                 await Script("$('#activityLimit').value='8';$('#activityLimit').oninput();$('#saveOptions').click()");
                 await Wait("!busy&&!settingsPane.hidden&&!$('#activityConsent').hidden&&$('#activityConsent').innerText.includes('92 条')&&!modal.open");
                 await CaptureSettings("activity-limit");
                 await Script("$('#activityConfirm').click();$('#saveOptions').click()");
-                await Wait("!busy&&settingsPane.hidden&&data.settings.activityPolicy.limit===8&&data.settings.planNotices===false");
+                await Wait("!busy&&settingsPane.hidden&&data.settings.activityPolicy.limit===8&&data.settings.planNotices===false&&data.settings.previewLimitMB===1");
                 await Script("$('#settings').click();$('#storageTab').click()");
                 await Wait("$('#activityLimit').value==='8'&&$('#activityUsage').textContent.startsWith('8 条')&&$('#planNotices').value==='off'");
-                await Script("$('#activityMode').value='forever';$('#activityMode').onchange();$('#saveOptions').click()");
-                await Wait("!busy&&settingsPane.hidden&&data.settings.activityPolicy.mode==='forever'");
+                await Wait("$('#cacheLimit').value==='1'&&$('#cacheConsent').hidden");
+                await Script("$('#cacheLimit').value='1024';$('#cacheLimit').oninput();$('#activityMode').value='forever';$('#activityMode').onchange();$('#saveOptions').click()");
+                await Wait("!busy&&settingsPane.hidden&&data.settings.activityPolicy.mode==='forever'&&data.settings.previewLimitMB===1024");
                 TestSuccess();
                 return;
             }
@@ -2303,7 +2744,8 @@ partial class MainWindow {
                 return;
             }
             if(Environment.GetEnvironmentVariable("WTM_TEST_PLANS")=="1"){
-                await CheckThemePlans(scale);
+                if(Environment.GetEnvironmentVariable("WTM_TEST_COMBINE")=="1")await CheckCombinedPlans(scale);
+                else await CheckThemePlans(scale);
                 TestSuccess();
                 return;
             }
@@ -2323,6 +2765,64 @@ partial class MainWindow {
                 TestSuccess();
                 return;
             }
+#if NATIVE_PHRASES
+            if(Environment.GetEnvironmentVariable("WTM_TEST_KEYS")=="1"){
+                await Script(@"window.originalTheme=data.current;
+                    details(data.items.find(t=>t.installed!==false&&t.id!==data.current));
+                    window.keyUses=0;
+                    $('#paneActions').addEventListener('click',e=>{
+                        if(e.target.id==='useTheme'){e.stopImmediatePropagation();window.keyUses++;}
+                    },true);
+                    $('#refresh').focus()");
+                await PressKey("r",82,2);
+                await Wait("keyUses===1&&data.current===originalTheme");
+                await PressKey("p",80,2);
+                await Wait("big.open");
+                await PressKey("r",82,2);
+                await Script("big.close()");
+                await PressKey("g",71,2);
+                await Wait("modal.open&&$('#done')&&keyUses===1");
+                await Script("$('#done').click();window.beforeRandom=selected");
+                await PressKey("j",74,2);
+                await Wait("selected!==beforeRandom&&originalTheme===data.current");
+                await PressKey("b",66,2);
+                await Wait("pane.hidden");
+                await PressKey("r",82,2);
+                await PressKey("b",66,2);
+                await Wait("!pane.hidden&&keyUses===1");
+                await PressKey("l",76,2);
+                await Wait("$('#extraTags').hidden&&!requests.size");
+                await PressKey("d",68,2);
+                await Wait("!busy&&data.favorites.includes(selected)&&$('#extraTags').hidden");
+                await Script("$('#settings').click();$('#keyTab').click()");
+                await Wait("$$('#keyList [data-action]').length===13&&$$('#keyList [data-reset-key]:disabled').length===13");
+                await Script("$('[data-action=useTheme]').click()");
+                await PressKey("d",68,2);
+                await Wait("$('#keyHint').classList.contains('conflict')&&$('#keyHint').textContent.includes('收藏')");
+                await PressKey("Delete",46);
+                await Wait("$('[data-action=useTheme]').textContent==='未设置'");
+                await Script("$('[data-action=useTheme]').click()");
+                await PressKey("u",85,2);
+                await Script("$('[data-action=allPhotos]').click()");
+                await PressKey("r",82,2);
+                await Script("$('[data-reset-key=useTheme]').click()");
+                await Wait("$('#keyHint').textContent.includes('打开图片库')&&$('[data-action=useTheme]').textContent==='CtrlU'&&$('[data-action=allPhotos]').textContent==='CtrlR'");
+                await Script("$('[data-reset-key=allPhotos]').click()");
+                await Wait("$('[data-action=allPhotos]').textContent==='CtrlI'&&$('[data-reset-key=allPhotos]').disabled&&$('[data-action=useTheme]').textContent==='CtrlU'");
+                await Script("$('#saveOptions').click()");
+                await Wait("!busy&&settingsPane.hidden&&data.settings.shortcuts.useTheme==='Ctrl+U'");
+                await Script("details(byId.get(beforeRandom))");
+                await PressKey("r",82,2);
+                await PressKey("u",85,2);
+                await Wait("keyUses===2&&data.current===originalTheme");
+                await Script("$('#settings').click();$('#generalTab').click();$('#creator').click();$('#saveOptions').click()");
+                await Wait("!busy&&creator&&$('#allPhotos').title.includes('Ctrl+I')");
+                await PressKey("i",73,2);
+                await Wait("!albumView.hidden&&!albumOwner&&$('#allPhotos').classList.contains('selected')");
+                TestSuccess();
+                return;
+            }
+#endif
             if(Environment.GetEnvironmentVariable("WTM_TEST_TAGS")=="1"){
                 await CheckScopedTags();
                 TestSuccess();
@@ -2363,6 +2863,41 @@ partial class MainWindow {
                 TestSuccess();
                 return;
             }
+#if NATIVE_PHRASES
+            if(Environment.GetEnvironmentVariable("WTM_TEST_GROUP_FOLDS")=="1"){
+                await Script(@"run(async()=>{
+                    const create=async(name,parent)=>{
+                        setState(await send('create',{name,parent}));
+                        return data.groups.find(g=>g.name===name).id;
+                    };
+                    const a=await create('外层'),b=await create('中层',a),c=await create('内层',b);
+                    choose('g:'+c);
+                    groupButton(b).focus();
+                })");
+                await Wait("!busy&&activeGroup()?.name==='内层'");
+                await PressKey("ArrowLeft",37);
+                await Wait("!groupButton(activeGroup().id)&&foldedGroups.size===1");
+                await Script("$('.branchToggle').click();refresh(true)");
+                await Wait("!busy&&data.settings.foldedGroups.length===2&&$$('.groupNode').length===1&&$('.groupNode.activeBelow')");
+                await Script("window.oldGroupPage=true");
+                RefreshUI(await web.CoreWebView2.ExecuteScriptAsync("previewState()"));
+                await Wait("!window.oldGroupPage&&!busy&&activeGroup()?.name==='内层'&&foldedGroups.size===2&&$$('.groupNode').length===1");
+                await PressKey("F2",113);
+                await Wait("$('#groupDraft input')?.value==='内层'");
+                await PressKey("Escape",27);
+                await Wait("!$('#groupDraft')&&$$('.groupNode').length===1");
+                await Script("startGroup(null,null,data.groups[0]);$('#groupDraft button:last-child').click()");
+                await Wait("!$('#groupDraft')&&$$('.groupNode').length===1");
+                await Script("$('.branchToggle').click();choose('all');choose('g:'+data.groups[2].id)");
+                await Wait("$$('.groupNode').length===2&&!groupButton(activeGroup().id)");
+                await Script("groupButton(data.groups[1].id).focus()");
+                await PressKey("ArrowRight",39);
+                await Script("refresh(true)");
+                await Wait("!busy&&!data.settings.foldedGroups.length&&groupButton(activeGroup().id).classList.contains('selected')");
+                TestSuccess();
+                return;
+            }
+#endif
             await Wait("!$('#try')&&!$('#back')&&!creator&&!$('#allPhotos')&&$('#worksPanel').hidden&&stage.hidden&&data.items.every(t=>t.installed&&!t.project)");
             await Wait(siteButtons);
             const string themeSurfaces = @"[$('#gallery article'),pane,$('.search')].every(el=>
@@ -2543,7 +3078,7 @@ partial class MainWindow {
             await PressKey(",",188,2);
             await Wait("!settingsPane.hidden");
             await Script("$('#keyTab').click()");
-            await Wait("!$('#keyPrefs').hidden&&$$('#keyList button').length===5");
+            await Wait("!$('#keyPrefs').hidden&&$$('#keyList [data-action]').length===Object.keys(data.settings.shortcutDefaults).length");
             await CaptureUI("shortcuts");
             await Script("$('[data-action=search]').click()");
             await PressKey("F2",113);
@@ -2792,10 +3327,15 @@ partial class MainWindow {
                 var css=Path.Combine(root,"desktop","mode.css");
                 var code=Path.Combine(root,"desktop","mode.js");
                 await Script("window.firstRender=1;quantity.value='7';q.value=byId.get(selected).title;render(true)");
+                await Wait("!rendering && $('#gallery img')?.naturalWidth>0");
+                var previousUrls=_thumbnails.Keys.ToArray();
+                if(previousUrls.Length==0)throw new Exception("重载前缺少画廊缩略图");
                 File.AppendAllText(css,"\n:root{--reload-check:yes}");
                 await Wait("window.firstRender===1 && getComputedStyle(document.body).getPropertyValue('--reload-check')==='yes'");
+                if(!previousUrls.Any(_thumbnails.ContainsKey))throw new Exception("样式刷新清空了画廊缩略图");
                 File.AppendAllText(code,"\nwindow.nextRender=1;");
                 await Wait("window.nextRender===1 && !window.firstRender && q.value && quantity.value==='7' && !busy");
+                if(previousUrls.Any(_thumbnails.ContainsKey))throw new Exception("整页重载后仍保留旧缩略图");
                 await Script("q.value='';render(true)");
                 File.WriteAllText(Path.Combine(output,"reload-result.txt"),"PASS");
             }
@@ -3230,6 +3770,7 @@ partial class MainWindow {
             await Wait("!$('#includeOutside').checked&&$('#groupSummary').textContent.includes(dynamicKeys.length+' 款')");
             await Script("$('#batchTarget').value=data.groups[0].id;$('#batchTarget').onchange();$('#joinGroup').click()");
             await Wait("!busy&&!modal.open&&picks.size===1&&picks.has(otherKey)&&dynamicKeys.every(key=>data.groups[0].members.includes(key))");
+#endif
             TestSuccess();
         } catch(Exception err) {TestFailure(err.ToString());}
     }

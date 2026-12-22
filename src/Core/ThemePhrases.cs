@@ -29,7 +29,7 @@ public sealed partial class GroupPhrase
 
     internal bool HasPlanLink(string id) => ReadRows("").Any(r=>PlanCommand.Match(Value(r,"text")).Groups[3].Value==id);
 
-    private static void ValidateTitle(string name, string? prior=null)
+    internal static void ValidateTitle(string name, string? prior=null)
     {
         if (string.IsNullOrWhiteSpace(name) || (name.Length > 64 && name != prior))
             throw new ArgumentException("请输入 1 至 64 个字的短语名称。");
@@ -108,7 +108,7 @@ public sealed partial class GroupPhrase
         return new(name, "custom", new());
     }
 
-    private static void ValidateCode(string code)
+    internal static void ValidateCode(string code)
     {
         if (!Regex.IsMatch(code, @"\A[A-Za-z]{1,64}\z")) throw new ArgumentException("编码请填写 1 至 64 个英文字母。");
     }

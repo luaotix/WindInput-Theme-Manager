@@ -260,16 +260,20 @@ nav.addEventListener('keydown',e=>{
 
 const foldedGroups=new Set();
 const groupButton=gid=>nav.querySelector('[data-scope="g:'+gid+'"]');
-function revealGroup(group){
-  if(group)for(const id of group.ancestors)foldedGroups.delete(id);
-}
-function groupNavigation(){
+function groupNavigation(draft){
+  // 编辑时只临时显示输入框所在的路径，不改动手动收起的分组。
+  const hidden=new Set(foldedGroups);
+  if(draft){
+    const owner=groupById(+(draft.dataset.gid||draft.dataset.parent));
+    for(const id of owner?.ancestors||[])hidden.delete(id);
+    if(draft.dataset.parent)hidden.delete(+draft.dataset.parent);
+  }
   const parents=new Set(data.groups.map(g=>g.parent));
   const selectedGroup=activeGroup();
   if(selectedGroup)$('#heading').textContent=selectedGroup.name;
   return data.groups.map(g=>{
-    if(g.ancestors.some(id=>foldedGroups.has(id)))return '';
-    const hasChildren=parents.has(g.id),folded=foldedGroups.has(g.id);
+    if(g.ancestors.some(id=>hidden.has(id)))return '';
+    const hasChildren=parents.has(g.id),folded=hidden.has(g.id);
     const current=albumView.hidden&&selectedGroup===g, activeBelow=folded&&selectedGroup?.ancestors.includes(g.id);
     const count=g.members.filter(key=>byId.has(key)).length;
     const toggle=hasChildren?`<button class="branchToggle" data-branch="${g.id}" aria-expanded="${!folded}" aria-label="${folded?'展开':'收起'}${esc(g.name)}">${icon('right')}</button>`:'';
@@ -282,21 +286,21 @@ function groupNavigation(){
 }
 function toggleBranch(gid){
   const draft=$('#groupDraft');
-  if(draft&&!foldedGroups.has(gid)){
+  if(draft){
     const owner=groupById(+(draft.dataset.gid||draft.dataset.parent));
     if(owner&&(owner.id===gid||owner.ancestors.includes(gid))){
       draft.querySelector('input').focus();
       return;
     }
   }
-  if(foldedGroups.has(gid))foldedGroups.delete(gid);else foldedGroups.add(gid);
+  const folded=!foldedGroups.has(gid);
+  if(folded)foldedGroups.add(gid);else foldedGroups.delete(gid);
+  send('groupFolded',{gid,folded}).catch(e=>toast('未能保存分组折叠状态。'+e.message,true));
   renderNav();
   groupButton(gid)?.focus({preventScroll:true});
 }
 function renameGroup(group){
   if(!group)return toast('请先选择要重命名的分组。');
-  revealGroup(group);
-  if(!groupButton(group.id))renderNav();
   startGroup(null,group);
 }
 const groupMenu=$('#groupMenu');
@@ -394,23 +398,25 @@ function startGroup(theme=null,group=null,parent=null){
   draft.id=theme?'pickerDraft':'groupDraft';
   if(group)draft.dataset.gid=group.id;
   if(parent){
-    if(foldedGroups.delete(parent.id))renderNav();
     draft.dataset.parent=parent.id;
     draft.title='在「'+groupPath(parent)+'」中新建';
   }
   draft.innerHTML='<input maxlength="32" placeholder="分组名称" aria-label="分组名称">'+
     '<button title="保存分组">'+icon('check')+'</button><button title="取消">'+icon('close')+'</button>';
   const add=theme?$('#addGroup'):$('#newGroup');
+  const reveal=parent?foldedGroups.has(parent.id)||!groupButton(parent.id):group&&!groupButton(group.id);
   if(theme){
     draft.insertAdjacentHTML('afterbegin',parentSelector('pickerParent'));
     add.parentElement.before(draft);add.hidden=true;
   }
+  else if(reveal){nav.append(draft);renderNav();}
   else mountGroupDraft(draft);
   const input=draft.querySelector('input'), [save,cancel]=draft.querySelectorAll('button');
   if(parent)input.placeholder='子文件夹名称';
   if(group){input.value=group.name;input.setAttribute('aria-label','重命名分组');}
   function close(){
     draft.remove();add.hidden=false;
+    if(reveal)renderNav();
     if(group){
       const row=groupButton(group.id);
       if(row){row.closest('.groupNode').hidden=false;row.focus({preventScroll:true});}

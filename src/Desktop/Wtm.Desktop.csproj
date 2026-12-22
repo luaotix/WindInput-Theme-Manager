@@ -32,11 +32,16 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(WtmChannel)' == 'UiTest'">
+    <Compile Include="..\..\packaging\GalleryCapture.cs" Condition="'$(WtmGallery)' == 'true'" />
     <Compile Include="..\..\tests\UiTest.cs" Link="UiTest.cs" />
     <Compile Include="..\..\tests\PhraseFixture.cs" Link="PhraseFixture.cs" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
+
+  <PropertyGroup Condition="'$(WtmChannel)' == 'UiTest' And '$(WtmGallery)' == 'true'">
+    <DefineConstants>$(DefineConstants);WTM_GALLERY</DefineConstants>
+  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Wtm.Core.csproj" />
@@ -53,10 +58,13 @@
       <Private>true</Private>
     </Reference>
     <Reference Include="System.Drawing" />
+    <Reference Include="WindowsBase" Condition="'$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest'" />
+    <Reference Include="PresentationCore" Condition="'$(WtmChannel)' == 'Preview' Or '$(WtmChannel)' == 'UiTest'" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\packaging\agent-guide.md" Link="AGENTS.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\desktop\**\*.*"
              Exclude="..\..\desktop\*.cs;..\..\desktop\*.exe"

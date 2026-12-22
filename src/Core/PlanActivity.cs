@@ -45,8 +45,10 @@ public sealed partial class ThemePlans
         if(HasLog() && _lib.Db.QueryOne("SELECT seq,pos FROM plan_activity ORDER BY seq LIMIT 1") is { } first)
         {
             var (last,end)=Tail();
-            count+=last-(long)first[0]!+1;
-            bytes+=end-(long)first[1]!;
+            var rows=_lib.Db.QueryScalar<long>("SELECT count(*) FROM plan_activity");
+            count+=rows;
+            bytes+=rows==last-(long)first[0]!+1 ? end-(long)first[1]! :
+                _lib.Db.QueryScalar<long>("SELECT sum(length(CAST(data AS BLOB))) FROM plan_activity");
         }
         return new Row{["count"]=count,["bytes"]=bytes,["policy"]=ActivityPolicy()};
     });
@@ -56,13 +58,41 @@ public sealed partial class ThemePlans
         if(S(policy,"mode")=="forever")return;
         bool size=S(policy,"mode")=="size";
         long limit=Json.GetLong(policy,"limit")!.Value*(size?MB:1);
-        long cutoff=(size?end:seq)-limit;
-        if(seq>0 && cutoff>0)
-            _lib.Db.Execute(size?"DELETE FROM plan_activity WHERE pos<?":"DELETE FROM plan_activity WHERE seq<=?",cutoff);
+        if(seq>0 && (size?end:seq)>limit)
+        {
+            long first=_lib.Db.QueryScalar<long>("SELECT min(seq) FROM plan_activity");
+            long rows=_lib.Db.QueryScalar<long>("SELECT count(*) FROM plan_activity");
+            if(rows==seq-first+1)
+            {
+                // The normal contiguous log can trim directly by the indexed
+                // positions. Avoid walking an entire large history on each append.
+                if(size)_lib.Db.Execute("DELETE FROM plan_activity WHERE pos<?",end-limit);
+                else if(rows>limit)_lib.Db.Execute("DELETE FROM plan_activity WHERE seq<=?",seq-limit);
+            }
+            else if(size)
+            {
+                // An interior deletion leaves a gap in both seq and pos.
+                _lib.Db.Execute("""
+                    DELETE FROM plan_activity WHERE seq<=(
+                        SELECT max(seq) FROM (
+                            SELECT seq,sum(length(CAST(data AS BLOB))) OVER (ORDER BY seq DESC) AS bytes
+                            FROM plan_activity
+                        ) WHERE bytes>?
+                    )
+                    """,limit);
+            }
+            else if(rows>limit)
+                _lib.Db.Execute("""
+                    DELETE FROM plan_activity WHERE seq<=(
+                        SELECT seq FROM plan_activity ORDER BY seq DESC LIMIT 1 OFFSET ?
+                    )
+                    """,limit);
+        }
         var old=OldActivity();
         if(old.Length==0)return;
-        // Until the original tail is exhausted, the new entries start at pos 0 and seq 1.
-        long remaining=-cutoff;
+        long remaining=limit-(seq==0 ? 0 : _lib.Db.QueryScalar<long>(size
+            ? "SELECT coalesce(sum(length(CAST(data AS BLOB))),0) FROM plan_activity"
+            : "SELECT count(*) FROM plan_activity"));
         int keep=0;
         foreach(var item in old)
         {
@@ -99,10 +129,10 @@ public sealed partial class ThemePlans
     internal void AppendActivity(Row record)
     {
         EnsureLog();
-        var (seq,end)=Tail();
+        var (_,end)=Tail();
         string data=Json.Serialize(record);
         _lib.Db.Execute("INSERT INTO plan_activity(pos,plan,status,data) VALUES(?,?,?,?)",end,S(record,"id"),S(record,"status"),data);
-        TrimActivity(ActivityPolicy(),seq+1,end+System.Text.Encoding.UTF8.GetByteCount(data));
+        TrimActivity(ActivityPolicy(),_lib.Db.LastInsertRowId(),end+System.Text.Encoding.UTF8.GetByteCount(data));
     }
 
     // Positive cursors are SQLite row IDs. The original list uses 0, -1, ...
@@ -235,30 +265,32 @@ public sealed partial class ThemePlans
             return ancestors.Contains(group)&&Json.GetBool(target,"recursive")==true?1:0;
         }
         var all=All().ToList();
-        var basic=all.Where(p=>!IsConditional(p)).ToDictionary(p=>S(p,"id"));
+        var basic=all.ToDictionary(p=>S(p,"id"));
         var result=new List<Row>();
         foreach(var plan in all)
         {
             int severity=0;
             var details=new List<string>();
-            if(!IsConditional(plan)) severity=Impact(plan);
-            else
+            void Visit(Row node,string path,int depth)
             {
-                int n=0,count=Rules(plan).Length;
-                foreach(var binding in Destinations(plan))
+                if(!IsContainer(node))
                 {
-                    string place=++n>count?"备用目标":"条件 "+n;
-                    Row? target=Json.AsDict(binding);
+                    int level=Impact(node);
+                    severity=Math.Max(severity,level);
+                    if(level>0&&path!="")details.Add(path);
+                    return;
+                }
+                if(depth>=3)return;
+                int n=0,count=Rules(node).Length;
+                foreach(var binding in Destinations(node))
+                {
+                    string place=path+(++n>count?"备用目标":(IsMix(node)?"目标 ":"条件 ")+n);
+                    if(binding is Row direct)Visit(direct,place,depth+1);
                     if(binding is string id && basic.TryGetValue(id,out var linked))
-                    {
-                        target=linked;
-                        place+=" 经「"+S(linked,"name")+"」";
-                    }
-                    if(target==null || Impact(target)==0)continue;
-                    severity=Math.Max(severity,Impact(target));
-                    details.Add(place);
+                        Visit(linked,place+" 经「"+S(linked,"name")+"」",depth+1);
                 }
             }
+            Visit(plan,"",1);
             if(severity==0) continue;
             result.Add(new Row{
                 ["name"]=S(plan,"name"),["via"]=string.Join("、",details),["broken"]=severity==2,

@@ -5,9 +5,9 @@ const quantity=$('#quantity'), wall=$('#photoWall'), viewer=$('#viewer'), albumV
 const categories=['预览','原稿','过程','工程素材','图片'];
 quantity.innerHTML=Array.from({length:9},(_,i)=>'<option value="'+(i+2)+'">'+(i+2)+' 个候选</option>').join('');
 quantity.value='5';
-quantity.onchange=()=>drawPane(true);
-$('#contrast').onclick=()=>{contrast=!contrast;drawPane(true);};
-// 只在本窗口复用最近的实窗图，版本、明暗或字体变化时重新采集。
+quantity.onchange=()=>drawPane();
+$('#contrast').onclick=()=>{contrast=!contrast;drawPane();};
+// 窗口内保留最近 24 组，未命中时由宿主读取磁盘缓存或采集。
 const sceneCache=new Map();
 function cacheScene(id,value){
   sceneCache.delete(id);
@@ -15,11 +15,17 @@ function cacheScene(id,value){
   if(sceneCache.size>24)sceneCache.delete(sceneCache.keys().next().value);
 }
 const auxWindows=$('#auxWindows'),auxGrid=$('#auxGrid'),auxStatus=$('#auxStatus');
-const windowNames=['菜单','状态提示','候选提示','通知','工具栏'];
+const windowNames=['菜单','状态提示','候选提示','通知','工具栏','模式徽标'];
 let auxKey='',auxTimer,auxTicket=0,auxBusy=false,stageWindow=-1;
 auxGrid.innerHTML=windowNames.map((name,i)=>'<button data-window="'+i+'" title="放大查看'+name+'"><span>'+name+'</span><div class="preview"><img alt="'+name+'"></div></button>').join('');
 $('#stageWindows').innerHTML=windowNames.map((name,i)=>'<button data-window="'+i+'">'+name+'</button>').join('');
 const auxCells=$$('#auxGrid .preview');
+// 缩略图最多按实际物理像素显示，避免高 DPI 屏幕二次放大。
+function sizeAuxImage(img){
+  if(img.naturalWidth)img.style.maxWidth=img.naturalWidth/devicePixelRatio+'px';
+}
+for(const cell of auxCells)cell.querySelector('img').addEventListener('load',e=>sizeAuxImage(e.target));
+window.addEventListener('resize',()=>{for(const cell of auxCells)sizeAuxImage(cell.querySelector('img'));});
 function savedScene(t,names){
   // 只用当前工程同版本、同场景的成图，避免拿过程图或其它主题的预览代替。
   if(t.installed!==false||collection?.item!==t||!t.version)return;
@@ -45,10 +51,10 @@ function stageAuxImage(){
 }
 function drawAux(t,force=false){
   if(!auxWindows.open||auxWindows.hidden||!t||pane.hidden)return;
-  const id=JSON.stringify(['windows',t.id,t.revision,style,t.installed,data.settings.font]);
+  const id=JSON.stringify(['windows',t.id,t.version,style,t.installed,!!data.current,data.settings.font]);
   if(!force&&auxKey===id)return;
   stopAux();auxKey=id;
-  const ticket=auxTicket,frames=[],args={key:t.id,revision:t.revision,layout:'horizontal',style,scene:'windows',toolbar:!data.current||t.installed===false};
+  const ticket=auxTicket,frames=[],args={key:t.id,revision:t.revision,layout:'horizontal',style,force,scene:'windows',toolbar:!data.current||t.installed===false};
   const put=(index,src)=>{
     if(ticket!==auxTicket||!src)return;
     frames[index]=src;
@@ -71,7 +77,10 @@ function drawAux(t,force=false){
   auxStatus.hidden=false;
   auxTimer=setTimeout(async()=>{
     auxBusy=true;
-    const requests=[send('sampleWindows',args,put)];
+    const requests=[
+      send('sampleWindows',args,put),
+      send('sampleWindows',{...args,scene:'mode_label'},(_,src)=>put(5,src))
+    ];
     if(!args.toolbar)requests.push(send('native',{...args,kind:'toolbar',count:5}).then(src=>put(4,src)));
     const results=await Promise.allSettled(requests);
     if(ticket!==auxTicket)return;
@@ -106,7 +115,7 @@ $('#stageWindows').onclick=e=>{
 
 function drawNative(t,force){
   const sample=layout==='expanded'||t.installed===false;
-  const count=Number(quantity.value), id=JSON.stringify(['native',t.id,t.revision,layout,style,count,!!data.current,creator,t.installed,data.settings.font]);
+  const count=Number(quantity.value), id=JSON.stringify(['native',t.id,t.version,layout,style,count,!!data.current,creator,t.installed,data.settings.font]);
   if(!force&&shownCase===id)return;
   stopDraw();shownCase=id;
   const ticket=++drawNumber, box=$('#nativeImage'), status=$('#sampleStatus');
@@ -128,12 +137,12 @@ function drawNative(t,force){
         liveDraw=ticket;
         const expanded=layout==='expanded';
         const ok=await send('sampleWindows',{key:t.id,revision:t.revision,layout:expanded?'horizontal':layout,
-          style,count,scene:expanded?'expanded':'candidate'},(_,src)=>{url=src;});
+          style,count,force,scene:expanded?'expanded':'candidate'},(_,src)=>{url=src;});
         if(ticket!==drawNumber)return;
         if(!ok||!url)throw new Error('未取得完整预览，请重试。');
         cacheScene(id,url);
         status.hidden=true;
-      }else url=data.current?await send('native',{key:t.id,layout,style,count}):await imageFor(t,'horizontal','light');
+      }else url=data.current?await send('native',{key:t.id,layout,style,count,force}):await imageFor(t,'horizontal','light');
       if(ticket!==drawNumber)return;
       if(!url)throw new Error('清风未连接，当前无缩略图。');
       paint(box,url);
@@ -148,10 +157,9 @@ function drawNative(t,force){
     }finally{if(liveDraw===ticket)liveDraw=0;}
   },90);
 }
-function checkCapture(box,ticket){
+function checkCapture(box){
   const img=box.querySelector('img');
-  img.decode().then(()=>{
-    if(ticket!==drawNumber)return;
+  return img.decode().then(()=>{
     const c=document.createElement('canvas');c.width=96;c.height=48;
     const ctx=c.getContext('2d');ctx.drawImage(img,0,0,96,48);
     const pixels=ctx.getImageData(8,15,80,29).data;
@@ -159,14 +167,12 @@ function checkCapture(box,ticket){
     for(let i=0;i<pixels.length;i+=4)if(pixels[i+3]>210){
       solid++;if(pixels[i]+pixels[i+1]+pixels[i+2]<8)black++;
     }
-    if(solid>250&&black<solid*.87)return;
-    contrast=false;drawPane(true);
-    toast('隔离窗口疑似采集异常，已返回清风原生预览。',true);
-  }).catch(()=>{});
+    return solid>250&&black<solid*.87;
+  }).catch(()=>false);
 }
 function caption(x){return (x.owner?titleOf(byId.get(x.owner))+' · ':'')+(x.saved?'工程 · ':'')+x.category+(x.version?' · v'+x.version:'');}
 function thumb(x){
-  return '<button class="photo" data-picture="'+x.id+'" title="'+esc(x.name+'　'+x.path)+'"><img loading="lazy" decoding="async" src="'+x.url+'" alt="'+esc(x.name)+'"><span>'+esc(x.name)+'</span><small>'+esc(caption(x))+'</small></button>';
+  return '<button class="photo" data-picture="'+esc(x.id)+'" title="'+esc(x.name+'　'+x.path)+'"><img loading="lazy" decoding="async" src="'+esc(x.url)+'" alt="'+esc(x.name)+'"><span>'+esc(x.name)+'</span><small>'+esc(caption(x))+'</small></button>';
 }
 function openFolder(name){return run(()=>send('folder',{key:selected,name}));}
 // 两个开关属于窗口布局。只在初次载入时恢复，换款、刷新或临时隐藏目录都不改偏好。
@@ -251,6 +257,10 @@ $('#compareWork').onclick=async()=>{
   if(!retry.isConnected)box.append(retry);
 };
 function paintInfo(t,album){
+  if(t.id===selected&&t.project?.editable){
+    t.project.firstDraft=album.firstDraft;
+    showThemeFacts(t);
+  }
   const read=$('#readIntro'),hasLog=album.docs.includes('CHANGELOG.md');
   read.hidden=!album.docs.includes('README.md');
   read.onclick=()=>reading.open('README.md');
@@ -454,7 +464,7 @@ function drawFolders(){
       (!path&&canManagePhotos?item(photoFavorites,0):'')+
       (open?node.children.map((child,i)=>item(child,depth+1,i)).join(''):'');
   }
-  const focus=document.activeElement,dir=focus.closest('#sourceTree [data-dir]')?.dataset.dir;
+  const focus=document.activeElement,dir=focus?.closest('#sourceTree [data-dir]')?.dataset.dir;
   treeBox.innerHTML=item('',-1);treeBox.scrollTop=old;
   if(dir!==undefined){
     const button=focus.matches('.srcExpand')?'.srcExpand':'.srcName';
@@ -561,6 +571,16 @@ function leaveAlbum(invalidate=true){
   albumView.hidden=true;document.body.classList.remove('showPhotos');markPhotoNav();
   wall.replaceChildren();$('#canvas img').removeAttribute('src');showPane();
 }
+const photoSearchTerms=new WeakMap();
+function photoMatches(x,words){
+  if(!words.length)return true;
+  let text=photoSearchTerms.get(x);
+  if(text===undefined){
+    text=normalize([x.name,x.owner,x.path,x.version].join(' '));
+    photoSearchTerms.set(x,text);
+  }
+  return words.every(w=>text.includes(w));
+}
 function renderWall(prefer=null){
   const rows=overview.filter(x=>folderPath===photoFavorites?x.favorite:!folderPath||x.directory===folderPath||x.directory.startsWith(folderPath+'/'));
   const words=photoQuery.value.trim().split(/\s+/).map(normalize).filter(Boolean);
@@ -569,7 +589,7 @@ function renderWall(prefer=null){
   if(!options.includes(photoFilter))photoFilter='全部';
   photoFilters.innerHTML=options.map(name=>'<option>'+name+'</option>').join('');
   photoFilters.value=photoFilter;
-  filteredPhotos=rows.filter(x=>keep(x,photoFilter)&&words.every(w=>normalize([x.name,x.owner,x.path,x.version].join(' ')).includes(w)));
+  filteredPhotos=rows.filter(x=>keep(x,photoFilter)&&photoMatches(x,words));
   $('#folderTitle').textContent=imageTree.get(folderPath).name;$('#folderTitle').title=folderPath;
   $('#photoCount').textContent=filteredPhotos.length+' 张';
   thumbLoader.disconnect();
@@ -956,7 +976,43 @@ function albumKey(e){
 
 // 描述与标签沿用当前工程，只在窗口内按工程保留未保存草稿。
 const metaDrafts=new Map(), metaEditor=$('#metaEditor'), descriptionField=$('#metaDescription'), tagsField=$('#metaTags');
-const draftKey=key=>JSON.stringify([data.settings.directories?.projects,key]);
+// Workspace paths use a display label as their first component. That label
+// may change if a second folder with the same name is enabled.
+function projectPath(value){
+  return String(value||'').replaceAll('\\','/').replace(/\/+/g,'/').replace(/\/\.(?=\/|$)/g,'').replace(/\/$/,'').toLowerCase();
+}
+function draftKey(key){
+  const root=projectPath(data.settings.directories?.projects||data.settings.workspace);
+  const sub=projectPath(byId.get(key)?.project?.path).split('/').slice(1).join('/');
+  return JSON.stringify([root,sub,key]);
+}
+function projectDrafts(include=()=>true){
+  const meta=[...metaDrafts].filter(([key])=>include(key));
+  const configs=[...(themeConfig.draftKeys||[])].filter(include);
+  const changed=meta.filter(([,d])=>d.description!==d.originalDescription||d.tags!==d.originalTags);
+  const labels=[];
+  if(changed.length)labels.push(changed.length+' 款作品的描述或标签');
+  if(configs.length)labels.push(configs.length+' 款作品的 TOML');
+  return {labels,discard(){
+    for(const [key,draft] of meta)if(metaDrafts.get(key)===draft)metaDrafts.delete(key);
+    for(const key of configs)themeConfig.discardDraft(key);
+  }};
+}
+// Only an explicit workspace change can discard drafts. A temporary scan
+// failure or an unavailable drive must leave the user's text recoverable.
+function leavingProjects(enabled,dirs){
+  const root=projectPath(dirs?.projects),disabled=dirs?.disabled||[];
+  const nested=['originals','drafts','packages','archive'].map(k=>dirs?.[k]).concat(dirs?.extras||[])
+    .filter(Boolean).map(projectPath).filter(path=>path.startsWith(root+'/'));
+  const excluded=[...(dirs?.exclude||[]).map(projectPath),...nested];
+  return projectDrafts(key=>{
+    if(!enabled||!root||disabled.includes('projects'))return true;
+    const [prior,sub]=JSON.parse(key);
+    if(prior!==root)return true;
+    const folder=sub?root+'/'+sub:root;
+    return excluded.some(dir=>folder===dir||folder.startsWith(dir+'/'));
+  });
+}
 function updateIntroduction(t){
   $('#copySection').hidden=!t.description&&!t.tags.length&&!(creator&&t.project?.editable)&&$('#readIntro').hidden;
 }
@@ -980,11 +1036,14 @@ function validateMeta(draft){
   $('#metaSave').disabled=!!warning||!!draft.saving;
 }
 $('#metaEdit').onclick=async()=>{
-  const t=byId.get(selected),key=draftKey(t.id);
+  const t=byId.get(selected);
+  if(!creator||!t?.project?.editable)return;
+  const key=draftKey(t.id);
+  if(themeConfig.hasDraft(t))return themeConfig.open('intro');
   try{
     $('#metaEdit').disabled=true;
     const meta=await send('projectMeta',{key:t.id});
-    if(selected!==t.id||draftKey(t.id)!==key||!creator)return;
+    if(selected!==t.id||draftKey(t.id)!==key||!creator||!settingsPane.hidden||reading.active||themeConfig.hasDraft(t))return;
     meta.originalDescription=meta.description;
     meta.originalTags=meta.tags;
     metaDrafts.set(key,meta);showMetadata(t);descriptionField.focus();
@@ -993,10 +1052,12 @@ $('#metaEdit').onclick=async()=>{
 };
 descriptionField.oninput=tagsField.oninput=()=>{
   const draft=metaDrafts.get(draftKey(selected));
+  if(!draft||draft.saving)return;
   draft.description=descriptionField.value;draft.tags=tagsField.value;validateMeta(draft);
 };
 $('#metaCancel').onclick=()=>{
-  metaDrafts.delete(draftKey(selected));showMetadata(byId.get(selected));
+  metaDrafts.delete(draftKey(selected));
+  if(byId.has(selected))showMetadata(byId.get(selected));
 };
 $('#metaSave').onclick=()=>run(async()=>{
   const key=selected,id=draftKey(key),draft=metaDrafts.get(id);
@@ -1054,15 +1115,14 @@ async function restorePlace(s){
     if(big.open&&s.kind!=='stage')big.close();
     scope=s.scope;q.value=s.query;stage.value=s.stage;sort.value=s.sort;tags=new Set(s.tags);
     validateScope();
-    revealGroup(activeGroup());
     if(view==='names'&&s.kind==='album')changeView('compact');
     installFilter.value=view==='names'?s.install:'all';
     selected=byId.has(s.selected)?s.selected:data.current||data.items[0]?.id;
     paneOpen=s.paneOpen;layout=s.layout;style=s.style;quantity.value=s.count;
-    $$('.tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
+    $$('.tabs button[data-layout],.tabs button[data-style]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
     renderNav();render();showPane();
     $('#scroll').scrollTop=s.scroll;nav.scrollTop=s.side;$('#paneBody').scrollTop=s.right;
-    if(s.record&&s.record.key===selected&&creator&&byId.get(selected)?.project&&!pane.hidden)
+    if(s.record&&s.record.key===selected&&reading.available(s.record)&&!pane.hidden)
       await reading.display({...s.record});
     if(s.kind==='stage'){
       if(big.open)renderStage();else openStage();

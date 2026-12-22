@@ -72,7 +72,6 @@ function moveGroupFolder(group){
   $('#save').onclick=()=>run(async()=>{
     const parent=Number(destination.value)||null;
     const state=await send('moveGroup',{gid:group.id,parent});
-    revealGroup(state.groups.find(g=>g.id===group.id));
     setState(state);
     modal.close();
     groupButton(group.id)?.scrollIntoView({block:'nearest'});

@@ -129,6 +129,7 @@ function paintRoom(state,reveal=false,sync=false){
   if(!sync||previous.values.theme!==values.theme||previous.original.theme!==original.theme)roomThemes(reveal);
 }
 function roomError(message){
+  clearInterval(roomSyncTimer);
   $('#roomReason').textContent=message;
   roomMessage.hidden=false;
   $('#roomStatus').textContent='已暂停 · 继续时将重新核对清风设置';
@@ -139,14 +140,20 @@ function roomError(message){
 }
 // 只在前台试打时核对设置，不读取稿纸内容，也不打断正在进行的输入法组合。
 async function syncRoom(){
-  if(room.hidden||roomClosing||roomPending||roomSyncing||roomState?.paused||!roomMessage.hidden||!document.hasFocus())return;
+  const before=roomState;
+  const current=()=>before&&before===roomState&&!before.paused&&!room.hidden&&!roomClosing&&!roomPending&&roomMessage.hidden&&document.hasFocus();
+  if(roomSyncing||!current())return;
   roomSyncing=true;
   try{
     const state=await send('roomSync');
-    if(state&&!roomClosing&&!room.hidden&&!roomPending&&roomMessage.hidden)paintRoom(state,state.values.theme!==roomState.values.theme,true);
+    if(state&&current())paintRoom(state,state.values.theme!==before.values.theme,!state.paused);
   }catch(error){
-    if(!roomClosing&&!room.hidden)roomError(error.message);
+    if(current())roomError(error.message);
   }finally{roomSyncing=false;}
+}
+function startRoomSync(){
+  clearInterval(roomSyncTimer);
+  roomSyncTimer=setInterval(syncRoom,1200);
 }
 roomRetry.onclick=async()=>{
   if(roomPending||roomClosing||room.hidden||roomMessage.hidden)return;
@@ -157,6 +164,7 @@ roomRetry.onclick=async()=>{
     const state=await send('roomRetry');
     if(roomClosing||room.hidden)return;
     paintRoom(state);
+    startRoomSync();
     if(!state.paused)roomText.focus({preventScroll:true});
   }catch(error){
     if(!roomClosing)roomError(error.message);
@@ -183,7 +191,7 @@ async function openRoom(){
     setPaperTone(darkRoomUi()||data.settings.lightUiDarkPaper===true);
     document.body.classList.add('inRoom');
     room.hidden=false;
-    roomSyncTimer=setInterval(syncRoom,1200);
+    startRoomSync();
     sizeRoom();
     rulePaper();
     if(target&&target.installed!==false&&target.id!==state.values.theme&&!state.paused){
@@ -209,15 +217,16 @@ async function changeRoom(field,value){
   roomText.readOnly=true;
   try{
     const state=await send(field?'roomUpdate':'roomReset',{field,value});
-    if(roomClosing)return;
+    if(roomClosing||room.hidden)return;
     paintRoom(state,!field);
     if(!state.paused)roomText.focus();
-  }catch(error){roomError(error.message);}
+  }catch(error){if(!roomClosing&&!room.hidden)roomError(error.message);}
   finally{roomPending=false;}
 }
 async function leaveRoom(){
   if(roomClosing||room.hidden)return;
   roomClosing=true;
+  clearInterval(roomSyncTimer);
   $('.roomSide').inert=true;
   roomText.readOnly=true;
   $('#roomExit').disabled=true;
@@ -225,7 +234,6 @@ async function leaveRoom(){
   try{
     const stopped=!roomMessage.hidden;
     const notice=await send('roomExit');
-    clearInterval(roomSyncTimer);
     roomText.value=$('#roomQuery').value='';
     roomState=null;
     roomList.replaceChildren();

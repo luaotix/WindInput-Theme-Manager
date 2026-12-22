@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Wtm.Core;
 using Wtm.Sqlite;
 using Row = System.Collections.Generic.Dictionary<string, object?>;
@@ -24,7 +27,7 @@ static class Program
         catch (Exception ex)
         {
             _failed++;
-            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+            Console.WriteLine($"[FAIL] {name}: {ex}");
         }
     }
 
@@ -119,6 +122,16 @@ static class Program
         }
     }
 
+    static readonly byte[] Pixel=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+    sealed class PreviewWind : FakeWind
+    {
+        public int Calls;
+        public override byte[] Render(string key,string layout,string style,int? count=null)
+        {
+            Calls++; return Pixel;
+        }
+    }
+
     sealed class PlanWind : FakeWind
     {
         public bool NewTheme, Fail, ExtraSeries;
@@ -142,7 +155,7 @@ static class Program
         public string Current = "alpha";
         public int Writes, CliCalls;
         public bool Uncertain, Incomplete, Builtin;
-        public OnlineWind(string root) : base(Path.Combine(root,"wind_input.exe"), root) {}
+        public OnlineWind(string root,bool detected=false) : base(detected?null:Path.Combine(root,"wind_input.exe"), root) {}
         public override string Cli(params string[] args)
         {
             CliCalls++;
@@ -199,13 +212,320 @@ static class Program
         Bytes(Encoding.ASCII.GetBytes("wght"));Long(100<<16);Long(400<<16);Long(900<<16);Short(0);Short(256);
     }
 
-    static int Main()
+    static ProcessStartInfo TestProcess(string mode) => new()
     {
+        FileName = typeof(Program).Assembly.Location, Arguments = mode,
+        UseShellExecute = false, CreateNoWindow = true,
+        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+    };
+
+    static int Main(string[] args)
+    {
+        // A synthetic preview tree that ignores EOF, without Python or an input method.
+        if (args.Length == 1 && args[0] == "--idle-child") { Thread.Sleep(15000); return 0; }
+        if (args.Length == 1 && args[0] == "--blocked-sampler")
+        {
+            if(Console.ReadLine()==null)return 0;
+            using var child=Process.Start(TestProcess("--idle-child"));
+            Console.WriteLine(Json.Serialize(new{frame=child.Id.ToString()}));
+            Console.Out.Flush();
+            Thread.Sleep(15000);
+            return 0;
+        }
         Console.OutputEncoding = Encoding.UTF8;
         SwitchGate.InitializeTestScope(Guid.NewGuid());
         var root = TempDir();
         try
         {
+            Check("A blocked sampler and its child exit together; racing submissions cannot restart it", () =>
+            {
+                var first=new TaskCompletionSource<int>();
+                int starts=0;
+                using var preview=new ExternalPreview(()=>{
+                    Interlocked.Increment(ref starts);
+                    return new PreviewSession(TestProcess("--blocked-sampler"));
+                });
+                void Submit()=>preview.Submit(77,new(){["id"]="demo",["revision"]="r"},
+                    new(){["revision"]="r",["layout"]="horizontal",["style"]="light"},data=>{
+                        var reply=Json.AsDict(Json.Deserialize(Json.Serialize(data)));
+                        if(Json.GetString(reply,"frame") is string frame)first.TrySetResult(int.Parse(frame));
+                        if(Json.GetString(reply,"error") is string error)first.TrySetException(new Exception(error));
+                    },null,"examples",new());
+                Submit();
+                Assert(first.Task.Wait(5000),"Sampler did not receive the request");
+                using var child=Process.GetProcessById(first.Task.Result);
+                var clock=Stopwatch.StartNew();
+                preview.Dispose();
+                Assert(child.WaitForExit(1500)&&clock.ElapsedMilliseconds<4500,"Preview tree left running");
+                AssertThrows(Submit,"Submission accepted during shutdown");
+                Assert(starts==1,"Started another session after shutdown");
+            });
+            Check("A sampler that never reads a large request cannot stall shutdown", () =>
+            {
+                using var session=new PreviewSession(TestProcess("--idle-child"));
+                using var process=Process.GetProcessById(session.Process.Id);
+                var response=session.ExchangeAsync(new byte[256*1024]);
+                Assert(!response.IsCompleted,"A blocked write was expected");
+                session.Dispose();
+                Assert(process.WaitForExit(2000),"Stalled input kept the sampler alive");
+                Assert(SpinWait.SpinUntil(()=>response.IsCompleted,2000),"Preview I/O left outstanding");
+            });
+            Check("SQLite first-row reads, nested rollback, immediate boundaries and disposal", () =>
+            {
+                using var db=SqliteDb.Open(":memory:",true);
+                db.Exec("CREATE TABLE values_test(n INTEGER)");
+                db.RunInTransaction(()=>{
+                    db.Execute("INSERT INTO values_test VALUES(1)");
+                    AssertThrows(()=>db.RunInTransaction(()=>{
+                        db.Execute("INSERT INTO values_test VALUES(2)");
+                        throw new InvalidOperationException("inner");
+                    }),"Inner failure swallowed");
+                    db.RunInTransaction(()=>db.Execute("INSERT INTO values_test VALUES(3)"),immediate:true);
+                },immediate:true);
+                Assert(db.QueryScalar<long>("SELECT sum(n) FROM values_test")==4,"Nested transaction leaked or rolled back outer work");
+                db.RunInTransaction(()=>AssertThrows(()=>db.RunInTransaction(()=>{},immediate:true),"Deferred lock silently upgraded"));
+                const string query="SELECT 7 UNION ALL SELECT abs(-9223372036854775808)";
+                Assert(db.QueryScalar<long>(query)==7,"QueryOne stepped past its first result");
+                AssertThrows(()=>db.Query(query),"Invalid second row unexpectedly valid");
+                db.Dispose();
+                AssertThrows(()=>db.Query("SELECT 1"),"Disposed database reused");
+            });
+            Check("Backup retries a temporary lock and releases the destination", () =>
+            {
+                var file=Path.Combine(root,"busy.sqlite3");
+                using var source=SqliteDb.Open(file,true,timeoutMs:0);
+                using var target=SqliteDb.Open(":memory:",true,timeoutMs:0);
+                source.Exec("CREATE TABLE test(v TEXT); INSERT INTO test VALUES('ok')");
+                using var locked=new ManualResetEventSlim();
+                var holder=Task.Run(()=>{
+                    using var other=SqliteDb.Open(file,false,timeoutMs:0);
+                    other.Exec("BEGIN EXCLUSIVE");
+                    locked.Set();
+                    Thread.Sleep(150);
+                    other.Exec("COMMIT");
+                });
+                Assert(locked.Wait(3000),"No exclusive lock");
+                source.BackupTo(target);
+                holder.GetAwaiter().GetResult();
+                Assert(target.QueryScalar<string>("SELECT v FROM test")=="ok"&&target.QueryScalar<string>("PRAGMA integrity_check")=="ok","Bad copy");
+            });
+            Check("Ordinary gallery and manual switch prefer a complete online list, with one write at most", () =>
+            {
+                var wind=new OnlineWind(root,detected:true);
+                var scan=wind.Scan();
+                Assert(scan.Current=="alpha"&&scan.Items.Count==2&&wind.CliCalls==0,"Gallery spawned CLI");
+                AssertThrows(()=>wind.Switch("beta","other"),"Stale selection accepted");
+                Assert(wind.Writes==0&&wind.Switch("beta","alpha")=="alpha"&&wind.Writes==1&&wind.CliCalls==0,"Manual switch not confirmed");
+                wind.Uncertain=true;
+                AssertThrows(()=>wind.Switch("alpha","beta"),"Uncertain write accepted");
+                Assert(wind.Writes==2&&wind.CliCalls==0,"Duplicate write after timeout");
+                wind.Incomplete=true;
+                Assert(wind.Scan().Current=="alpha"&&wind.CliCalls==1,"Invalid list accepted");
+                var explicitPath=new OnlineWind(root);
+                Assert(explicitPath.Scan().Current=="alpha"&&explicitPath.CliCalls==1,"Explicit installation was ignored");
+            });
+            Check("Composition alternates independent rounds, skips unavailable pools and commits only on success", () =>
+            {
+                var dir=Path.Combine(root,"mixed");
+                var wind=new PlanWind{ExtraSeries=true,NewTheme=true};
+                using var ui=new Manager(dir,false,wind,true,Path.Combine(root,"test.exe"));
+                var p=ui.Plans;
+                var light=new GroupFolders(ui).Create("浅色",null);
+                var dark=new GroupFolders(ui).Create("深色",null);
+                foreach(string key in new[]{"alpha","beta","spring","yyy"})
+                    ui.Db.Execute("INSERT INTO members(gid,theme) VALUES(?,?)",key is "alpha" or "beta"?light:dark,key);
+                Row Group(long id)=>new(){["target"]=new Row{["scope"]="group",["value"]=id.ToString(),["mode"]="round"}};
+                var draft=new Row{["name"]="交替",["mode"]="combine",["pick"]="cycle",["rules"]=new[]{
+                    Group(light),new Row{["target"]=new Row{["scope"]="fav",["mode"]="random"}},Group(dark)}};
+                var combo=p.Save(draft);
+                string id=(string)combo["id"]!;
+                string State()=>Json.Serialize(p.Load(id));
+                var before=State();
+                var preview=p.Preview(new(combo){["drawCount"]=100});
+                var seq=(string[])preview["sequence"]!;
+                Assert(seq.Length==100&&seq.Select((key,i)=>(key is "alpha" or "beta")==(i%2==0)).All(x=>x),"Not alternating");
+                Assert(seq.Take(4).Distinct().Count()==4&&before==State(),"Repeated before round end or preview writes");
+                Assert(p.Execute(id,SwitchSource.Page)=="beta","First target");
+                before=State();
+                wind.Fail=true;
+                AssertThrows(()=>p.Execute(id,SwitchSource.Phrase),"Failure accepted");
+                Assert(State()==before,"Failed switch consumed a target");
+                wind.Fail=false;
+                using(var cli=new Manager(dir,true,wind,true))
+                    Assert(cli.Plans.Execute(id,SwitchSource.Phrase) is "spring" or "yyy","Position lost on reopen");
+                var renamed=PlanDraft.Read(Json.Serialize(p.CliGet(id)));
+                renamed["name"]="浅深";
+                p.Save(renamed);
+                Assert(p.Execute(id,SwitchSource.Phrase)=="alpha","Rename lost child round");
+                var log=Activity(ui).First();
+                Assert(Json.AsArray(log["path"])!.Length==2&&Json.AsArray(log["levels"])!.Length==2,"Missing route log");
+                var repeat=new Row(draft){["name"]="重复",["rules"]=new[]{Group(light),Group(light)}};
+                AssertThrows(()=>p.Save(repeat),"Duplicate targets accepted");
+                var lightCycle=Group(light);
+                ((Row)lightCycle["target"]!)["mode"]="cycle";
+                var byTime=p.Save(new(){["name"]="按时间顺序",["mode"]="conditional",["rules"]=new[]{lightCycle}});
+                var alternating=p.Save(new(){["name"]="隔次轮换",["mode"]="combine",["pick"]="cycle",
+                    ["rules"]=new[]{new Row{["target"]=byTime["id"]},Group(dark)}});
+                var simulated=(string[])p.Preview(new(alternating){["drawCount"]=10})["sequence"]!;
+                Assert(simulated[0]=="beta"&&simulated[2]=="alpha","Nested cycle kept returning to first theme");
+                for(int i=0;i<3;i++){
+                    var actual=p.Execute((string)alternating["id"]!,SwitchSource.Page);
+                    if(i!=1)Assert(actual==simulated[i],"Cycle diverged from preview");
+                }
+                ui.Db.Execute("DELETE FROM members");
+                before=State();
+                AssertThrows(()=>p.Execute(id,SwitchSource.Phrase),"Empty plan executed");
+                Assert(State()==before,"Empty plan consumed progress");
+            });
+            Check("Composition uses target probabilities, nested calendars, shared state and three-level guards", () =>
+            {
+                var wind=new PlanWind{NewTheme=true,ExtraSeries=true};
+                using var ui=new Manager(Path.Combine(root,"nested-combo"),false,wind);
+                var p=ui.Plans;
+                Row Ref(object? target)=>new(){["target"]=target};
+                Row Source(string value)=>new(){["scope"]="author",["value"]=value,["mode"]="round"};
+                Row Mix(string name,string pick,params object?[] stems)=>new(){["mode"]="combine",["name"]=name,
+                    ["pick"]=pick,["rules"]=stems.Select(Ref).ToArray()};
+                Row Timed(string name,object? target)=>new(){["name"]=name,["mode"]="conditional",["rules"]=new[]{Ref(target)}};
+                var a=p.Save(new Row(Source("me")){["name"]="作者"});
+                var calendar=Timed("夜间",a["id"]);
+                var rule=((Row[])calendar["rules"]!)[0];
+                rule["start"]="22:00";rule["end"]="06:00";rule["period"]=new Row{["unit"]="day"};
+                var day=p.Save(calendar);
+                var combo=p.Save(Mix("交替","cycle",day["id"],Source("another")));
+                var id=(string)combo["id"]!;
+                DateTimeOffset At(int hour)=>new(2026,12,21,hour,0,0,TimeSpan.Zero);
+                var report=p.CliPreview(p.CliGet(id),"2026-12-21T22:00",10,true);
+                Assert(((string[][])report["sequencePaths"]!)[0].Length==3,"Missing preview path");
+                Assert(((string[])report["sequence"]!).Distinct().Count()==2,"Held daily choice changed");
+                var first=p.ExecuteAt(id,SwitchSource.Page,At(22));
+                Assert((first is "beta" or "yyy") && Json.AsArray(p.Load((string)a["id"]!)["seen"])!.Length==1,"Reference round lost");
+                Assert(p.ExecuteAt(id,SwitchSource.Page,At(22))=="spring"&&p.ExecuteAt(id,SwitchSource.Page,At(23))==first,"Hold replay failed");
+                Assert(Json.AsArray(p.Load((string)a["id"]!)["seen"])!.Length==1,"Pinned consumed round");
+                AssertThrows(()=>p.Save(Mix("第四层","cycle",combo["id"],Source("me"))),"Fourth level accepted");
+                AssertThrows(()=>p.Save(Timed("双重日历",day["id"])),"Second calendar accepted");
+                var pair=p.Save(Mix("两组","random",Source("me"),Source("another")));
+                var chain=p.Save(Timed("按时间执行组合",pair["id"]));
+                Assert(p.ExecuteAt((string)chain["id"]!,SwitchSource.Phrase,At(10))!=first,"Calendar did not delegate");
+                var invalid=Timed("错误周期",pair["id"]);
+                ((Row[])invalid["rules"]!)[0]["period"]=new Row{["unit"]="week"};
+                AssertThrows(()=>p.Save(invalid),"Period on composite accepted");
+                Row Replace(Row saved,object? child)=>new(saved){["rules"]=new[]{Ref(child),Ref(Source("another"))}};
+                AssertThrows(()=>p.Save(Replace(pair,chain["id"])),"Indirect cycle accepted");
+                AssertThrows(()=>p.Save(Replace(pair,day["id"])),"Parent limit bypass");
+                AssertThrows(()=>p.Save(Replace(pair,pair["id"])),"Self-reference accepted");
+                wind.Config["ui.theme.name"]="alpha";
+                // The previous random execution may already have used a member
+                // of either source. Compare fresh pools, independent of that draw.
+                var weighted=p.Preview(new(pair){["drawCount"]=100,["reset"]=true});
+                double Odds(string name)=>(double)((Row[])weighted["chances"]!).Single(t=>Equals(t["key"],name))["chance"]!;
+                Assert(Odds("spring")==0.5 && Odds("yyy")==0.25,"Weighted by pool size");
+                var cross=p.Save(Mix("单轮分配","round",pair["id"],day["id"]));
+                Row Simulate(Row draft)=>p.Preview(new(draft){["drawCount"]=10,["previewAt"]="2026-12-21T22:00"});
+                // The pair may pick the very theme pinned by the calendar. In
+                // that case the calendar cannot switch until the pair moves on.
+                var shared=Simulate(cross);
+                var paths=(string[][])shared["sequencePaths"]!;
+                var draws=(string[])shared["sequence"]!;
+                Assert(paths.Length==10&&draws.Length==10&&draws.Zip(draws.Skip(1),(x,y)=>x!=y).All(ok=>ok),"Invalid shared target");
+                var held=paths[0][1]=="两组"&&draws[0]==first;
+                Assert((paths[0][1]==paths[1][1])==held,"Did not skip exactly the unavailable target");
+                var disjoint=Simulate(Mix("各自可用","round",Source("another"),day["id"]));
+                var separate=(string[][])disjoint["sequencePaths"]!;
+                Assert(separate.Length==10&&separate[0][1]!=separate[1][1],"Top-level round broken");
+                var state=p.List().First(x=>Equals(x["id"],a["id"]));
+                var parents=Json.AsArray(state["referencedBy"])!.OfType<Row>().ToList();
+                Assert(parents.Count==3&&parents.Count(x=>x["indirect"] is true)==2,"Missing indirect parents");
+                p.Delete((string)a["id"]!,(string)a["revision"]!,parents.Select(x=>x["id"]+":"+x["revision"]).ToList());
+                Assert(p.List().First(x=>Equals(x["id"],id)).ContainsKey("broken"),"Lost nested deletion");
+                AssertThrows(()=>p.Execute(id,SwitchSource.Page),"Deleted descendant executed");
+            });
+            Check("AI CLI discovery, UTF-8 drafts, rules, conflict recovery and phrase verification", () =>
+            {
+                var dir=Path.Combine(root,"cli");
+                var wind=new PlanWind{ExtraSeries=true,NewTheme=true};
+                Manager Open(bool write)=>new(dir,false,wind,true,Path.Combine(root,"WTM.exe"),readOnlyProfile:!write);
+                string Call(string args,string input="",int expected=0)
+                {
+                    var output=new StringWriter();
+                    int exit=PlanCli.Run(args.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries),"test",Open,new StringReader(input),output);
+                    string json=output.ToString().Trim();
+                    Assert(exit==expected && Json.Deserialize(json)!=null,args+" "+json);
+                    return json;
+                }
+                Row Read(string text)=>Json.AsDict(Json.Deserialize(text))!;
+                Assert(Call("").Contains("examples")&&Call("rules").Contains("rare"),"Discovery");
+                Assert(Call("library").Contains("\"installed\":4")&&Call("library series 春 --details").Contains("spring"),"Scopes");
+                Assert(Call("plans")=="[]"&&!Directory.Exists(dir),"Read-only discovery created profile");
+                const string plain="""{"name":"四季","mode":"round","scope":"all","draw":{"cooldown":3,"prefer":"rare","favorite":2}}""";
+                var preview=Call("preview --draws 10",plain);
+                Assert(preview.Contains("cooldown_may_force_rotation")&&preview.Contains("sequence")&&!preview.Contains("chances"),preview);
+                Assert(!Directory.Exists(dir),"Preview created profile");
+                Call("save",plain.Replace("cooldown","coolDown"),2);
+                Call("save",plain.Replace("\"四季\"","\"春\",\"name\":\"秋\""),2);
+                Call("save --link a1",plain,2);
+                Call("save",plain.Replace("all","mine"),1);
+                using(SwitchGate.StartTrial())
+                {
+                    Call("save",plain,1);
+                    Call("preview",plain);
+                }
+                Assert(Call("plans")=="[]","Invalid plan saved");
+                var created=Read(Call("save --link qabc 春风",plain));
+                string id=(string)created["id"]!;
+                Assert(created["linked"] is true&&Call("links "+id).Contains("春风")&&wind.Phrases.Rows.Count==1,"Missing link");
+                Assert(Call("link "+id+" qabc 春风","",1).Contains("link_unconfirmed")&&wind.Phrases.Rows.Count==1,"Duplicate link");
+                Assert(Call("history "+id)=="[]"&&Call("plans").Contains(id),"List");
+                string get=Call("get "+id);
+                var changed=Read(Call("save",get.Replace("四季","四时")));
+                Assert(Equals(changed["id"],id)&&!Equals(changed["revision"],created["revision"]),"Edit lost revision");
+                Call("save",get,1);
+                Assert(Call("get "+id).Contains("四时"),"Stale write won");
+                string condition="""{"mode":"conditional","name":"夜航","rules":[{"target":"REF","start":"22:00","end":"05:00","days":"5","period":{"unit":"week"}},{"target":{"mode":"random","scope":"series","value":"空"}}],"fallback":{"mode":"cycle","scope":"all"}}""".Replace("REF",id);
+                string report=Call("preview --at 2026-12-26T01:00 --details",condition);
+                Assert(report.Contains("\"matched\":1")&&report.Contains("empty_pool")&&report.Contains("chances"),report);
+                Call("preview",condition.Replace("\"week\"","\"bad\""),2);
+                Call("preview",condition.Replace(id,"ffffffff"),1);
+                wind.Phrases.FailAdd=true;
+                var partial=Read(Call("save --link yyy",condition,1));
+                Assert(partial["saved"] is true&&partial.ContainsKey("error"),"Lost partial save");
+                string conditional=(string)partial["id"]!;
+                string edited=Call("get "+conditional);
+                Assert(edited.Contains("slot")&&!edited.Contains("allDay"),"Internal state leaked");
+                Call("save",edited);
+                var first=Json.AsDict(Json.AsArray(Read(edited)["rules"])![0])!;
+                string slot=(string)Json.AsDict(first["period"])!["slot"]!;
+                Assert(Call("get "+conditional).Contains(slot),"Slot lost");
+                Call("preview "+conditional+" --at 2026-12-26T01:00 --draws 100");
+                wind.Phrases.FailAdd=false;
+                Call("link "+conditional+" yyy");
+                Assert(wind.Phrases.Rows.Count==2&&wind.RoomWrites==0&&Equals(wind.Config["ui.theme.name"],"alpha"),"Unexpected write");
+                using var ui=Open(false);
+                Assert(ui.Db.Query("select * from recent").Count==0&&Activity(ui).Length==0,"Preview advanced history");
+                AssertThrows(()=>ui.PutPref("oops",true),"Read-only connection wrote preferences");
+            });
+            Check("AI group filters and editable plans preserve real round and hold state", () =>
+            {
+                string dir=Path.Combine(root,"cli-edit");
+                var wind=new PlanWind();
+                using var ui=new Manager(dir,false,wind,true);
+                var folders=new GroupFolders(ui);
+                long parent=folders.Create("主组",null),child=new GroupFolders(ui).Create("子组",parent);
+                ui.Db.Execute("insert into members(gid,theme) values(?,?)",child,"beta");
+                string Members(bool tree)=>Json.Serialize(ui.Plans.CliLibrary("group",parent.ToString(),tree,false));
+                Assert(Members(false)=="[]"&&Members(true)=="[\"beta\"]","Group recursion");
+                Assert(Json.Serialize(ui.Plans.CliLibrary("","",false,false)).Contains("\"主组\",null,0,1"),"Group counts");
+                var plan=PlanDraft.Read("""{"mode":"conditional","name":"每日","rules":[{"target":{"mode":"round","scope":"all","draw":{"cooldown":"auto"}},"period":{"unit":"day"}}]}""");
+                string id=(string)ui.Plans.SaveFromCli(plan)["id"]!;
+                var at=new DateTimeOffset(2026,12,21,11,0,0,TimeSpan.Zero);
+                ui.Plans.ExecuteAt(id,SwitchSource.Page,at);
+                string export=Json.Serialize(ui.Plans.CliGet(id));
+                Assert(!export.Contains("rounds")&&!export.Contains("holds"),"Progress exported");
+                var draft=PlanDraft.Read(export.Replace("每日","清晨"));
+                ui.Plans.SaveFromCli(draft);
+                var preview=ui.Plans.CliPreview(ui.Plans.CliGet(id),"2026-12-21T12:00",0,false);
+                Assert(Equals(preview["held"],"beta")&&Equals(preview["used"],1),"Edit lost progress");
+            });
             Check("Market compares numeric segments, ignores zero padding and skips unknown versions", () =>
             {
                 Assert(MarketCatalog.Newer("1.10","1.9.5"),"numeric ordering");
@@ -395,7 +715,7 @@ static class Program
                 });
                 var wind=new WindClient { Pipe=name };
                 var client=System.Threading.Tasks.Task.Run(()=>{
-                    try { wind.Exchange("theme.list",new()); throw new Exception("Late read accepted"); }
+                    try { wind.RoomRpc("config.setItems",new(){["items"]=new[]{new Row{["key"]="ui.theme.name",["value"]="demo"}}}); throw new Exception("Late read accepted"); }
                     catch(TimeoutException) { }
                 });
                 Assert(client.Wait(8500),"Client failed to stop after deadline");
@@ -688,6 +1008,82 @@ static class Program
                 Assert(File.Exists(Path.Combine(profile, saved["backup"]!.ToString()!.Replace('/', '\\'))), "Backup missing");
             });
 
+            Check("TOML syntax locations, repeated sections and diagnostics use original UTF-16 text", () =>
+            {
+                var text = "# 🐱中文\n[meta] # 说明\nname='主题'\n[colors]\nbg={light='#FFEE11', dark='#333333'}\n[[skin.decor]]\na=2\n[[skin.decor]]\na=true\n";
+                var result = Json.AsDict(Json.Deserialize(Json.Serialize(ThemeConfig.Inspect(text))))!;
+                var marks = Json.AsArray(result["marks"])!.Select(m => Json.AsArray(m)!).ToArray();
+                string Slice(object?[] m) => text.Substring(Convert.ToInt32(m[0]), Convert.ToInt32(m[1]));
+                foreach (var (kind, expected) in new[] { ("comment", "# 🐱中文"), ("comment","# 说明"), ("table", "[meta]"),
+                    ("key","light"), ("string","'#FFEE11'"), ("number","2"), ("bool","true") })
+                    Assert(marks.Any(m => (string)m[2]! == kind && Slice(m) == expected), $"Missing {kind} {expected}");
+                Assert(marks.Count(m => (string)m[2]! == "array" && Slice(m) == "[[skin.decor]]") == 2, "Repeated arrays merged");
+                var error = Json.AsDict(Json.Deserialize(Json.Serialize(ThemeConfig.Inspect("[meta]\na=1\na=2"))))!;
+                Assert(Json.GetLong(error,"row")==3 && !string.IsNullOrEmpty(Json.GetString(error,"error")), "Duplicate key location");
+            });
+
+            Check("TOML editor binds to the source, shares metadata backups and rejects stale writes", () =>
+            {
+                var area = Directory.CreateDirectory(Path.Combine(root,"editor")).FullName;
+                var folder = Directory.CreateDirectory(Path.Combine(area,"themes","A")).FullName;
+                var dir = Directory.CreateDirectory(Path.Combine(area,"installed","demo")).FullName;
+                var dist = Directory.CreateDirectory(Path.Combine(area,"dist")).FullName;
+                var file = Path.Combine(folder,"theme.toml");
+                var original = "# 第一款 🐱\r\n[meta]\r\nname='demo'\r\nversion='1.0.0'\r\ntags='甲'\r\n[text]\r\nfont_family = '宋体' # 保留\r\n";
+                File.WriteAllText(file,original,new UTF8Encoding(true));
+                File.WriteAllText(Path.Combine(dir,"theme.toml"),"# 安装版");
+                var ws = new Workspace(new(){["projects"]=Path.Combine(area,"themes"),["packages"]=dist});
+                var wind = new WindClient(Path.Combine(area,"clear.exe"),Path.Combine(area,"installed"));
+                var pr = WindClient.ProjectIndex(ws)["demo"];
+                var item = new Row { ["project"]=pr, ["id"]="demo", ["installed"]=true };
+                var first = ThemeConfig.Read(ws,wind,item,new());
+                var text = (string)first["text"]!;
+                Assert(!text.Contains('\r') && text.Contains("宋体") && Json.GetLong(first,"created")>0, "Wrong source");
+                Assert(ThemeConfig.Read(null,wind,item,new())["editable"] is false,"Browse mode wrote project");
+                Row TrySave(string value) => ThemeConfig.Save(area,ws,wind,item,new() {
+                    ["text"]=value,["source"]=first["source"],["revision"]=first["revision"] });
+                var bytes = File.ReadAllBytes(file);
+                Assert(TrySave(text)["changed"] is false && !Directory.Exists(Path.Combine(area,"Backups")), "No-op wrote a file");
+                foreach (var bad in new[] { text + "[bad", text.Replace("demo","other"), text.Replace("'甲'", "'甲,甲'"),
+                             text.Replace("1.0.0","bad"), text.Replace("tags='甲'","tags=1") })
+                    AssertThrows(()=>TrySave(bad),"Invalid edit accepted");
+                var withMeta = ThemeConfig.Read(ws,wind,item,new() { ["revision"]=first["revision"],["description"]="说明",["tags"]="浅色、花" });
+                Assert(((string)withMeta["text"]!).Contains("浅色,花") && bytes.SequenceEqual(File.ReadAllBytes(file)), "Draft persisted too early");
+                var changed = text.Replace("宋体","仿宋");
+                var saved = TrySave(changed);
+                Assert(Json.GetLong(first,"created")==Json.GetLong(saved,"created"),"Lost source creation time");
+                Assert(File.ReadAllBytes(Path.Combine(area,(string)saved["backup"]!)).SequenceEqual(bytes), "Backup changed");
+                Assert(File.ReadAllBytes(file).SequenceEqual(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(original.Replace("宋体","仿宋")))),
+                    "Comment, encoding or line breaks changed");
+                AssertThrows(()=>TrySave(text),"Old revision overwrote new file");
+                AssertThrows(()=>ProjectMeta.Save(area,ws,item,(string)first["revision"]!,"",""), "Old metadata overwrote font");
+                Assert(File.ReadAllText(Path.Combine(dir,"theme.toml"))=="# 安装版","Installed file modified");
+                first = ThemeConfig.Read(ws,wind,item,new());
+                File.AppendAllText(file,"# 外部改动");
+                AssertThrows(()=>TrySave(text),"Overwrote external edit");
+                Assert(File.ReadAllText(file).EndsWith("# 外部改动"),"Conflict changed file");
+                var same = Directory.CreateDirectory(Path.Combine(area,"themes","B")).FullName;
+                File.WriteAllBytes(Path.Combine(same,"theme.toml"),bytes);
+                pr["path"]=ws.Relative(same);
+                first["revision"]=PathUtil.Sha256Hex(bytes);
+                AssertThrows(()=>TrySave(changed),"Wrong path with same ID and bytes");
+                pr["packageOnly"]=true;
+                AssertThrows(()=>TrySave(text),"Package-only source accepted");
+                pr.Remove("packageOnly"); pr["shelved"]=true;
+                AssertThrows(()=>TrySave(text),"Archived source accepted");
+            });
+
+            Check("First draft date only comes from an explicit valid 0.0.1 release, beyond the excerpt", () =>
+            {
+                var file = Path.Combine(root,"log-first.md");
+                File.WriteAllText(file,"## 1.0.0 · 2026-11-01\n首发\n## 回顾 0.0.1 · 2026-10-01\n说明\n## 0.0.1 · 2026-02-30\n不合法日期\n");
+                Works.ParseChangelog(file,1,out var none);
+                Assert(none=="","Inferred date from another version or an impossible date");
+                File.AppendAllText(file,"## v0.0.1 · 2026年10月3日\n第一稿\n");
+                var excerpt=Works.ParseChangelog(file,1,out var date);
+                Assert(date=="2026-10-03" && excerpt.Count==1 && (string?)excerpt[0]["version"]=="1.0.0","First draft replaced excerpt");
+            });
+
             Check("Workspace roots, disabled sub-dir exclusion, relative/resolve", () =>
             {
                 var baseDir = Path.Combine(root, "ws-layout");
@@ -708,6 +1104,59 @@ static class Program
                 AssertThrows(() => new Workspace(new() { ["projects"] = @"C:\" }), "Should reject drive root");
             });
 
+            Check("Snapshot preserves saved and insertion order and re-reads external preferences", () =>
+            {
+                var dir=Path.Combine(root,"snapshot");
+                using var ui=new Manager(dir,false,new FakeWind());
+                long group=new GroupFolders(ui).Create("测试",null);
+                long empty=new GroupFolders(ui).Create("空组",group);
+                foreach(string id in new[]{"third","second","first","other"})
+                    ui.Db.Execute("INSERT INTO members(gid,theme) VALUES(?,?)",group,id);
+                List<Row> Groups()=>(List<Row>)ui.Snapshot()["groups"]!;
+                Assert(((List<string>)Groups()[0]["members"]!).SequenceEqual(new[]{"third","second","first","other"}),"rowid order");
+                using(var other=new Manager(dir,true,new FakeWind()))
+                {
+                    other.PutPref($"group.{group}",new{sort="custom",order=new[]{"first","second"}});
+                    other.PutPref("quantity",9L);
+                    other.PutPref("tagFiltersExpanded",false);
+                }
+                var snapshot=ui.Snapshot();
+                var settings=(Row)snapshot["settings"]!;
+                var groups=(List<Row>)snapshot["groups"]!;
+                Assert(groups.Count==2&&Equals(groups[1]["id"],empty)&&((List<string>)groups[1]["members"]!).Count==0,"empty child lost");
+                var members=(List<string>)groups[0]["members"]!;
+                Assert(members.SequenceEqual(new[]{"first","second","third","other"})&&members.SequenceEqual(ui.OrderedMemberIds(group)),"different member order");
+                Assert(Equals(settings["quantity"],9L)&&settings["tagFiltersExpanded"] is false,"stale settings");
+            });
+            Check("Group folds survive restart, rename and move independently, and are removed with the group", () =>
+            {
+                var path=Path.Combine(root,"group-folds");
+                long parent,child,other;
+                long[] Folds(Manager ui)=>(long[])ui.Settings()["foldedGroups"]!;
+                void Fold(Manager ui,long id,bool folded)=>ui.Request("groupFolded",new(){["gid"]=id,["folded"]=folded});
+                using(var ui=new Manager(path,false,new FakeWind())){
+                    parent=new GroupFolders(ui).Create("上级",null);
+                    child=new GroupFolders(ui).Create("下级",parent);
+                    new GroupFolders(ui).Create("最内层",child);
+                    other=new GroupFolders(ui).Create("其他",null);
+                    Assert(Folds(ui).Length==0,"Unexpected initial fold");
+                    Fold(ui,child,true);Fold(ui,parent,true);
+                    AssertThrows(()=>ui.Request("groupFolded",new(){["gid"]=child}),"Missing fold state accepted");
+                }
+                using(var ui=new Manager(path,true,new FakeWind())){
+                    Assert(Folds(ui).ToHashSet().SetEquals(new[]{parent,child}),"Nested folds lost");
+                    Fold(ui,parent,false);
+                    ui.Request("rename",new(){["gid"]=child,["name"]="改名"});
+                    ui.Request("moveGroup",new(){["gid"]=child,["parent"]=other});
+                    ui.Request("settings",new(){["creator"]=true,["quantity"]=5L});
+                    Assert(Folds(ui).Single()==child,"Child fold changed with its parent, name or mode");
+                }
+                using var back=new Manager(path,true,new FakeWind());
+                Assert(Folds(back).Single()==child,"Reopened parent did not persist");
+                back.Db.RunInTransaction(()=>new GroupFolders(back).Remove(child));
+                AssertThrows(()=>Fold(back,child,true),"Deleted group accepted");
+                Assert(back.GetPref($"foldedGroup.{child}")==null&&Folds(back).Length==0,"Stale fold");
+            });
             Check("GroupFolders 3-level hierarchy, cycle guard, icons, remove promotion", () =>
             {
                 var prof = Path.Combine(root, "prof-groups");
@@ -757,6 +1206,18 @@ static class Program
                         Equals(Json.AsDict(valid["axes"])!["wght"],550d),"Saved alias or its variable axis was lost");
                     Typography.Validate(new(){["ui"]="示例黑体 粗",["candidate"]="Test Sans"});
                     AssertThrows(()=>Typography.Validate(new(settings){["axes"]=new Row{["wght"]=901}}),"Alias bypassed axis limits");
+                    var bytes=File.ReadAllBytes(file);
+                    var timestamp=File.GetLastWriteTimeUtc(file);
+                    bytes[43]=16; // fvar header only. Axis bytes still exist beyond the declared table.
+                    File.WriteAllBytes(file,bytes);
+                    File.SetLastWriteTimeUtc(file,timestamp.AddMinutes(1));
+                    Assert(Typography.Inventory(true)["示例黑体"].Count==0,"Stale axes or read past fvar");
+                    bytes[27]=6; bytes[26]=0; // name header only
+                    File.WriteAllBytes(file,bytes);
+                    Assert(!Typography.ReadFaces(file).Any(),"Read past declared name table");
+                    WriteTestFont(file,true);
+                    File.SetLastWriteTimeUtc(file,timestamp.AddMinutes(2));
+                    Assert(Typography.Inventory(true)["示例黑体"].Single().tag=="wght","Same-size replacement not refreshed");
                     File.Delete(file);
                     var refreshed=Typography.Inventory(true);
                     Assert(refreshed.Count==1&&refreshed["示例黑体"].Count==0,"Old variable axes survived refresh");
@@ -911,9 +1372,13 @@ static class Program
                 File.WriteAllBytes(Path.Combine(proj, "previews", "ignored.png"), [1, 2, 3]);
                 File.WriteAllBytes(Path.Combine(proj, "preview.png"), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
                 var zipPath = Path.Combine(root, "pack.wtheme");
+                var modified = new DateTime(2025, 7, 6, 12, 30, 40);
+                File.SetLastWriteTime(Path.Combine(proj, "theme.toml"), modified);
                 ThemeActions.BuildProject(proj, zipPath);
                 Assert(ThemeActions.PackageMeta(zipPath) == ("pack.one", "1.0.0"), "PackageMeta mismatch");
                 using var zip = ZipFile.OpenRead(zipPath);
+                Assert(zip.GetEntry("theme.toml")!.LastWriteTime.DateTime == modified &&
+                       zip.GetEntry("package.toml")!.LastWriteTime.DateTime == modified, "Source TOML time was lost");
                 var names = zip.Entries.Select(e => e.FullName).OrderBy(x => x).ToArray();
                 Assert(names.SequenceEqual(["assets/bg.png", "package.toml", "preview.png", "theme.toml"]),
                     $"Unexpected entries: {string.Join(", ", names)}");
@@ -1135,6 +1600,49 @@ static class Program
                 Assert(p.ListThemes().Count==2 && Equals(p.ListThemes().Last()["mode"],"choices"), "Menu did not round-trip");
             });
 
+            Check("Library shortcuts preserve old bindings, resolve collisions and round-trip cleared keys", () =>
+            {
+                var folder=Path.Combine(root,"library-keys");
+                Row Keys(Manager ui) => (Row)ui.Settings()["shortcuts"]!;
+                void Save(Manager ui,Row keys) => ui.Request("settings",new(){["creator"]=false,["quantity"]=5L,["shortcuts"]=keys});
+                using(var ui=new Manager(folder,false,new FakeWind())){
+                    var defaults=Keys(ui);
+                    Assert(defaults.Count==13 && Equals(defaults["useTheme"],"Ctrl+R") &&
+                        Equals(defaults["allPhotos"],"Ctrl+I"),"Wrong shortcut defaults");
+                    ui.PutPref("libraryShortcuts",new Row{["preview"]="Ctrl+I"});
+                    Assert(Equals(Keys(ui)["allPhotos"],"")&&Equals(Keys(ui)["preview"],"Ctrl+I"),"Photo key displaced an existing shortcut");
+                    ui.PutPref("shortcuts",new Row{["search"]="Ctrl+R",["refresh"]="",["rename"]="F2",["room"]="Ctrl+T",["settings"]="Ctrl+,"});
+                    var keys=Keys(ui);
+                    Assert(Equals(keys["search"],"Ctrl+R")&&Equals(keys["refresh"],"")&&Equals(keys["useTheme"],"")
+                        &&Equals(keys["favorite"],"Ctrl+D"),"Upgrade replaced a user binding");
+                    AssertThrows(()=>Save(ui,new Row(keys){["useTheme"]="Ctrl+R"}),"Duplicate key accepted");
+                    AssertThrows(()=>Save(ui,new Row(keys){["useTheme"]="Ctrl+C"}),"Reserved key accepted");
+                    keys["useTheme"]="Alt+F8";keys["toggleTags"]="";keys["allPhotos"]="Ctrl+M";
+                    Save(ui,keys);
+                    Assert(Json.AsDict(ui.GetPref("shortcuts"))!.Count==5,"Old version can no longer save settings");
+                }
+                using var restored=new Manager(folder,true,new FakeWind());
+                var actual=Keys(restored);
+                Assert(Equals(actual["useTheme"],"Alt+F8")&&Equals(actual["toggleTags"],"")&&Equals(actual["allPhotos"],"Ctrl+M")
+                    &&Equals(actual["search"],"Ctrl+R")&&Equals(actual["refresh"],""),"Edited bindings lost");
+                Save(restored,(Row)restored.Settings()["shortcutDefaults"]!);
+                Assert(Manager.DefaultShortcuts.All(p=>Equals(Keys(restored)[p.Key],p.Value)),"Reset failed");
+            });
+            Check("Tag filters remember the last explicit choice across restarts", () =>
+            {
+                var folder=Path.Combine(root,"tag-layout");
+                using(var ui=new Manager(folder,false,new FakeWind())){
+                    Assert(ui.Settings()["tagFiltersExpanded"] is true,"New profiles should show all tags");
+                    ui.Request("tagFiltersExpanded",new(){["open"]=false});
+                    AssertThrows(()=>ui.Request("tagFiltersExpanded",new()),"Missing state accepted");
+                }
+                using(var ui=new Manager(folder,true,new FakeWind())){
+                    Assert(ui.Settings()["tagFiltersExpanded"] is false,"Collapsed tags reopened");
+                    ui.Request("tagFiltersExpanded",new(){["open"]=true});
+                }
+                using var restored=new Manager(folder,true,new FakeWind());
+                Assert(restored.Settings()["tagFiltersExpanded"] is true,"Expanded tags collapsed");
+            });
             Check("Detail sections persist independently across restarts and do not affect the phrase editor", () =>
             {
                 var folder=Path.Combine(root,"detail-layout");
@@ -2004,6 +2512,25 @@ static class Program
                 Assert(Activity(ui).Length==3&&Equals(Activity(ui)[2]["name"],"测试122"),"Count retention");
                 Assert((long)p.ActivityStorage()["bytes"]! == Activity(ui).Sum(r=>Encoding.UTF8.GetByteCount(Json.Serialize(r))),"Wrong byte count");
             });
+            Check("Activity storage counts actual records and keeps the newest rows across sequence gaps", () =>
+            {
+                using var ui=new Manager(Path.Combine(root,"activity-gaps"),false,new PlanWind());
+                var plans=ui.Plans;
+                for(int i=1;i<=5;i++)plans.AppendActivity(new(){["id"]="10000000",["status"]="ok",["name"]="记录"+i});
+                ui.Db.Exec("DELETE FROM plan_activity WHERE seq=2; UPDATE plan_activity SET seq=50 WHERE seq=5");
+                var usage=plans.ActivityStorage();
+                Assert(Json.GetLong(usage,"count")==4&&Json.GetLong(usage,"bytes")==Activity(ui).Sum(r=>Encoding.UTF8.GetByteCount(Json.Serialize(r))),"Gaps counted as records");
+                ui.Db.RunInTransaction(()=>plans.ConfigureActivity(new(){["mode"]="count",["limit"]=3,["confirmed"]=true}));
+                Assert(Activity(ui).Select(r=>r["name"]).SequenceEqual(new[]{"记录5","记录4","记录3"}),"Gap caused excess deletion");
+                ui.Db.Exec("DELETE FROM plan_activity");
+                ui.Db.RunInTransaction(()=>{
+                    plans.ConfigureActivity(new(){["mode"]="forever"});
+                    for(int i=1;i<=5;i++)plans.AppendActivity(new(){["id"]="10000000",["status"]="ok",["name"]="大记录"+i,["reason"]=new string('a',300000)});
+                    ui.Db.Exec("DELETE FROM plan_activity WHERE seq=3");
+                    plans.ConfigureActivity(new(){["mode"]="size",["limit"]=1,["confirmed"]=true});
+                });
+                Assert(Activity(ui).Select(r=>r["name"]).SequenceEqual(new[]{"大记录5","大记录4","大记录2"}),"A byte gap counted against the limit");
+            });
             Check("Activity capacity keeps the newest complete UTF-8 records after count and permanent policies", () =>
             {
                 using var ui=new Manager(Path.Combine(root,"activity-capacity"),false,new PlanWind());
@@ -2392,6 +2919,180 @@ static class Program
                 AssertThrows(()=>Works.Compare(cmpItem,userRoot,ignored),"Compared excluded assets");
             });
 
+            Check("Preview persistence, version, redraw and clear", () =>
+            {
+                var path=Path.Combine(root,"preview");
+                var wind=new PreviewWind();
+                Row args=new(){["key"]="alpha",["count"]=5L,["layout"]="horizontal",["style"]="light"};
+                using(var first=new Manager(path,false,wind))
+                {
+                    first.Refresh();
+                    first.Request("native",args);
+                    Assert(first.Request("preview",args,binaryGallery:true) is byte[] bytes && bytes.SequenceEqual(Pixel),"Fresh gallery PNG lost");
+                    Assert(wind.Calls==2,"separate gallery");
+                }
+                using var ui=new Manager(path,true,wind);
+                ui.Refresh();
+                ui.Items["alpha"]["revision"]="changed";
+                ui.Request("native",args);
+                Assert(ui.Request("preview",args,binaryGallery:true) is byte[] hit && hit.SequenceEqual(Pixel),"Cached gallery PNG lost");
+                Assert(Equals(ui.Request("preview",args),PreviewCache.Prefix+Convert.ToBase64String(Pixel)),"Default gallery format changed");
+                Assert(wind.Calls==2,"disk reuse across restarts and same-version changes");
+                ui.Request("native",new(args){["force"]=true});
+                ui.Request("native",new(args){["style"]="dark"});
+                ui.Request("native",new(args){["layout"]="vertical"});
+                ui.Request("native",new(args){["count"]=4L});
+                ui.Items["alpha"]["version"]="1.0.1";
+                ui.Request("native",args);
+                ui.Font["points"]=42L;
+                ui.Request("native",args);
+                Assert(wind.Calls==8,"force or settings missed");
+                ui.Request("native",new(args){["key"]="beta"});
+                ui.Request("resetPreview",args);
+                ui.Request("native",new(args){["key"]="beta"});
+                ui.Request("native",args);
+                Assert(wind.Calls==10,"single theme invalidation");
+                AssertThrows(()=>ui.Request("clearPreviews",new()),"clear should be confirmed");
+                ui.Request("clearPreviews",new(){["confirmed"]=true});
+                ui.Request("native",args);
+                Assert(wind.Calls==11,"clear missed");
+            });
+
+            Check("Preview limit persists and only trims after confirmed settings commit", () =>
+            {
+                var path=Path.Combine(root,"preview-limit");
+                using(var ui=new Manager(path,false,new PreviewWind()))
+                {
+                    Assert(Json.GetLong(ui.Settings(),"previewLimitMB")==500,"wrong default");
+                    var cache=ui.Previews;
+                    var item=new Row {["id"]="sample",["version"]="1"};
+                    var old=cache.Key(item,"engine","path",new("candidate","horizontal","light"));
+                    var recent=cache.Key(item,"engine","path",new("candidate","vertical","light"));
+                    var data=new byte[600*1024];
+                    Pixel.CopyTo(data,0);
+                    var frame=PreviewCache.Prefix+Convert.ToBase64String(data);
+                    cache.Write(old,[frame]);
+                    using(var db=SqliteDb.Open(Path.Combine(path,PreviewCache.DatabaseFile),false))
+                        db.Execute("UPDATE previews SET last_used=1 WHERE cache_key=?",old.Key);
+                    cache.Write(recent,[frame]);
+                    Row Save(object n,bool confirm=false)=>new(){["quantity"]=5,["creator"]=false,
+                        ["previewLimitMB"]=n,["confirmPreviewTrim"]=confirm};
+                    foreach(var bad in new object[]{0,-1,1.2,"5",long.MaxValue})
+                        AssertThrows(()=>ui.Request("settings",Save(bad,true)),"invalid preview limit");
+                    ui.Request("settings",Save(1024));
+                    AssertThrows(()=>ui.Request("settings",Save(1)),"unconfirmed shrink");
+                    var invalid=Save(1,true);
+                    invalid["activityPolicy"]=new Row{["mode"]="bad"};
+                    AssertThrows(()=>ui.Request("settings",invalid),"invalid settings");
+                    Assert(cache.LimitMB==1024 && Equals(ui.GetPref("previewLimitMB"),1024L) &&
+                        cache.Read(old,1)!=null && cache.Read(recent,1)!=null,"trimmed without commit");
+                    using(var db=SqliteDb.Open(Path.Combine(path,PreviewCache.DatabaseFile),false))
+                        db.Execute("UPDATE previews SET last_used=1 WHERE cache_key=?",old.Key);
+                    string cachePath=Path.Combine(path,PreviewCache.DatabaseFile);
+                    var before=new FileInfo(cachePath).Length;
+                    ui.Request("settings",Save(1,true));
+                    Assert(new FileInfo(cachePath).Length<before,"disk space not reclaimed");
+                    Assert(cache.Read(old,1)==null && cache.Read(recent,1)!=null,"immediate trim order");
+                    cache.Write(old,[frame,frame]);
+                    Assert(cache.Read(old,2)==null && cache.Read(recent,1)!=null,"oversize entry");
+                    ui.Request("settings",new(){["quantity"]=5,["creator"]=false});
+                }
+                using var reopened=new Manager(path,true,new PreviewWind());
+                Assert(reopened.Previews.LimitMB==1 && Json.GetLong(reopened.Settings(),"previewLimitMB")==1,"limit lost");
+            });
+
+            Check("Preview SQLite groups, access order, integrity, stale writes and eviction", () =>
+            {
+                var path=Path.Combine(root,"preview-evict");
+                using var cache=new PreviewCache(path,4*Pixel.Length);
+                var item=new Row{["id"]="甲",["version"]="1"};
+                var one=cache.Key(item,"engine","path",new("examples","horizontal","light",5,Parts:ExternalPreview.Modes));
+                var two=cache.Key(item,"engine","path",new("candidate","vertical","light",5));
+                var frame=PreviewCache.Prefix+Convert.ToBase64String(Pixel);
+                cache.Write(one,[frame,frame,frame]);
+                Assert(cache.Read(one,3)?.Length==3 && cache.Read(one,2)==null,"partial group");
+                Assert(!Directory.Exists(Path.Combine(path,"PreviewCache")),"created legacy folder");
+                using var db=SqliteDb.Open(Path.Combine(path,PreviewCache.DatabaseFile),false);
+                Assert(db.QueryScalar<long>("PRAGMA auto_vacuum")==1,"space recovery disabled");
+                Assert(db.QueryScalar<long>("SELECT count(*) FROM frames WHERE png=?",Pixel)==3,"native PNG BLOB");
+                Assert(db.QueryScalar<long>("SELECT count(*) FROM previews WHERE theme_id='甲' AND version='1' AND scene='examples' AND candidate_count=5")==1,"metadata lost");
+                db.Execute("UPDATE previews SET last_used=1");
+                var version=db.QueryScalar<long>("PRAGMA data_version");
+                for(int i=0;i<100;i++)Assert(cache.Read(one,3)?[0]==frame,"lost preview");
+                Assert(db.QueryScalar<long>("PRAGMA data_version")==version,"each hit wrote to disk");
+                cache.Write(two,[frame,frame]);
+                Assert(cache.Read(one,3)==null && cache.Read(two,2)!=null,"oldest first");
+                Assert(db.QueryScalar<long>("SELECT count(*) FROM frames")==2,"orphaned images");
+                db.Execute("UPDATE frames SET sha256=zeroblob(32) WHERE position=1");
+                Assert(cache.Read(two,2)==null,"corrupt image reused");
+                cache.Write(two,[frame,frame]);
+                Assert(cache.Read(two,2)!=null,"corrupt group not restored");
+                cache.Clear();
+                cache.Write(one,[frame,frame,frame]);
+                Assert(db.QueryScalar<long>("SELECT count(*) FROM previews")==0 &&
+                    db.QueryScalar<long>("SELECT count(*) FROM frames")==0,"stale write");
+                Assert(db.QueryScalar<string>("PRAGMA integrity_check")=="ok","database integrity");
+            });
+
+            Check("Preview touches survive close, refresh eviction order and respect newer writers", () =>
+            {
+                var path=Path.Combine(root,"preview-touch");
+                var item=new Row{["id"]="甲",["version"]="1"};
+                using var cache=new PreviewCache(path,7*Pixel.Length/2);
+                var a=cache.Key(item,"engine","path",new("candidate","horizontal","light"));
+                var b=cache.Key(item,"engine","path",new("candidate","vertical","light"));
+                var c=cache.Key(item,"engine","path",new("candidate","horizontal","dark"));
+                cache.WritePng(a,[Pixel]);
+                cache.WritePng(b,[Pixel]);
+                using var db=SqliteDb.Open(Path.Combine(path,PreviewCache.DatabaseFile),false);
+                db.Execute("UPDATE previews SET last_used=id");
+                Assert(cache.Read(a,1)!=null,"missing first");
+                cache.WritePng(c,[Pixel,Pixel]);
+                Assert(cache.Read(a,1)!=null && cache.Read(b,1)==null,"read access lost during trim");
+                Assert(cache.Read(c,2)!=null,"new group lost");
+                db.Execute("UPDATE previews SET last_used=1 WHERE cache_key=?",a.Key);
+                db.Execute("UPDATE previews SET last_used=? WHERE cache_key=?",long.MaxValue,c.Key);
+                cache.Dispose();
+                Assert(db.QueryScalar<long>("SELECT last_used FROM previews WHERE cache_key=?",a.Key)>1,"close did not flush");
+                Assert(db.QueryScalar<long>("SELECT last_used FROM previews WHERE cache_key=?",c.Key)==long.MaxValue,"newer age overwritten");
+            });
+
+            Check("Preview database is disposable, isolated, and rewrites groups atomically", () =>
+            {
+                var path=Path.Combine(root,"independent-cache");
+                var file=Path.Combine(path,PreviewCache.DatabaseFile);
+                var item=new Row{["id"]="alpha",["version"]="1.0"};
+                var frame=PreviewCache.Prefix+Convert.ToBase64String(Pixel);
+                var other=PreviewCache.Prefix+Convert.ToBase64String(Pixel.Concat(new byte[]{1}).ToArray());
+                using(var manager=new Manager(path,false,new PreviewWind()))
+                {
+                    manager.PutPref("personal","keep");
+                    Assert(!File.Exists(file),"eager creation");
+                    var cache=manager.Previews;
+                    var entry=cache.Key(item,"engine",null,new("examples","horizontal","light",5,Parts:ExternalPreview.Modes));
+                    cache.Write(entry,[frame,frame,frame]);
+                    using var db=SqliteDb.Open(file,false);
+                    db.Exec("CREATE TRIGGER fail_second BEFORE INSERT ON frames WHEN NEW.position=1 BEGIN SELECT RAISE(ABORT,'interrupted'); END;");
+                    cache.Write(entry,[other,other,other]);
+                    Assert(cache.Read(entry,3)?.All(x=>x==frame)==true,"torn group");
+                    Assert(manager.Db.QueryScalar<long>("SELECT count(*) FROM sqlite_master WHERE name IN ('frames','previews')")==0,"cache in library");
+                    Assert(db.QueryScalar<long>("SELECT count(*) FROM sqlite_master WHERE name='prefs'")==0,"prefs in cache");
+                }
+                File.Delete(file);
+                var wind=new PreviewWind();
+                using(var reopened=new Manager(path,true,wind))
+                {
+                    reopened.Refresh();
+                    reopened.Request("preview",new(){["key"]="alpha"});
+                    Assert(Equals(reopened.GetPref("personal"),"keep") && wind.Calls==1 && File.Exists(file),"missing cache");
+                }
+                var unrelated=Encoding.UTF8.GetBytes("unrecognized file");
+                File.WriteAllBytes(file,unrelated);
+                using var clear=new Manager(path,true,wind);
+                clear.Refresh();
+                Assert(clear.Request("preview",new(){["key"]="alpha"}) is string && File.ReadAllBytes(file).SequenceEqual(unrelated),"invalid database blocked rendering or overwritten");
+            });
+
             Check("ExternalPreview validates revision, layout and scenes before launching", () =>
             {
                 using var ep = new ExternalPreview();
@@ -2404,10 +3105,58 @@ static class Program
                 AssertThrows(() => Submit("rev1","diagonal","examples"),
                     "Should reject invalid layout");
                 AssertThrows(() => Submit("rev1","vertical","expanded"), "Expanded mode is horizontal only");
+                AssertThrows(() => Submit("rev1","vertical","mode_label"), "Mode label uses horizontal test mode");
                 AssertThrows(() => Submit("rev1","horizontal","expanded",11), "Invalid grid count");
                 AssertThrows(() => Submit("rev1","horizontal","unknown"), "Unknown scene");
             });
 
+            Check("Photo reads release the workspace file and reject incorrect byte counts", () =>
+            {
+                var file=Path.Combine(root,"direct-image.png");
+                File.WriteAllBytes(file,Pixel);
+                Assert(PathUtil.ReadDirectBytes(file).SequenceEqual(Pixel),"Image changed");
+                using(var handle=File.Open(file,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                    Assert(handle.Length==Pixel.Length,"Open handle kept by the gallery");
+                using var shortData=new MemoryStream(Pixel);
+                AssertThrows(()=>PathUtil.ReadContent(shortData,Pixel.Length+1),"Truncation accepted");
+                using var longData=new MemoryStream(Pixel);
+                AssertThrows(()=>PathUtil.ReadContent(longData,Pixel.Length-1),"Trailing bytes accepted");
+            });
+            Check("ZIP integrity rejects oversized directories, short names, and duplicate Windows paths", () =>
+            {
+                string path=Path.Combine(root,"non-utf8.wtheme");
+                using(var z=ZipFile.Open(path,ZipArchiveMode.Create,Encoding.Default))
+                {
+                    using(var writer=new StreamWriter(z.CreateEntry("theme.toml").Open()))writer.Write("[meta]\nname='正常'\n");
+                    using(var writer=new StreamWriter(z.CreateEntry("assets/中文.png").Open()))writer.Write("image");
+                    z.CreateEntry("assets/icon.png");
+                }
+                ThemeActions.VerifyZipIntegrity(path);
+                Assert(ThemeActions.PackageMeta(path).Name=="正常","Non-UTF8 archive rejected");
+                var good=File.ReadAllBytes(path);
+                int eocd=good.Length-22,central=BitConverter.ToInt32(good,eocd+16);
+                void Bad(int offset,byte[] data)
+                {
+                    var copy=good.ToArray();
+                    data.CopyTo(copy,offset);
+                    File.WriteAllBytes(path,copy);
+                    try { ThemeActions.VerifyZipIntegrity(path); }
+                    catch(InvalidDataException) { return; }
+                    throw new Exception("Bad ZIP accepted at "+offset);
+                }
+                Bad(eocd+16,BitConverter.GetBytes(0xFFFFFFFEu));
+                Bad(eocd+12,BitConverter.GetBytes(0xFFFFFFFEu));
+                Bad(central+28,BitConverter.GetBytes(ushort.MaxValue));
+                Bad(central+32,BitConverter.GetBytes(ushort.MaxValue));
+                Bad(central+24,BitConverter.GetBytes(2));
+                AssertThrows(()=>Works.ReadPackageMeta(path),"Workspace accepted a short declared size");
+                File.WriteAllBytes(path,good);
+                using(var z=ZipFile.Open(path,ZipArchiveMode.Update))
+                    z.CreateEntry("ASSETS\\icon.png");
+                AssertThrows(()=>ThemeActions.VerifyZipIntegrity(path),"Ambiguous backup accepted");
+                AssertThrows(()=>ThemeActions.PackageMeta(path),"Ambiguous import accepted");
+                AssertThrows(()=>Works.ReadPackageMeta(path),"Ambiguous workspace package accepted");
+            });
             Check("ThemeActions VerifyZipIntegrity catches CRC32 corruption", () =>
             {
                 var goodZip = Path.Combine(root, "crc-good.wtheme");

@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 namespace Wtm.Sqlite;
 
@@ -14,6 +17,8 @@ public sealed class SqliteDb : IDisposable
 {
     private const string Lib = "e_sqlite3";
     private const int SQLITE_OK = 0;
+    private const int SQLITE_BUSY = 5;
+    private const int SQLITE_LOCKED = 6;
     private const int SQLITE_ROW = 100;
     private const int SQLITE_DONE = 101;
     private const int SQLITE_OPEN_READONLY = 0x00000001;
@@ -28,25 +33,25 @@ public sealed class SqliteDb : IDisposable
     private static readonly IntPtr SQLITE_TRANSIENT = new(-1);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sqlite3_open_v2(byte[] filename, out IntPtr db, int flags, IntPtr zVfs);
+    private static extern int sqlite3_open_v2(byte[] filename, out DatabaseHandle db, int flags, IntPtr zVfs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_close_v2(IntPtr db);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sqlite3_busy_timeout(IntPtr db, int ms);
+    private static extern int sqlite3_busy_timeout(DatabaseHandle db, int ms);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr sqlite3_errmsg(IntPtr db);
+    private static extern IntPtr sqlite3_errmsg(DatabaseHandle db);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sqlite3_exec(IntPtr db, byte[] sql, IntPtr callback, IntPtr arg, out IntPtr errmsg);
+    private static extern int sqlite3_exec(DatabaseHandle db, byte[] sql, IntPtr callback, IntPtr arg, out IntPtr errmsg);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void sqlite3_free(IntPtr ptr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sqlite3_prepare_v2(IntPtr db, byte[] zSql, int nByte, out IntPtr ppStmt, out IntPtr pzTail);
+    private static extern int sqlite3_prepare_v2(DatabaseHandle db, byte[] zSql, int nByte, out IntPtr ppStmt, out IntPtr pzTail);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_finalize(IntPtr stmt);
@@ -91,13 +96,13 @@ public sealed class SqliteDb : IDisposable
     private static extern int sqlite3_bind_blob(IntPtr stmt, int idx, byte[] value, int nByte, IntPtr destructor);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern long sqlite3_last_insert_rowid(IntPtr db);
+    private static extern long sqlite3_last_insert_rowid(DatabaseHandle db);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int sqlite3_changes(IntPtr db);
+    private static extern int sqlite3_changes(DatabaseHandle db);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr sqlite3_backup_init(IntPtr pDest, byte[] zDestName, IntPtr pSource, byte[] zSourceName);
+    private static extern IntPtr sqlite3_backup_init(DatabaseHandle pDest, byte[] zDestName, DatabaseHandle pSource, byte[] zSourceName);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_backup_step(IntPtr pBackup, int nPage);
@@ -105,10 +110,17 @@ public sealed class SqliteDb : IDisposable
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_backup_finish(IntPtr pBackup);
 
-    private IntPtr _handle;
-    private int _txDepth;
+    private sealed class DatabaseHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public DatabaseHandle() : base(true) { }
+        protected override bool ReleaseHandle() => sqlite3_close_v2(handle) == SQLITE_OK;
+    }
 
-    private SqliteDb(IntPtr handle) => _handle = handle;
+    private readonly DatabaseHandle _handle;
+    private int _txDepth;
+    private bool _immediate;
+
+    private SqliteDb(DatabaseHandle handle) => _handle = handle;
 
     public static SqliteDb Open(string pathOrUri, bool createIfMissing, bool readOnly = false, bool isUri = false, int timeoutMs = 4000)
     {
@@ -120,30 +132,30 @@ public sealed class SqliteDb : IDisposable
         var rc = sqlite3_open_v2(ToUtf8Z(pathOrUri), out var handle, flags, IntPtr.Zero);
         if (rc != SQLITE_OK)
         {
-            var message = handle != IntPtr.Zero ? FromUtf8Z(sqlite3_errmsg(handle)) : $"SQLite error {rc}";
-            if (handle != IntPtr.Zero) sqlite3_close_v2(handle);
-            throw new InvalidOperationException($"无法打开数据库：{message}");
+            using (handle)
+            {
+                var message = !handle.IsInvalid ? FromUtf8Z(sqlite3_errmsg(handle)) : $"SQLite error {rc}";
+                throw new InvalidOperationException($"无法打开数据库：{message}");
+            }
         }
         var db = new SqliteDb(handle);
         if (timeoutMs > 0) sqlite3_busy_timeout(handle, timeoutMs);
         return db;
     }
 
-    public void Dispose()
-    {
-        if (_handle != IntPtr.Zero)
-        {
-            sqlite3_close_v2(_handle);
-            _handle = IntPtr.Zero;
-        }
-    }
+    public void Dispose() => _handle.Dispose();
 
     private void EnsureOpen()
     {
-        if (_handle == IntPtr.Zero) throw new ObjectDisposedException(nameof(SqliteDb));
+        if (_handle.IsClosed || _handle.IsInvalid) throw new ObjectDisposedException(nameof(SqliteDb));
     }
 
-    private string LastError() => FromUtf8Z(sqlite3_errmsg(_handle));
+    private string LastError()
+    {
+        var text = FromUtf8Z(sqlite3_errmsg(_handle));
+        GC.KeepAlive(_handle);
+        return text;
+    }
 
     public void Exec(string sql)
     {
@@ -179,24 +191,26 @@ public sealed class SqliteDb : IDisposable
         var rows = new List<object?[]>();
         using var stmt = Prepare(sql, args);
         int colCount = sqlite3_column_count(stmt.Handle);
-        while (true)
-        {
-            var rc = sqlite3_step(stmt.Handle);
-            if (rc == SQLITE_DONE) break;
-            if (rc != SQLITE_ROW)
-                throw new InvalidOperationException($"SQLite 查询失败 ({rc})：{LastError()}");
-            var row = new object?[colCount];
-            for (int i = 0; i < colCount; i++)
-                row[i] = ReadColumn(stmt.Handle, i);
-            rows.Add(row);
-        }
+        while (ReadRow(stmt.Handle, colCount) is { } row) rows.Add(row);
         return rows;
+    }
+
+    private object?[]? ReadRow(IntPtr stmt, int colCount)
+    {
+        var rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE) return null;
+        if (rc != SQLITE_ROW)
+            throw new InvalidOperationException($"SQLite 查询失败 ({rc})：{LastError()}");
+        var row = new object?[colCount];
+        for (int i = 0; i < colCount; i++) row[i] = ReadColumn(stmt, i);
+        return row;
     }
 
     public object?[]? QueryOne(string sql, params object?[] args)
     {
-        var rows = Query(sql, args);
-        return rows.Count > 0 ? rows[0] : null;
+        EnsureOpen();
+        using var stmt = Prepare(sql, args);
+        return ReadRow(stmt.Handle, sqlite3_column_count(stmt.Handle));
     }
 
     public T? QueryScalar<T>(string sql, params object?[] args)
@@ -211,21 +225,22 @@ public sealed class SqliteDb : IDisposable
     public void RunInTransaction(Action action, bool immediate = false)
     {
         EnsureOpen();
-        if (_txDepth > 0)
-        {
-            action();
-            return;
-        }
-        Exec(immediate ? "BEGIN IMMEDIATE" : "BEGIN");
+        bool nested = _txDepth > 0;
+        if (nested && immediate && !_immediate)
+            throw new InvalidOperationException("需要在最外层事务中指定 BEGIN IMMEDIATE。");
+        string point = "wtm_" + _txDepth.ToString(CultureInfo.InvariantCulture);
+        Exec(nested ? "SAVEPOINT " + point : immediate ? "BEGIN IMMEDIATE" : "BEGIN");
+        if (!nested) _immediate = immediate;
         _txDepth++;
         try
         {
             action();
-            Exec("COMMIT");
+            Exec(nested ? "RELEASE " + point : "COMMIT");
         }
         catch
         {
-            try { Exec("ROLLBACK"); } catch { }
+            try { Exec(nested ? $"ROLLBACK TO {point}; RELEASE {point}" : "ROLLBACK"); }
+            catch (InvalidOperationException e) { Trace.WriteLine(e.Message); }
             throw;
         }
         finally
@@ -249,8 +264,25 @@ public sealed class SqliteDb : IDisposable
         var backup = sqlite3_backup_init(destination._handle, main, _handle, main);
         if (backup == IntPtr.Zero)
             throw new InvalidOperationException($"SQLite 备份初始化失败：{destination.LastError()}");
-        int stepRc = sqlite3_backup_step(backup, -1);
-        int finishRc = sqlite3_backup_finish(backup);
+        int stepRc, finishRc;
+        try
+        {
+            // Some lock conflicts bypass the connection's busy handler. Include
+            // time already spent in that handler in the retry budget.
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                stepRc = sqlite3_backup_step(backup, -1);
+                if (stepRc is not (SQLITE_BUSY or SQLITE_LOCKED) || clock.ElapsedMilliseconds >= 1000) break;
+                Thread.Sleep(25);
+            }
+        }
+        finally
+        {
+            finishRc = sqlite3_backup_finish(backup);
+            GC.KeepAlive(_handle);
+            GC.KeepAlive(destination._handle);
+        }
         if (stepRc != SQLITE_DONE || finishRc != SQLITE_OK)
             throw new InvalidOperationException($"SQLite 备份失败 (step={stepRc}, finish={finishRc})：{destination.LastError()}");
     }

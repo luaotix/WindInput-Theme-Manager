@@ -106,7 +106,7 @@ function activityView(host,id){
     get('[data-next]').disabled=next==null;
     for(const button of host.querySelectorAll('[data-filter]'))button.setAttribute('aria-pressed',String(button.dataset.filter===filter));
     list.innerHTML=items.map(r=>{
-      const route=Number.isInteger(r.number)?(r.number?'条件 '+r.number:'备用目标')+' · '+r.target:'';
+      const route=r.path?.length?r.path.map((name,i)=>r.levels?.[i]?'第 '+(i+1)+' 层 · '+r.levels[i]+'「'+name+'」':name).join(' → '):Number.isInteger(r.number)?(r.number?'条件 '+r.number:'备用目标')+' · '+r.target:'';
       const meta=[sources[r.source],r.id!==id||filter!=='local'?r.name||r.id:'',route].filter(Boolean).join(' · ');
       return `<div class="logRow ${esc(r.status)}"><time title="${esc(r.at)}">${esc(r.at.slice(5))}</time><b>${states[r.status]}</b>
         <div><strong>${esc(message(r))}</strong><small>${esc(meta)}</small></div></div>`;

@@ -117,11 +117,14 @@ public sealed partial class ThemePlans
         var available=AvailableSources();
         if(available.Count==SourceNames.Count) return;
         // 允许原有条件调序、改名或移除，不能通过新增条件、备用目标或引用扩大受限来源。
-        var restricted=existing.Where(p=>!IsConditional(p) && !available.ContainsKey(S(p,"scope")))
+        var restricted=existing.Where(p=>!IsContainer(p) && !available.ContainsKey(S(p,"scope")))
             .Select(p=>S(p,"id")).ToHashSet(StringComparer.Ordinal);
+        foreach(var parent in existing.Where(IsContainer))
+            if(References(parent).Any(restricted.Contains)||Destinations(parent).OfType<Row>().Any(x=>!available.ContainsKey(S(x,"scope"))))
+                restricted.Add(S(parent,"id"));
         IEnumerable<string> RestrictedChoices(Row entry)
         {
-            IEnumerable<object?> choices=IsConditional(entry)?Destinations(entry):new object[]{entry};
+            IEnumerable<object?> choices=IsContainer(entry)?Destinations(entry):new object[]{entry};
             foreach(var choice in choices)
             {
                 if(choice is Row direct && !available.ContainsKey(S(direct,"scope"))) yield return S(direct,"scope");
@@ -137,6 +140,7 @@ public sealed partial class ThemePlans
     {
         string name = S(input,"name").Trim(), scope = S(input,"scope"), mode = S(input,"mode"), value = S(input,"value").Trim();
         if (name.Length is < 1 or > 64 || name.Any(char.IsControl)) throw new ArgumentException("请填写 1 至 64 个字的方案名称。");
+        if (IsMix(input)) return NormalizeMix(input,name,preview);
         if (IsConditional(input)) return NormalizeConditions(input,name,preview);
         if (mode is not ("cycle" or "random" or "round")) throw new ArgumentException("请选择切换策略。");
         if (!SourceNames.ContainsKey(scope))
@@ -207,13 +211,22 @@ public sealed partial class ThemePlans
     public List<Row> List()
     {
         var now=DateTime.Now;
-        var views=All().Select(p=>IsConditional(p)?DescribeConditions(p,now):Describe(p,_installed)).ToList();
-        var inbound=views.Where(IsConditional).SelectMany(parent=>References(parent)
-            .Select(id=>new { id,parent })).ToLookup(x=>x.id,x=>x.parent,StringComparer.Ordinal);
-        foreach (var view in views.Where(p=>!IsConditional(p)))
-            view["referencedBy"]=inbound[S(view,"id")].Select(p=>new Row {
-                ["id"]=S(p,"id"),["name"]=S(p,"name"),["revision"]=S(p,"revision")
+        var views=All().Select(p=>IsContainer(p)?DescribeConditions(p,now):Describe(p,_installed)).ToList();
+        var allowed=AvailableSources();
+        var unavailable=views.Where(v=>!IsContainer(v)&&!allowed.ContainsKey(S(v,"scope"))).Select(v=>S(v,"id")).ToHashSet();
+        foreach(var view in views)
+        {
+            string id=S(view,"id");
+            view["referencedBy"]=Parents(views,id).Select(p=>new Row {
+                ["id"]=S(p,"id"),["name"]=S(p,"name"),["revision"]=S(p,"revision"),
+                ["indirect"]=!References(p).Contains(id)
             }).ToArray();
+            if(IsContainer(view))
+            {
+                view["depth"]=References(view).Any(x=>views.Any(v=>S(v,"id")==x&&IsContainer(v)))?3:2;
+                view["restricted"]=Destinations(view).OfType<Row>().Any(t=>!allowed.ContainsKey(S(t,"scope")))||References(view).Any(unavailable.Contains);
+            }
+        }
         return views;
     }
     public Row Preview(Row input)
@@ -223,32 +236,42 @@ public sealed partial class ThemePlans
         if(IsPlanId(S(plan,"id")) && Json.GetBool(input,"reset")!=true &&
             Json.AsDict(_lib.GetPref(Key(S(plan,"id")))) is Row prior)
         {
-            if(IsConditional(plan))
+            if(IsContainer(plan))
             {
                 // A draft may still have unresolved destinations. LastChoice checks the
                 // selected slot, target signature and live pool after binding succeeds.
                 if(prior.TryGetValue("lost",out var lost)) plan["lost"]=lost;
                 if(prior.TryGetValue("holds",out var holds)) plan["holds"]=holds;
                 KeepRounds(plan,prior);
+                KeepMix(plan,prior);
             }
             else if(S(plan,"mode")=="round" && S(prior,"mode")=="round") plan["seen"]=Strings(prior,"seen");
         }
         var at=DateTime.Now;
-        var sample=IsConditional(plan)?S(input,"previewAt"):"";
+        var sample=IsContainer(plan)?S(input,"previewAt"):"";
         if (sample.Length!=0 && !DateTime.TryParseExact(sample,"yyyy-MM-ddTHH:mm",
             System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out at))
             throw new ArgumentException("请填写完整的试算日期和时间。");
-        var result=IsConditional(plan)?DescribeConditions(plan,at):Describe(plan,_installed);
+        var result=IsContainer(plan)?DescribeConditions(plan,at):Describe(plan,_installed);
         if(IsConditional(plan)) result["coverage"]=Coverage(plan,at,DateTime.Now);
+        if(IsContainer(plan)&&IsPlanId(S(plan,"id")))
+        {
+            try{CheckIncoming(plan,All().ToList());}
+            catch(InvalidOperationException ex){result["broken"]=ex.Message;}
+        }
+        if(result.ContainsKey("routing")&&!input.ContainsKey("drawCount"))PreviewRoutes(result,plan,at,-1);
         if(input.ContainsKey("drawCount") && !result.ContainsKey("error"))
         {
             var count=Json.GetLong(input,"drawCount");
             if(count is not (-1 or 0 or 10 or 100)) throw new ArgumentException("请选择有效的试算次数。");
-            PreviewDraw(result,plan,at,(int)count.Value);
+            if(result.ContainsKey("routing")) PreviewRoutes(result,plan,at,(int)count.Value);
+            else if(!IsMix(plan)) PreviewDraw(result,plan,at,(int)count.Value);
         }
         return result;
     }
-    public Row Save(Row input) => SwitchGate.Enter(()=>_lib.Db.RunInTransaction(()=>
+    // Headless previews validate the same references, mode and optimistic revision
+    // as a write. Save repeats these checks inside the immediate transaction.
+    private Row PrepareForSave(Row input)
     {
         var plan = Normalize(input);
         string id = S(plan,"id");
@@ -261,37 +284,53 @@ public sealed partial class ThemePlans
         {
             // Reserve missing targets too, so a new plan cannot inherit a broken reference.
             var reserved=LocalIds();
-            reserved.UnionWith(existing.Where(IsConditional).SelectMany(References));
+            reserved.UnionWith(existing.Where(IsContainer).SelectMany(References));
             do { id=Guid.NewGuid().ToString("N").Substring(0,8); } while (reserved.Contains(id));
             plan["id"]=id;
         }
         else
         {
             prior=Load(id);
-            if (IsConditional(prior)!=IsConditional(plan)) throw new ArgumentException("请新建另一种类型的方案。");
+            if (IsContainer(prior)!=IsContainer(plan)) throw new ArgumentException("请新建另一种类型的方案。");
             if (S(prior,"revision")!=S(input,"revision")) throw new InvalidOperationException("方案已在其他窗口修改，请刷新。");
-            if (IsConditional(plan)) KeepRounds(plan,prior);
+            if (IsContainer(plan)&&Json.GetBool(input,"reset")!=true)
+            {
+                KeepRounds(plan,prior);
+                KeepMix(plan,prior);
+            }
             if (Json.GetBool(input,"reset")!=true) KeepHolds(plan,prior);
             if (S(prior,"mode")=="round" && S(plan,"mode")=="round" && Json.GetBool(input,"reset")!=true)
                 plan["seen"]=Strings(prior,"seen");
         }
+        CheckIncoming(plan,existing);
         CheckSourceChanges(plan,prior,existing);
+        return plan;
+    }
+
+    public Row Save(Row input) => SaveCore(input,false);
+    internal Row SaveFromCli(Row input) => SaveCore(input,true);
+
+    private Row SaveCore(Row input,bool checkTrial) => SwitchGate.Enter(()=>_lib.Db.RunInTransaction(()=>
+    {
+        if(checkTrial)SwitchGate.Check(_lib);
+        var plan=PrepareForSave(input);
+        var id=S(plan,"id");
         plan["revision"]=Guid.NewGuid().ToString("N");
         _lib.PutPref(Key(id),plan);
-        return IsConditional(plan)?DescribeConditions(plan,DateTime.Now):Describe(plan,_installed);
+        return IsContainer(plan)?DescribeConditions(plan,DateTime.Now):Describe(plan,_installed);
     },immediate:true));
 
     public bool Delete(string id,string revision,List<string>? confirmed=null) => SwitchGate.Enter(()=>
     {
         var target=Load(id);
         if(S(target,"revision")!=revision) throw new InvalidOperationException("方案已修改，请刷新。");
-        var parents=All().Where(p=>IsConditional(p)&&References(p).Contains(id)).ToList();
+        var parents=Parents(All().ToList(),id);
         var expected=parents.Select(p=>S(p,"id")+":"+S(p,"revision")).ToArray();
         if (!new HashSet<string>(confirmed??[],StringComparer.Ordinal).SetEquals(expected))
-            throw new InvalidOperationException("引用关系已变化，请刷新后核对受影响的条件方案再删除。");
+            throw new InvalidOperationException("引用关系已变化，请刷新后核对受影响的组合方案再删除。");
         if(_lib.Phrase.HasPlanLink(id)) throw new InvalidOperationException("请先删除此方案的关联短语。");
         _lib.Db.RunInTransaction(()=>{
-            foreach(var parent in parents)
+            foreach(var parent in parents.Where(p=>References(p).Contains(id)))
             {
                 var lost=Json.AsDict(Field(parent,"lost"))??new Row();
                 lost[id]=S(target,"name");
@@ -330,18 +369,24 @@ public sealed partial class ThemePlans
         step=PlanStep.Resolve;
         Row? owner=null,period=null;
         bool direct=false;
-        if (IsConditional(plan))
+        if (IsContainer(plan))
         {
             CheckBindings(plan);
+            if(IsMix(plan))
+                return RunRoute(plan,items,current,source,trigger,record,ref step);
             var (binding,number)=Resolve(plan,triggerTime);
             if (binding is "") throw new SwitchGate.Skipped("当前时间没有命中条件，已保持原主题。");
+            var target=BoundTarget(binding,plan);
+            if(IsMix(target))return RunRoute(plan,items,current,source,trigger,record,ref step);
             record["number"]=number;
             clock=PeriodClock(plan,number,triggerTime);
             owner=plan;
             period=PeriodAt(owner,number);
             direct=binding is not string;
-            plan=BoundTarget(binding,plan);
+            plan=target;
             record["target"]=S(plan,"name");
+            record["path"]=new[]{S(owner,"name"),(number==0?"备用目标":"条件 "+number)+" · "+S(plan,"name")};
+            record["levels"]=new[]{Branch.LevelName(owner),Branch.LevelName(plan)};
             if (direct) plan["seen"]=Strings(DirectRounds(owner),RoundKey(plan));
         }
         var keys=Pool(plan,items);

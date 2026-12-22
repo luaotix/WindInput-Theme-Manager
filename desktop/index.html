@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src 'none'; worker-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src 'none'; worker-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>{{WTM_NAME}} · {{WTM_VERSION}}</title>
 <style>/*APP_CSS*/</style>
@@ -94,7 +94,7 @@
       <button class="icon" data-travel="1" title="前进（Alt+→）" aria-label="前进" data-icon="right" disabled></button>
     </div>
     <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
-    <button id="refresh" class="secondary" title="重新读取清风主题列表" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
+    <button id="refresh" class="secondary" title="重新读取主题列表并重绘当前主题" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
     <div class="topActions" role="group" aria-label="主题工具">
       <button id="editor" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
       <button id="market" title="在浏览器中打开清风主题市场"><span data-icon="market"></span>主题市场</button>
@@ -174,16 +174,32 @@
         <button id="marketUpdate" class="secondary" hidden>更新主题</button>
       </div>
       <section id="inspection">
-      <div id="currentPreview">
-      <div class="sectionHead"><strong>清风预览</strong><select id="quantity" title="每页候选数，仅影响预览" aria-label="每页候选数"></select>
-        <button id="contrast" title="用隔离清风对照三种编码，固定为 5 个候选" aria-pressed="false">编码对照</button>
-      </div>
-      <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
-      <div class="detailBar">
-        <div class="tabs"><button data-layout="horizontal" class="selected">横排</button><button data-layout="expanded" title="横排展开网格" hidden>展开</button><button data-layout="vertical">竖排</button></div>
-        <button id="redraw" data-icon="refresh" class="icon" title="用同一组测试码重新渲染"></button>
-        <div class="tabs"><button data-style="light" class="selected">浅色</button><button data-style="dark">深色</button></div>
-      </div>
+      <div id="currentPreview" role="region" aria-labelledby="previewTitle">
+        <div class="previewControls">
+          <div class="previewHead">
+            <strong id="previewTitle">清风预览</strong>
+            <button id="openConfig" hidden>TOML</button>
+            <button id="contrast" aria-controls="examples" aria-pressed="false">编码对照</button>
+            <button id="redraw" title="清除本款预览缓存并重新绘制" aria-label="刷新当前主题预览"><span data-icon="refresh"></span>刷新</button>
+          </div>
+          <div class="detailBar" role="group" aria-label="预览设置">
+            <div class="tabs previewLayout" role="group" aria-label="候选排列">
+              <button data-layout="horizontal" class="selected">横排</button>
+              <button data-layout="expanded" title="横排展开网格" hidden>展开</button>
+              <button data-layout="vertical">竖排</button>
+            </div>
+            <div class="tabs previewStyle" role="group" aria-label="预览明暗">
+              <button data-style="light" class="selected" title="浅色" aria-label="浅色"><span data-icon="sun"></span><b>浅色</b></button>
+              <button data-style="dark" title="深色" aria-label="深色"><span data-icon="moon"></span><b>深色</b></button>
+            </div>
+            <div class="previewCount">
+              <select id="quantity" title="每页候选数，仅影响预览" aria-label="每页候选数"></select>
+              <span data-icon="down"></span>
+              <span id="fixedCount" title="编码对照固定显示 5 个候选" hidden><span data-icon="lock"></span>5 个候选</span>
+            </div>
+          </div>
+        </div>
+        <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
       <div id="stepper"><button id="prevTheme" title="上一款（←）"><span data-icon="left"></span>上一款</button>
       <span id="position"></span><button id="nextTheme" title="下一款（→）">下一款<span data-icon="right"></span></button></div>
       <div hidden id="examples" aria-label="三种编码显示方式">
@@ -193,7 +209,7 @@
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
       <details id="auxWindows" hidden>
-        <summary>辅助窗口<small>四窗 · 工具栏</small></summary>
+        <summary>辅助窗口<small>6 项</small></summary>
         <div id="auxGrid"></div>
         <div id="auxStatus" role="status" hidden><span></span><button id="auxRetry" hidden>重试</button></div>
       </details>
@@ -218,6 +234,7 @@
         </section>
         <section id="engineering" hidden>
           <div class="sectionHead"><strong id="workHeading">工程与版本</strong>
+            <button id="projectConfig" hidden>TOML</button>
             <button id="project"><span data-icon="folder"></span><span id="projectLabel">打开工程</span><span data-icon="external"></span></button>
           </div>
           <div id="versionRows">
@@ -248,6 +265,38 @@
         </div>
         <div id="readContents" role="navigation" aria-label="章节目录" hidden></div>
       </div>
+      <section id="configPane" aria-label="主题配置" hidden>
+        <div class="cfgBar">
+          <div class="tabs" id="cfgTabs" role="group" aria-label="编辑方式">
+            <button data-cfg-tab="source">原文</button><button data-cfg-tab="fonts">字体</button><button data-cfg-tab="intro">描述与标签</button>
+          </div>
+          <span id="cfgMode"></span>
+          <button class="icon" id="cfgWrap" title="自动换行" aria-label="自动换行" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h18M3 11h14a4 4 0 1 1 0 8h-6m3-3-3 3 3 3M3 17h4"/></svg></button>
+          <button class="icon" id="cfgCopy" title="复制完整 TOML" aria-label="复制完整 TOML"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg></button>
+          <button class="icon" id="cfgReload" title="重新读取文件（F5）" aria-label="重新读取文件" data-icon="refresh"></button>
+        </div>
+        <div id="cfgSource">
+          <div class="cfgFind">
+            <select id="cfgSections" aria-label="跳转到配置段"></select>
+            <label><span data-icon="search"></span><input id="cfgQuery" placeholder="查找 TOML" aria-label="在当前 TOML 中查找" autocomplete="off"><span id="cfgHits" aria-live="polite"></span></label>
+            <button id="cfgCase" title="区分大小写" aria-pressed="false">Aa</button>
+            <button id="cfgPrev" title="上一处（Shift+Enter）" aria-label="上一处" data-icon="up"></button>
+            <button id="cfgNext" title="下一处（Enter）" aria-label="下一处" data-icon="down"></button>
+            <button id="cfgClear" title="清空查找" aria-label="清空查找" data-icon="close" hidden></button>
+          </div>
+          <div id="cfgWorkspace">
+            <div id="cfgCode">
+              <div id="cfgMirror" aria-hidden="true"></div>
+              <textarea id="cfgInput" aria-label="theme.toml 原文" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+            </div>
+            <div id="cfgOutline" role="navigation" aria-label="配置目录"></div>
+          </div>
+        </div>
+        <section id="cfgForm" hidden></section>
+        <div id="cfgNotice" role="status" hidden></div>
+        <div id="cfgConfirm" hidden><span></span><button class="secondary" id="cfgKeep">继续编辑</button><button class="danger" id="cfgDiscard">放弃修改</button></div>
+        <div id="cfgFooter"><span id="cfgState"></span><button class="secondary" id="cfgReset">还原</button><button id="cfgSave" class="primary" title="仅保存到主题工程（Ctrl+S）">保存</button></div>
+      </section>
     </section>
     <section id="groupPhrasePane" aria-label="分组短语" hidden></section>
   </section>
@@ -377,7 +426,7 @@
       <button data-stage-style="dark" title="深色"><span data-icon="moon"></span>深色</button>
     </div>
     <select id="stageQuantity" aria-label="每页候选数"></select>
-    <button id="stageReload" data-icon="refresh" title="重新绘制"></button>
+    <button id="stageReload" data-icon="refresh" title="清除本款预览缓存并重新绘制"></button>
   </div>
 </dialog>
 <div id="groupMenu" popover="auto" role="menu" aria-label="分组操作" tabindex="-1"></div>
@@ -389,6 +438,6 @@
 </div>
 <div id="toast" role="status" hidden></div>
 <div id="dropHint" hidden><span data-icon="upload"></span>松开以导入 .wtheme 主题包</div>
-<script>/*APP_JS*/</script>
+<script src="/desktop/app.js"></script>
 </body>
 </html>

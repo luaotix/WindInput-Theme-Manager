@@ -93,7 +93,11 @@ public static class Works
     }
 
     public static List<Dictionary<string, object?>> ParseChangelog(string path, int limit = 4)
+        => ParseChangelog(path, limit, out _);
+
+    internal static List<Dictionary<string, object?>> ParseChangelog(string path, int limit, out string firstDraft)
     {
+        firstDraft = "";
         var text = PathUtil.ReadUtf8Lenient(path);
         var parts = HeadingSplit.Split(text);
         var entries = new List<Dictionary<string, object?>>();
@@ -118,6 +122,14 @@ public static class Works
             var date = dateMatch.Success ? Regex.Replace(dateMatch.Value, @"\s+", "") : "";
             var vMatch = LogVersion.Match(title);
             var version = vMatch.Success ? vMatch.Groups[1].Value : "";
+            if (version == "0.0.1" && vMatch.Index == 0 && date.Length > 0 &&
+                DateTime.TryParseExact(date, ["yyyy-M-d", "yyyy年M月d日"], System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var day))
+            {
+                var candidate = day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                if (firstDraft.Length == 0 || string.CompareOrdinal(candidate, firstDraft) < 0) firstDraft = candidate;
+            }
+            if (entries.Count >= limit) continue;
             if (vMatch.Success) title = title.Remove(vMatch.Index, vMatch.Length);
             title = SepCollapse.Replace(title, "·").Trim(' ', '\t', '·', '—', '-', ':', '：');
             entries.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -127,7 +139,6 @@ public static class Works
                 ["date"] = date,
                 ["summary"] = ChangeSummary(body)
             });
-            if (entries.Count >= limit) break;
         }
         return entries;
     }
@@ -135,12 +146,11 @@ public static class Works
     public static Dictionary<string, object?> ReadPackageMeta(string path)
     {
         using var zip = ZipFile.OpenRead(path);
-        var entry = zip.GetEntry("theme.toml") ?? throw new InvalidDataException("缺少 theme.toml");
+        if (!ThemeActions.UniqueEntries(zip).TryGetValue("theme.toml",out var entry))
+            throw new InvalidDataException("缺少 theme.toml");
         if (entry.Length > 4L * 1024 * 1024) throw new InvalidDataException("主题配置过大");
         using var s = entry.Open();
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(ms.ToArray()));
+        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(PathUtil.ReadContent(s,entry.Length)));
         return TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
     }
 
@@ -562,9 +572,10 @@ public static class Works
             var full = PathUtil.TrimEndSep(path);
             if (!seen.Add(full)) return;
             var rel = layout.Relative(full);
-            var size = PathUtil.FileSize(full);
-            var ticks = PathUtil.MtimeTicks(full);
-            var modMs = PathUtil.MtimeMs(full);
+            var info = new FileInfo(full);
+            var size = info.Length;
+            var ticks = info.LastWriteTimeUtc.Ticks;
+            var modMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
             var token = PathUtil.Sha256Hex($"{key}:{rel}:{ticks}:{size}");
             files[token] = full;
             // 工程素材按路径保留，同一张图可能分别用于浅色、深色或不同状态。
@@ -689,16 +700,13 @@ public static class Works
                 if (File.Exists(pkgPath))
                 {
                     using var zip = ZipFile.OpenRead(pkgPath);
-                    var cov = zip.GetEntry("preview.png");
-                    if (cov != null && cov.Length <= 4L * 1024 * 1024)
+                    if (ThemeActions.UniqueEntries(zip).TryGetValue("preview.png",out var cov) && cov.Length <= 4L * 1024 * 1024)
                     {
                         using var s = cov.Open();
-                        using var ms = new MemoryStream();
-                        s.CopyTo(ms);
-                        var picture = ms.ToArray();
+                        var picture = PathUtil.ReadContent(s,cov.Length);
                         if (picture.Length >= 8 && picture[0] == 0x89 && picture[1] == 0x50 && picture[2] == 0x4E && picture[3] == 0x47
                             && !unique.Any(x => (long)x["bytes"]! == picture.Length
-                                                && PathUtil.BytesEqual(File.ReadAllBytes(files[x["id"]!.ToString()!]), picture)))
+                                                && PathUtil.BytesEqual(PathUtil.ReadDirectBytes(files[x["id"]!.ToString()!]), picture)))
                         {
                             int insertAt = unique.Count(x => x["category"]!.ToString() == "预览");
                             unique.Insert(insertAt, new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -746,9 +754,10 @@ public static class Works
 
         bool writable = pr != null && pr.TryGetValue("editable", out var ed) && ed is true && !string.IsNullOrEmpty(layout.PreviewName);
         var timeline = new List<Dictionary<string, object?>>();
+        var firstDraft = "";
         if (docs.TryGetValue("CHANGELOG.md", out var changelog))
         {
-            try { timeline = ParseChangelog(changelog); }
+            try { timeline = ParseChangelog(changelog, 4, out firstDraft); }
             catch { timeline = new(); }
         }
 
@@ -758,7 +767,8 @@ public static class Works
             ["folders"] = roots.Keys.ToList(),
             ["docs"] = docs.Keys.ToList(),
             ["canSave"] = writable,
-            ["timeline"] = timeline
+            ["timeline"] = timeline,
+            ["firstDraft"] = firstDraft
         };
         return new AlbumResult(payload, files, roots, docs);
     }
@@ -872,15 +882,16 @@ public static class Works
         {
             var folder = stack.Pop();
             List<string> subDirs;
-            List<string> names;
+            List<FileInfo> names;
             try
             {
                 subDirs = Directory.GetDirectories(folder)
                     .Where(d => !Path.GetFileName(d).StartsWith(".", StringComparison.Ordinal) && Direct(d))
                     .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                     .ToList();
-                names = Directory.GetFiles(folder)
-                    .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                names = new DirectoryInfo(folder).EnumerateFiles()
+                    .Where(f => AssetExtensions.Contains(f.Extension))
+                    .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
             }
             catch { skipped++; continue; }
@@ -888,18 +899,18 @@ public static class Works
             var relFolder = PathUtil.RelativePath(root, folder);
             string? owner = FindOwner(relFolder, owners);
 
-            foreach (var file in names)
+            foreach (var info in names)
             {
-                if (!AssetExtensions.Contains(Path.GetExtension(file))) continue;
+                var file = info.FullName;
                 long size;
                 long ticks;
                 long modMs;
                 try
                 {
                     if (!Direct(file) || !File.Exists(file)) continue;
-                    size = PathUtil.FileSize(file);
-                    ticks = PathUtil.MtimeTicks(file);
-                    modMs = PathUtil.MtimeMs(file);
+                    size = info.Length;
+                    ticks = info.LastWriteTimeUtc.Ticks;
+                    modMs = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
                 }
                 catch { skipped++; continue; }
 

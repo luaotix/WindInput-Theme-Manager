@@ -42,8 +42,19 @@ public sealed class Manager : IDisposable
         ["refresh"] = "F5",
         ["rename"] = "F2",
         ["room"] = "Ctrl+T",
-        ["settings"] = "Ctrl+,"
+        ["settings"] = "Ctrl+,",
+        ["useTheme"] = "Ctrl+R",
+        ["favorite"] = "Ctrl+D",
+        ["group"] = "Ctrl+G",
+        ["preview"] = "Ctrl+P",
+        ["random"] = "Ctrl+J",
+        ["togglePane"] = "Ctrl+B",
+        ["toggleTags"] = "Ctrl+L",
+        ["allPhotos"] = "Ctrl+I"
     };
+
+    // 0.8.0 保存设置时严格检查这五项，新增操作分开保存，让两个版本能共用个人库。
+    private static readonly string[] OriginalShortcuts = ["search", "refresh", "rename", "room", "settings"];
 
     public static readonly string[] ReservedKeys =
     [
@@ -75,6 +86,7 @@ public sealed class Manager : IDisposable
     private readonly bool _headless;
     public TrialRoom Room { get; }
     public ExternalPreview Examples { get; } = new();
+    public PreviewCache Previews { get; }
 
     public bool Creator { get; private set; }
     public string ProjectRoot { get; private set; }
@@ -93,6 +105,10 @@ public sealed class Manager : IDisposable
     private readonly string _oneCommander;
 
     public Manager(string profile, bool existingProfile, WindClient wind, bool headless = false, string? programFile = null)
+        : this(profile,existingProfile,wind,headless,programFile,false) { }
+
+    public Manager(string profile, bool existingProfile, WindClient wind, bool headless, string? programFile,
+        bool readOnlyProfile)
     {
         if (programFile != null)
         {
@@ -107,10 +123,13 @@ public sealed class Manager : IDisposable
         _defaultProject = MachineConfig.DefaultProject(LocalConfig, AppDomain.CurrentDomain.BaseDirectory);
         _oneCommander = Json.GetString(LocalConfig, "fileManager") ?? "OneCommander.exe";
 
-        Db = WtmData.OpenLibrary(Profile, ExistingProfile);
+        Db = WtmData.OpenLibrary(Profile, ExistingProfile, readOnlyProfile);
         Wind = wind;
         Batch = new ThemeActions(this);
         Storage = new BackupStorage(Profile);
+        var previewLimit=ToLong(GetPref("previewLimitMB"));
+        Previews = new PreviewCache(Profile, (previewLimit is >=1 and <=int.MaxValue
+            ? previewLimit.Value : PreviewCache.DefaultLimitMB) * PreviewCache.MB);
         Phrase = new GroupPhrase(this);
         Plans = new ThemePlans(this);
         Room = new TrialRoom(this);
@@ -136,6 +155,7 @@ public sealed class Manager : IDisposable
             try { Room.Close(); } catch { }
         }
         Examples.Dispose();
+        Previews.Dispose();
         if (_dragDir != null && Directory.Exists(_dragDir))
         {
             try { Directory.Delete(_dragDir, recursive: true); } catch { }
@@ -170,18 +190,20 @@ public sealed class Manager : IDisposable
         return !item.TryGetValue("installed", out var ins) || ins is true;
     }
 
-    public string WorkspacePath()
+    public string WorkspacePath() => ResolveWorkspace(GetPref("workspace"));
+
+    private string ResolveWorkspace(object? v)
     {
-        var v = GetPref("workspace");
         if (v is string s) return s;
         return !string.IsNullOrEmpty(Json.GetString(LocalConfig, "project")) ? _defaultProject : "";
     }
 
     public Workspace Layout => _layout ?? Workspace.Legacy(WorkspacePath());
 
-    public string Opener()
+    public string Opener() => ResolveOpener(GetPref("opener"));
+
+    private string ResolveOpener(object? saved)
     {
-        var saved = GetPref("opener");
         if (saved is string s) return s;
         return PathUtil.IsAbsolute(_oneCommander) ? _oneCommander : "";
     }
@@ -216,7 +238,6 @@ public sealed class Manager : IDisposable
 
     public static Dictionary<string, object?> LatestRelease(string current)
     {
-        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         var req = (HttpWebRequest)WebRequest.Create($"https://api.github.com/repos/{Repository}/releases/latest");
         req.UserAgent = "WindInput-Theme-Manager";
         req.AllowAutoRedirect = false;
@@ -270,6 +291,25 @@ public sealed class Manager : IDisposable
         return list;
     }
 
+    private static Dictionary<string, object?> ReadShortcuts(object? previous, object? library)
+    {
+        var original = Json.AsDict(previous);
+        var extra = Json.AsDict(library);
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        // 先保留已设置和已清空的按键，再为新增操作分配尚未占用的默认键。
+        foreach (var id in DefaultShortcuts.Keys)
+        {
+            var saved = OriginalShortcuts.Contains(id) ? original : extra;
+            if (saved != null && saved.TryGetValue(id, out var value) && value is string key)
+                result[id] = used.Add(key) ? key : "";
+        }
+        foreach (var pair in DefaultShortcuts)
+            if (!result.ContainsKey(pair.Key))
+                result[pair.Key] = used.Add(pair.Value) ? pair.Value : "";
+        return result;
+    }
+
     private static Dictionary<string, object?> ValidateShortcuts(Dictionary<string, object?>? raw)
     {
         if (raw == null || raw.Count != DefaultShortcuts.Count || !DefaultShortcuts.Keys.All(raw.ContainsKey))
@@ -291,9 +331,9 @@ public sealed class Manager : IDisposable
         return result;
     }
 
-    private Dictionary<string, object?> SidebarSettings()
+    private static Dictionary<string, object?> SidebarSettings(object? saved)
     {
-        var prefs = Json.AsDict(GetPref("sidebar")) ?? new() { ["width"] = 0, ["collapsed"] = false };
+        var prefs = Json.AsDict(saved) ?? new() { ["width"] = 0, ["collapsed"] = false };
         var width = Json.GetLong(prefs, "narrowWidth") ?? Json.GetLong(prefs, "width") ?? 0;
         var collapsed = Json.GetBool(prefs, "collapsed") == true;
         return new() { ["width"] = width, ["collapsed"] = collapsed };
@@ -325,12 +365,26 @@ public sealed class Manager : IDisposable
 
     public Dictionary<string, object?> Settings()
     {
-        var opener = Opener();
-        var theme = GetPref("uiTheme") as string;
-        var layout = Layout;
+        // One read per snapshot. Do not load unrelated plan history, or keep a
+        // process-wide copy that goes stale when another entry point writes.
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var row in Db.Query("""
+            SELECT key,value FROM prefs WHERE key IN (
+                'opener','uiTheme','workspace','nav.authors','nav.series','searchLimit','searchHistory',
+                'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper',
+                'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
+                'phraseExpanded','program','quantity')
+            """))
+            if (row[0] is string key && row[1] is string raw) values[key] = Json.Deserialize(raw);
+        object? Pref(string key) => values.TryGetValue(key, out var value) ? value : null;
+
+        var opener = ResolveOpener(Pref("opener"));
+        var theme = Pref("uiTheme") as string;
+        var workspace = ResolveWorkspace(Pref("workspace"));
+        var layout = _layout ?? Workspace.Legacy(workspace);
         var roles = new HashSet<string>(layout.Roots.Keys, StringComparer.Ordinal);
         var directories = new Dictionary<string, object?>(layout.Options, StringComparer.Ordinal);
-        if (_layout == null && !string.IsNullOrEmpty(WorkspacePath()))
+        if (_layout == null && !string.IsNullOrEmpty(workspace))
         {
             foreach (var kv in layout.Roots)
             {
@@ -347,7 +401,7 @@ public sealed class Manager : IDisposable
         var nav = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var kind in new[] { "authors", "series" })
         {
-            nav[kind] = Json.AsDict(GetPref("nav." + kind)) ?? new Dictionary<string, object?>
+            nav[kind] = Json.AsDict(Pref("nav." + kind)) ?? new Dictionary<string, object?>
             {
                 ["sort"] = "most",
                 ["order"] = new List<string>(),
@@ -364,10 +418,11 @@ public sealed class Manager : IDisposable
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["uiTheme"] = theme != null && UiThemes.Contains(theme, StringComparer.Ordinal) ? theme : UiThemes[0],
-            ["searchLimit"] = ToLong(GetPref("searchLimit")) ?? SearchLimitDefault,
+            ["searchLimit"] = ToLong(Pref("searchLimit")) ?? SearchLimitDefault,
             ["maxSearchLimit"] = MaxSearchLimit,
             ["activityPolicy"] = Plans.ActivityPolicy(),
-            ["searchHistory"] = Json.AsDict(GetPref("searchHistory")) ?? new(StringComparer.Ordinal),
+            ["previewLimitMB"] = Previews.LimitMB,
+            ["searchHistory"] = Json.AsDict(Pref("searchHistory")) ?? new(StringComparer.Ordinal),
             ["directories"] = directories,
             ["folderLabels"] = layout.DisplayLabels,
             ["hasProjects"] = local,
@@ -375,33 +430,36 @@ public sealed class Manager : IDisposable
             ["dataDir"] = Profile,
             ["creator"] = Creator,
             ["themeSources"] = Plans.AvailableSources(),
-            ["workspace"] = WorkspacePath(),
+            ["workspace"] = workspace,
             ["author"] = Author,
             ["font"] = Font,
             ["uiAxes"] = Typography.UiAxes(Font),
             ["uiRenderName"] = Typography.UiRenderName(Font),
-            ["shortcuts"] = Json.AsDict(GetPref("shortcuts")) ?? DefaultShortcuts.ToDictionary(k => k.Key, v => (object?)v.Value),
+            ["shortcuts"] = ReadShortcuts(Pref("shortcuts"),Pref("libraryShortcuts")),
             ["shortcutDefaults"] = DefaultShortcuts.ToDictionary(k => k.Key, v => (object?)v.Value),
             ["reservedKeys"] = ReservedKeys,
-            ["phrase"] = Json.AsDict(GetPref("phraseDefaults")) ?? GroupPhrase.Defaults,
-            ["mainOrder"] = (Json.AsArray(GetPref("nav.main")) ?? []).OfType<string>()
+            ["phrase"] = Json.AsDict(Pref("phraseDefaults")) ?? GroupPhrase.Defaults,
+            ["mainOrder"] = (Json.AsArray(Pref("nav.main")) ?? []).OfType<string>()
                 .Where(k => MainNav.Contains(k, StringComparer.Ordinal)).Union(MainNav, StringComparer.Ordinal).ToList(),
             ["mainDefaults"] = MainNav.ToList(),
             ["navigation"] = nav,
-            ["sidebar"] = SidebarSettings(),
-            ["lightUiDarkPaper"] = GetPref("lightUiDarkPaper") is true,
-            ["paneWidth"] = ToLong(GetPref("paneWidth")) ?? 0,
-            ["paneFactsExpanded"] = GetPref("paneFactsExpanded") is true,
-            ["paneFilesExpanded"] = GetPref("paneFilesExpanded") is true,
-            ["phraseWidth"] = ToLong(GetPref("phraseWidth")) ?? 0,
-            ["phraseExpanded"] = GetPref("phraseExpanded") is true,
+            ["foldedGroups"] = Db.Query("SELECT g.id FROM groups g JOIN prefs p ON p.key='foldedGroup.' || g.id WHERE p.value='true'")
+                .Select(row => Convert.ToInt64(row[0])).ToArray(),
+            ["sidebar"] = SidebarSettings(Pref("sidebar")),
+            ["lightUiDarkPaper"] = Pref("lightUiDarkPaper") is true,
+            ["tagFiltersExpanded"] = Pref("tagFiltersExpanded") is not false,
+            ["paneWidth"] = ToLong(Pref("paneWidth")) ?? 0,
+            ["paneFactsExpanded"] = Pref("paneFactsExpanded") is true,
+            ["paneFilesExpanded"] = Pref("paneFilesExpanded") is true,
+            ["phraseWidth"] = ToLong(Pref("phraseWidth")) ?? 0,
+            ["phraseExpanded"] = Pref("phraseExpanded") is true,
             ["planNotices"] = Plans.NoticesEnabled,
             ["opener"] = opener,
-            ["program"] = GetPref("program") as string ?? "",
+            ["program"] = Pref("program") as string ?? "",
             ["detected"] = Wind.ProgramPath,
             ["tools"] = hasTools,
             ["windows"] = ExternalPreview.Available,
-            ["quantity"] = ToLong(GetPref("quantity")) ?? 5,
+            ["quantity"] = ToLong(Pref("quantity")) ?? 5,
             ["fileManager"] = !string.IsNullOrEmpty(opener) && File.Exists(opener) ? Path.GetFileNameWithoutExtension(opener) : "系统文件管理器"
         };
     }
@@ -476,8 +534,13 @@ public sealed class Manager : IDisposable
         var replacement = program != oldProg ? new WindClient(program) : Wind;
         Examples.Cancel();
 
-        Db.RunInTransaction(() =>
+        long? previewLimit = null;
+        if(args.ContainsKey("previewLimitMB"))
+            previewLimit=Json.GetLong(args,"previewLimitMB") ?? throw new ArgumentException("请检查预览缓存上限。");
+
+        void SaveSettings() => Db.RunInTransaction(() =>
         {
+            if(previewLimit.HasValue)PutPref("previewLimitMB",previewLimit.Value);
             PutPref("creator", creator.Value);
             PutPref("workspace", rawWs.Length > 0 ? project : "");
             if (layout != null) PutPref("workspaceDirs", layout.Options);
@@ -508,8 +571,16 @@ public sealed class Manager : IDisposable
             if (args.TryGetValue("mainOrder", out var mo))
                 PutPref("nav.main", ValidateMainOrder(mo));
             if (shortcuts != null)
-                PutPref("shortcuts", shortcuts);
+            {
+                PutPref("shortcuts", shortcuts.Where(p => OriginalShortcuts.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value));
+                PutPref("libraryShortcuts", shortcuts.Where(p => !OriginalShortcuts.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value));
+            }
         });
+
+        bool trimmed = true;
+        if(previewLimit.HasValue)
+            trimmed=Previews.ChangeLimit(previewLimit.Value,Json.GetBool(args,"confirmPreviewTrim")==true,SaveSettings);
+        else SaveSettings();
 
         _layout = layout;
         Creator = creator.Value;
@@ -518,7 +589,9 @@ public sealed class Manager : IDisposable
         Author = author;
         Font = font;
         Wind.FontPrefs = font;
-        return Refresh();
+        var state = Refresh();
+        if(!trimmed)state["previewTrimPending"]=true;
+        return state;
     }
 
     public Dictionary<string, object?> Refresh()
@@ -583,14 +656,18 @@ public sealed class Manager : IDisposable
 
     private Dictionary<string, object?> BuildGroup(long gid, string name)
     {
-        var prefs = Json.AsDict(GetPref($"group.{gid}")) ?? new();
         var members = Db.Query("SELECT theme FROM members WHERE gid=? ORDER BY rowid", gid)
-            .Select(r => r[0]?.ToString() ?? "")
-            .ToList();
+            .Select(r => r[0]?.ToString() ?? "");
+        return BuildGroup(gid, name, members, GetPref($"group.{gid}"));
+    }
+
+    private static Dictionary<string, object?> BuildGroup(long gid, string name, IEnumerable<string> source, object? saved)
+    {
+        var prefs = Json.AsDict(saved) ?? new();
         var order = (Json.AsArray(prefs.TryGetValue("order", out var oo) ? oo : null) ?? []).OfType<string>().ToList();
         var rank = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < order.Count; i++) rank[order[i]] = i;
-        members = members
+        var members = source
             .Select((key, idx) => (Key: key, Idx: idx, Rank: rank.TryGetValue(key, out var r) ? r : rank.Count))
             .OrderBy(x => x.Rank)
             .ThenBy(x => x.Idx)
@@ -634,9 +711,15 @@ public sealed class Manager : IDisposable
     {
         var folders = new GroupFolders(this);
         var groups = new List<Dictionary<string, object?>>();
+        var members = Db.Query("SELECT gid,theme FROM members ORDER BY rowid")
+            .ToLookup(row => (long)row[0]!, row => row[1]?.ToString() ?? "");
+        var orders = Db.Query("SELECT g.id,p.value FROM groups g JOIN prefs p ON p.key='group.' || g.id")
+            .ToDictionary(row => (long)row[0]!, row => row[1] is string raw ? Json.Deserialize(raw) : null);
         foreach (var node in folders.Walk())
         {
-            var merged = BuildGroup((long)node["id"]!, node["name"]!.ToString()!);
+            var id = (long)node["id"]!;
+            orders.TryGetValue(id, out var order);
+            var merged = BuildGroup(id, node["name"]!.ToString()!, members[id], order);
             foreach (var kv in node) merged[kv.Key] = kv.Value;
             groups.Add(merged);
         }
@@ -817,7 +900,20 @@ public sealed class Manager : IDisposable
         return album;
     }
 
-    private string? Preview(string key, string layout = "horizontal", string style = "light")
+    private byte[] NativePng(string key, string layout, string style, int? count, bool toolbar, bool force)
+    {
+        var entry=Previews.Key(Items[key],Wind.EngineStamp,Wind.UserThemesDir,new(
+            toolbar?"toolbar":count.HasValue?"candidate":"gallery", layout,style,count,
+            Json.GetString(Font,"candidate"),Json.GetLong(Font,"points"),Json.GetLong(Font,"weight")));
+        if(!force && Previews.ReadPng(entry,1) is { } hit)return hit[0];
+        var png=toolbar ? Wind.RenderToolbar(key,style) : Wind.Render(key,layout,style,count);
+        Previews.WritePng(entry,[png]);
+        return png;
+    }
+
+    private static string ImageData(byte[] png) => PreviewCache.Prefix + Convert.ToBase64String(png);
+
+    private object? Preview(string key, string layout, string style, bool force, bool binary)
     {
         if (!Items.ContainsKey(key) || layout is not ("horizontal" or "vertical") || style is not ("light" or "dark"))
             throw new ArgumentException("无效的预览请求");
@@ -832,8 +928,8 @@ public sealed class Manager : IDisposable
             return null;
         }
         if (string.IsNullOrEmpty(Current)) return null;
-        var png = Wind.Render(key, layout, style);
-        return "data:image/png;base64," + Convert.ToBase64String(png);
+        var png = NativePng(key,layout,style,null,false,force);
+        return binary ? png : ImageData(png);
     }
 
     internal void RecordSwitch(string key,string previous,bool manual)
@@ -942,7 +1038,9 @@ public sealed class Manager : IDisposable
         return marks.Contains(rel);
     }
 
-    public object? Request(string op, Dictionary<string, object?> args)
+    public object? Request(string op, Dictionary<string, object?> args) => Request(op,args,binaryGallery:false);
+
+    public object? Request(string op, Dictionary<string, object?> args, bool binaryGallery)
     {
         if (op == "addMembers")
             return AddMembers(ToStringList(args, "keys"), Json.GetLong(args, "gid"), Json.GetString(args, "name") ?? "", Json.GetLong(args, "parent"));
@@ -976,6 +1074,15 @@ public sealed class Manager : IDisposable
 
         switch (op)
         {
+            case "previewStorage": return Previews.Usage();
+            case "clearPreviews":
+                if(Json.GetBool(args,"confirmed")!=true)throw new ArgumentException("请确认清理预览缓存。");
+                Examples.Cancel();
+                return Previews.Clear();
+            case "resetPreview":
+                if(key==null || !Items.ContainsKey(key))throw new ArgumentException("无效的主题。");
+                Examples.Cancel();
+                return Previews.Clear(key);
             case "backupStorage": return Storage.Overview();
             case "openBackupFolder": return LaunchFolder(Storage.Folder(key ?? ""));
             case "clearBackups": return Storage.Clear(Json.GetString(args,"token") ?? "");
@@ -1084,6 +1191,20 @@ public sealed class Manager : IDisposable
                 }));
                 return true;
             }
+            case "groupFolded":
+            {
+                var gid = Json.GetLong(args, "gid") ?? throw new ArgumentException("请选择分组。");
+                var folded = Json.GetBool(args, "folded") ?? throw new ArgumentException("无效的分组折叠状态。");
+                Db.RunInTransaction(() =>
+                {
+                    if (Db.QueryOne("SELECT id FROM groups WHERE id=?", gid) == null)
+                        throw new InvalidOperationException("分组已不存在，请刷新。");
+                    if (folded) PutPref($"foldedGroup.{gid}", true);
+                    else Db.Execute("DELETE FROM prefs WHERE key=?", $"foldedGroup.{gid}");
+                }, immediate: true);
+                return true;
+            }
+            case "tagFiltersExpanded":
             case "paneFactsExpanded":
             case "paneFilesExpanded":
             case "phraseExpanded":
@@ -1152,10 +1273,16 @@ public sealed class Manager : IDisposable
                 var count = Json.GetLong(args, "count") ?? -1;
                 if (layout is not ("vertical" or "horizontal") || style is not ("light" or "dark") || count is < 2 or > 10)
                     throw new ArgumentException("预览参数无效。");
-                var png = Json.GetString(args,"kind") == "toolbar"
-                    ? Wind.RenderToolbar(key!, style) : Wind.Render(key!, layout, style, (int)count);
-                return "data:image/png;base64," + Convert.ToBase64String(png);
+                return ImageData(NativePng(key!,layout,style,(int)count,Json.GetString(args,"kind")=="toolbar",Json.GetBool(args,"force")==true));
             }
+            case "readThemeConfig":
+                if (key == null || !Items.TryGetValue(key, out var configItem))
+                    throw new InvalidOperationException("找不到当前主题，请刷新。");
+                return ThemeConfig.Read(Creator ? Layout : null, Wind, configItem, args);
+            case "inspectThemeConfig":
+                if (!Creator) throw new InvalidOperationException("请先启用制作模式。");
+                return ThemeConfig.Inspect(Json.GetString(args, "text") ?? "");
+            case "saveThemeConfig":
             case "projectMeta":
             case "saveProjectMeta":
             case "sourceIndex":
@@ -1165,6 +1292,19 @@ public sealed class Manager : IDisposable
                     return ToSourceIndexPayload(Works.SourceIndex(Layout, Items, LocalConfig, Aliases));
                 if (key == null || !Items.TryGetValue(key, out var metaItem))
                     throw new InvalidOperationException("找不到当前工程，请刷新。");
+                if (op == "saveThemeConfig")
+                {
+                    var result = ThemeConfig.Save(Profile, Layout, Wind, metaItem, args);
+                    if (result.ContainsKey("backup")) Storage.Maintain("ThemeMetadata");
+                    if (result.TryGetValue("changed", out var changed) && changed is true && !IsInstalled(key))
+                    {
+                        // The source is already committed. A stale preview is recoverable separately.
+                        try { Previews.Clear(key); }
+                        catch (Exception ex) when (PreviewCache.Unavailable(ex)) { result["cacheWarning"] = true; }
+                    }
+                    return result;
+                }
+                ThemeConfig.Source(Layout, Wind, metaItem);
                 if (op == "projectMeta")
                     return ProjectMeta.Read(Layout, metaItem).Info;
                 var savedMetadata = ProjectMeta.Save(Profile, Layout, metaItem,
@@ -1251,7 +1391,7 @@ public sealed class Manager : IDisposable
                 return snapshot;
             }
             case "preview":
-                return Preview(key ?? "", Json.GetString(args, "layout") ?? "horizontal", Json.GetString(args, "style") ?? "light");
+                return Preview(key ?? "", Json.GetString(args, "layout") ?? "horizontal", Json.GetString(args, "style") ?? "light",Json.GetBool(args,"force")==true,binaryGallery);
             case "apply":
                 return SwitchGate.Enter(()=>Apply(key ?? "", Json.GetString(args, "expected") ?? ""));
             default:

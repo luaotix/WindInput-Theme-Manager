@@ -10,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -30,8 +31,8 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.8.0";
-#if WTM_PREVIEW || UITEST
+    public const string Release = "0.9.0";
+#if WTM_PREVIEW || (UITEST && !WTM_GALLERY)
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
 #else
@@ -39,7 +40,7 @@ static class WtmInfo
     public const string Channel = "Stable";
 #endif
     public const string Tagline = "为清风输入法打造的主题画廊与管理工具。";
-    public const string Features = "集主题浏览、预览、试打与收藏管理于一体，支持批量安装、备份与卸载。内置制作模式，为主题制作者提供工程管理、素材浏览、版本对照与主题信息编辑功能。";
+    public const string Features = "集主题浏览、预览、试打与收藏管理于一体，支持批量安装、备份与卸载。制作模式支持工程管理、素材浏览、版本对照，以及 TOML、字体与文案编辑。";
     public const string Summary = Tagline + Features;
 }
 
@@ -50,11 +51,42 @@ static class Program
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int mode);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
 
+    internal static RegisteredWaitHandle WatchActivation(WaitHandle signal,Control window,Action activate)
+    {
+        Action restore = () =>
+        {
+            if (!window.IsDisposed && window.IsHandleCreated) activate();
+        };
+        return ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
+        {
+            try { window.BeginInvoke(restore); }
+            catch (InvalidOperationException ex) { Trace.WriteLine(ex.Message); } // Window closed in the meantime.
+        }, null, Timeout.Infinite, executeOnlyOnce:false);
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
-        // Only plan commands run headlessly. --open-wtm is the user phrase's
-        // marker and deliberately shares ordinary startup and window activation.
+        // Answer even without a profile or WebView2. Pipe bytes directly so a
+        // WinExe launched by an agent does not depend on the console code page.
+        if (args.Length > 0 && args[0] == "--ai")
+        {
+            Manager Open(bool write)
+            {
+#if UITEST
+                return MainWindow.TestCommandManager();
+#else
+                MainWindow.DetectWind();
+                var (profile,existing) = MachineConfig.CurrentLocation;
+                return new Manager(profile,existing,new WindClient(),headless:true,
+                    programFile:Application.ExecutablePath, readOnlyProfile:!write);
+#endif
+            }
+            using var input = new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false);
+            using var output = new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false));
+            return PlanCli.Run(args.Skip(1).ToArray(),WtmInfo.Version,Open,input,output);
+        }
+        // --open-wtm deliberately shares ordinary startup and window activation.
         if (args.Length > 0 && args[0] == "--run-plan")
         {
             if (args.Length != 2 || !ThemePlans.IsPlanId(args[1])) return 2;
@@ -125,15 +157,14 @@ static class Program
 #endif
         }
         using var window = new MainWindow();
-        using var timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += (_, _) =>
+        RegisteredWaitHandle? listener = null;
+        window.Shown += (_, _) => listener = WatchActivation(activate,window,() =>
         {
-            if (!activate.WaitOne(0)) return;
             if (IsIconic(window.Handle)) ShowWindow(window.Handle, 9);
             SetForegroundWindow(window.Handle);
-        };
-        timer.Start();
-        Application.Run(window);
+        });
+        try { Application.Run(window); }
+        finally { listener?.Unregister(null); }
         return Environment.ExitCode;
     }
 }
@@ -141,8 +172,16 @@ static class Program
 sealed partial class MainWindow : Form
 {
     private const string PageUrl = Works.LocalOrigin + "/index.html";
+    private const string ScriptUrl = Works.LocalOrigin + "/desktop/app.js";
     private byte[] _page = Array.Empty<byte>();
+    private byte[] _script = Array.Empty<byte>();
     private const string ImageHost = Works.MediaUrl;
+    private const string PreviewHost = Works.LocalOrigin + "/previews/";
+    // Only immutable gallery PNGs are exposed, by per-window opaque URLs.
+    // The UI thread owns both the byte budget and all WebView2 lookups.
+    private readonly Dictionary<string,byte[]> _thumbnails = new(StringComparer.Ordinal);
+    private readonly Queue<string> _thumbnailOrder = new();
+    private long _thumbnailBytes;
     // 只作用于 WTM 的本地渲染器。即使运行时忽略启动参数，页面仍受本地资源白名单和 CSP 限制。
     private const string OfflineArguments =
         "--disable-background-networking --disable-component-update --host-resolver-rules=\"MAP * ~NOTFOUND\"";
@@ -152,13 +191,15 @@ sealed partial class MainWindow : Form
 
     private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     private readonly Dictionary<string, string> _photos = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _photoReads = new(3);
     private readonly WebView2 web = new();
-    private readonly BlockingCollection<(int Id, string Op, Dictionary<string, object?> Args)> _queue = new();
+    private readonly BlockingCollection<(int Id, string Op, Dictionary<string, object?> Args, TaskCompletionSource<string?>? Shutdown)> _queue = new();
+    private bool _accepting = true;
     private readonly System.Windows.Forms.Timer _watch = new() { Interval = 450 };
 
     private Manager? _manager;
     private Thread? _worker;
-    private bool closing;
+    private volatile bool closing;
     private bool _navigating;
     private bool _fitted;
     private bool ready;
@@ -191,13 +232,9 @@ sealed partial class MainWindow : Form
         {
             closing = true;
             _watch.Dispose();
-            try { _queue.CompleteAdding(); } catch { }
-            try { _worker?.Join(2000); } catch { }
-            try { _manager?.Dispose(); } catch { }
-#if UITEST
-            CleanupUiTestDir();
-#endif
-            _queue.Dispose();
+            StopQueue();
+            if (_worker == null) _queue.Dispose();
+            else if (!_worker.Join(3000)) Trace.WriteLine("后台操作尚未结束，资源由后台线程释放。");
         };
     }
 
@@ -228,11 +265,65 @@ sealed partial class MainWindow : Form
         }
     }
 
+    private void PostThumbnail(int id,byte[] png)
+    {
+        const long limit = 24 * PreviewCache.MB;
+        if (png.LongLength > limit)
+        {
+            PostJson(new { id, error = "画廊预览图过大。" });
+            return;
+        }
+        var expired = new List<string>();
+        while (_thumbnailOrder.Count > 0 && (_thumbnailOrder.Count >= 128 || _thumbnailBytes + png.Length > limit))
+        {
+            string old = _thumbnailOrder.Dequeue();
+            _thumbnailBytes -= _thumbnails[old].Length;
+            _thumbnails.Remove(old);
+            expired.Add(old);
+        }
+        var url = PreviewHost + Guid.NewGuid().ToString("N");
+        _thumbnails.Add(url,png);
+        _thumbnailOrder.Enqueue(url);
+        _thumbnailBytes += png.Length;
+        PostJson(new { id, data = url, expiredPreviews = expired });
+    }
+
+    private void ClearThumbnails()
+    {
+        _thumbnails.Clear();
+        _thumbnailOrder.Clear();
+        _thumbnailBytes = 0;
+    }
+
     private async void OnResource(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        try { await ServeResource(e); }
+        catch (Exception ex)
+        {
+            Trace.WriteLine(ex);
+            DenyResource(e);
+        }
+    }
+
+    private void DenyResource(CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (closing || web.IsDisposed) return;
+        try { e.Response = web.CoreWebView2.Environment.CreateWebResourceResponse(null, 500, "Offline", "Cache-Control: no-store"); }
+        catch (Exception ex) { Trace.WriteLine(ex.Message); }
+    }
+
+    private async Task ServeResource(CoreWebView2WebResourceRequestedEventArgs e)
     {
         var env = web.CoreWebView2.Environment;
         var uri = e.Request.Uri;
-        if (e.Request.Method != "GET" || (uri != PageUrl && !uri.StartsWith(ImageHost, StringComparison.Ordinal)))
+        if (e.Request.Method == "GET" && e.ResourceContext == CoreWebView2WebResourceContext.Image
+            && _thumbnails.TryGetValue(uri,out var thumbnail))
+        {
+            e.Response = env.CreateWebResourceResponse(new MemoryStream(thumbnail,writable:false),200,"OK",
+                "Content-Type: image/png\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+            return;
+        }
+        if (e.Request.Method != "GET" || (uri != PageUrl && uri != ScriptUrl && !uri.StartsWith(ImageHost, StringComparison.Ordinal)))
         {
             e.Response = env.CreateWebResourceResponse(null, 403, "Offline", "Cache-Control: no-store");
             return;
@@ -241,6 +332,12 @@ sealed partial class MainWindow : Form
         {
             e.Response = env.CreateWebResourceResponse(new MemoryStream(_page, writable:false), 200, "OK",
                 "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-DNS-Prefetch-Control: off\r\nReferrer-Policy: no-referrer");
+            return;
+        }
+        if (uri == ScriptUrl && e.ResourceContext == CoreWebView2WebResourceContext.Script)
+        {
+            e.Response = env.CreateWebResourceResponse(new MemoryStream(_script, writable:false), 200, "OK",
+                "Content-Type: application/javascript; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
             return;
         }
         if (e.ResourceContext != CoreWebView2WebResourceContext.Image || !_photos.TryGetValue(uri, out var path))
@@ -267,25 +364,54 @@ sealed partial class MainWindow : Form
         try
         {
             byte[]? bytes = null;
-            try { bytes = await Task.Run(() => File.ReadAllBytes(path)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            await _photoReads.WaitAsync();
+            try
+            {
+                if (closing || web.IsDisposed) return;
+                if (_photos.TryGetValue(uri,out var listed) && listed == path)
+                    bytes = await Task.Run(() => PathUtil.ReadDirectBytes(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Trace.WriteLine(ex.Message);
+            }
+            finally { _photoReads.Release(); }
             if (closing || web.IsDisposed) return;
-            e.Response = bytes == null
+            e.Response = bytes == null || !_photos.TryGetValue(uri,out var current) || current != path
                 ? env.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store")
                 : env.CreateWebResourceResponse(new MemoryStream(bytes, writable:false), 200, "OK",
                     $"Content-Type: image/{suffix}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
         }
+        catch (Exception ex)
+        {
+            Trace.WriteLine(ex);
+            DenyResource(e);
+        }
         finally
         {
             try { deferral.Complete(); }
-            catch (Exception ex) when (closing && ex is (COMException or InvalidOperationException)) { }
+            catch (Exception ex) { Trace.WriteLine(ex.Message); }
         }
     }
 
-    private void Enqueue(int id, string op, Dictionary<string, object?> args)
+    private void StopQueue()
     {
-        if (!_queue.IsAddingCompleted)
-            _queue.Add((id, op, args));
+        lock (_queue)
+        {
+            if (!_accepting) return;
+            _accepting = false;
+            _queue.CompleteAdding();
+        }
+    }
+
+    private bool Enqueue(int id, string op, Dictionary<string, object?> args, TaskCompletionSource<string?>? shutdown = null)
+    {
+        lock (_queue)
+        {
+            if (!_accepting || closing) return false;
+            _queue.Add((id, op, args, shutdown));
+            return true;
+        }
     }
 
     private void RoomFocus(bool active)
@@ -298,16 +424,11 @@ sealed partial class MainWindow : Form
     {
         if (closing || IsDisposed) return;
         var json = Json.Serialize(payload);
-        void Send()
+        RunUi(() =>
         {
-            if (!closing && web.CoreWebView2 != null)
-                web.CoreWebView2.PostWebMessageAsJson(json);
-        }
-        if (InvokeRequired)
-        {
-            try { BeginInvoke((Action)Send); } catch (InvalidOperationException) { }
-        }
-        else Send();
+            try { web.CoreWebView2?.PostWebMessageAsJson(json); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { Trace.WriteLine(ex.Message); }
+        });
     }
 
     private void RunUi(Action action)
@@ -315,7 +436,8 @@ sealed partial class MainWindow : Form
         if (closing || IsDisposed) return;
         if (InvokeRequired)
         {
-            try { BeginInvoke(action); } catch (InvalidOperationException) { }
+            try { BeginInvoke((Action)(() => { if (!closing && !IsDisposed) action(); })); }
+            catch (InvalidOperationException ex) { Trace.WriteLine(ex.Message); }
         }
         else action();
     }
@@ -382,23 +504,33 @@ sealed partial class MainWindow : Form
         finally { foreach (var proc in candidates) proc.Dispose(); }
     }
 
+    private static void TraceRequestError(Exception error)
+    {
+        Trace.WriteLine(error);
+        if (error is System.Net.WebException network)
+        {
+            try { network.Response?.Dispose(); }
+            catch (Exception closeError) { Trace.WriteLine(closeError.Message); }
+        }
+    }
+
     private void StartBackend()
     {
-        DetectWind();
-#if UITEST
-        _manager = CreateUiTestManager();
-#else
-        var (profile, existing) = MachineConfig.CurrentLocation;
-        _manager = new Manager(profile, existing, new WindClient(), programFile: Application.ExecutablePath);
-#endif
-
-        _worker = new Thread(() =>
+        var worker = new Thread(() =>
         {
             bool checkingMarket = false;
             try
             {
-                foreach (var (id, op, args) in _queue.GetConsumingEnumerable())
+                DetectWind();
+#if UITEST
+                _manager = CreateUiTestManager();
+#else
+                var (profile, existing) = MachineConfig.CurrentLocation;
+                _manager = new Manager(profile, existing, new WindClient(), programFile: Application.ExecutablePath);
+#endif
+                foreach (var (id, op, args, shutdown) in _queue.GetConsumingEnumerable())
                 {
+                    if (closing) break;
                     var reply = new Dictionary<string, object?> { ["id"] = id };
                     try
                     {
@@ -418,7 +550,7 @@ sealed partial class MainWindow : Form
                                     catalog = MarketCatalog.Fetch();
 #endif
                                 }
-                                catch (Exception) { /* A failed or incomplete fetch leaves the cache untouched. */ }
+                                catch (Exception ex) { TraceRequestError(ex); }
                                 RunUi(() =>
                                 {
                                     if (!closing && _shutdown == null)
@@ -434,7 +566,11 @@ sealed partial class MainWindow : Form
                             if (resultCatalog is not MarketCatalog catalog)
                                 throw new InvalidOperationException("未能获取完整的主题市场目录，请稍后重试。");
                             try { PostJson(new { id, data = _manager.SaveMarket(catalog) }); }
-                            catch { PostJson(new { id, error = "未能保存主题目录，请检查本地存储后重试。" }); }
+                            catch (Exception ex)
+                            {
+                                TraceRequestError(ex);
+                                PostJson(new { id, error = "未能保存主题目录，请检查本地存储后重试。" });
+                            }
                             continue;
                         }
                         if (op == "checkUpdate")
@@ -447,8 +583,9 @@ sealed partial class MainWindow : Form
                                     var result = Manager.ReleaseFetcher(ver);
                                     PostJson(new { id, data = result });
                                 }
-                                catch
+                                catch (Exception ex)
                                 {
+                                    TraceRequestError(ex);
                                     PostJson(new { id, error = "暂时无法获取版本信息，请稍后重试，或打开版本记录查看。" });
                                 }
                             });
@@ -474,11 +611,18 @@ sealed partial class MainWindow : Form
                             else if (item["builtin"] is not true)
                                 source = WindClient.InstalledPath(_manager.Wind.UserThemesDir, key);
                             var scene = op == "examples" ? "examples" : Json.GetString(args,"scene") ?? "";
-                            _manager.Examples.Submit(id, item, args, PostJson, source, scene, _manager.Wind.FontPrefs);
+                            _manager.Examples.Submit(id, item, args, PostJson, source, scene, _manager.Wind.FontPrefs,
+                                _manager.Previews, _manager.Wind.EngineStamp);
                             continue;
                         }
 
-                        var data = _manager.Request(op, args);
+                        var data = _manager.Request(op, args, binaryGallery:true);
+                        if (op == "preview" && data is byte[] png)
+                        {
+                            RunUi(() => PostThumbnail(id,png));
+                            continue;
+                        }
+                        if (op is "settings" or "clearPreviews") RunUi(ClearThumbnails);
 
                         if (op == "dragPhoto" && data is string dragPath)
                         {
@@ -523,10 +667,10 @@ sealed partial class MainWindow : Form
                         reply["error"] = Manager.FriendlyError(ex);
                     }
 
-                    if (id == -1)
+                    if (shutdown != null)
                     {
                         var err = reply.TryGetValue("error", out var eo) ? eo as string : null;
-                        RunUi(() => _shutdown?.TrySetResult(err));
+                        shutdown.TrySetResult(err);
                         continue;
                     }
 
@@ -537,13 +681,27 @@ sealed partial class MainWindow : Form
             {
                 RunUi(() => ReportError("主题库后台意外退出，请重新打开。\n" + ex.Message));
             }
+            finally
+            {
+                // Only the consumer may release the manager: a timed-out UI
+                // join does not mean its SQLite or trial operations have ended.
+                StopQueue();
+                try { _manager?.Dispose(); }
+                catch (Exception ex) { Trace.WriteLine(ex); }
+                _queue.Dispose();
+#if UITEST
+                CleanupUiTestDir();
+#endif
+            }
         })
         {
             IsBackground = true,
             Name = "WTM-Backend"
         };
-        _worker.SetApartmentState(ApartmentState.STA);
-        _worker.Start();
+        // Recycle.SendToRecycleBin uses the shell's apartment-threaded IFileOperation.
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        _worker = worker;
     }
 
     private async void OnClose(object? sender, FormClosingEventArgs e)
@@ -551,32 +709,55 @@ sealed partial class MainWindow : Form
         if (allowClose || _worker == null || !_worker.IsAlive) return;
         e.Cancel = true;
         if (_shutdown != null || checkingDraft) return;
-        if (ready && e.CloseReason == CloseReason.UserClosing && web.CoreWebView2 != null)
+        if (ready && e.CloseReason == CloseReason.UserClosing)
         {
             checkingDraft = true;
             try
             {
-                var check = web.CoreWebView2.ExecuteScriptAsync("typeof guardWindowClose==='function' && guardWindowClose()");
-                if (await Task.WhenAny(check, Task.Delay(3000)) == check && await check == "true") return;
+                if (web.CoreWebView2 is { } core)
+                {
+                    var check = core.ExecuteScriptAsync("typeof guardWindowClose==='function' && guardWindowClose()");
+                    if (await Task.WhenAny(check, Task.Delay(3000)) == check)
+                    {
+                        if (await check == "true") return;
+                    }
+                    else _ = check.ContinueWith(t => Trace.WriteLine(t.Exception), TaskContinuationOptions.OnlyOnFaulted);
+                }
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            catch (Exception ex)
             {
                 // An unavailable renderer must not prevent trial restoration and shutdown.
+                Trace.WriteLine(ex.Message);
             }
             finally { checkingDraft = false; }
         }
-        ShutdownWindow();
+        await ShutdownWindow();
     }
 
-    private async void ShutdownWindow()
+    private async Task ShutdownWindow()
     {
         if (_shutdown != null || closing) return;
-        _shutdown = new TaskCompletionSource<string?>();
+        try { await ConfirmShutdown(); }
+        catch (Exception ex)
+        {
+            Trace.WriteLine(ex);
+            if (closing || IsDisposed) return;
+            _shutdown = null;
+            allowClose = false;
+            Enabled = true;
+            PostJson(new { shutdownError = "退出未完成，请重试。" });
+        }
+    }
+
+    private async Task ConfirmShutdown()
+    {
+        _shutdown = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         Enabled = false;
         string? failure = null;
         try
         {
-            Enqueue(-1, "shutdown", new());
+            if (!Enqueue(-1, "shutdown", new(), _shutdown))
+                throw new InvalidOperationException("主题库后台已退出。");
             var response = _shutdown.Task;
             var done = await Task.WhenAny(response, Task.Delay(35000));
             failure = done == response ? response.Result : "清风长时间未响应。";
@@ -639,43 +820,59 @@ sealed partial class MainWindow : Form
         return sb.ToString();
     }
 
-    private string StyleStamp() => Stamp(UiPalette.FileName, "design.css", "style.css", "works.css", "reader.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css");
-    private string PageStamp() => Stamp("index.html", "typography.js", "app.js", "works.js", "markdown-it.min.js", "reader.js", "mode.js", "preferences.js", "batch.js", "navigation.js", "group.js", "phrases.js", "plans.js", "plan-insights.js", "room.js", "brand.png");
+    private string StyleStamp() => Stamp(UiPalette.FileName, "design.css", "style.css", "works.css", "reader.css", "config.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css");
+    private string PageStamp() => Stamp("index.html", "typography.js", "app.js", "works.js", "markdown-it.min.js", "reader.js", "config.js", "mode.js", "preferences.js", "batch.js", "navigation.js", "group.js", "phrases.js", "plans.js", "plan-insights.js", "room.js", "brand.png");
     private string Styles()
     {
         var palettes = UiPalette.Read();
         var css = string.Concat(palettes.Values.Select(p => p.Css)) +
-            ReadAsset("design.css") + ReadAsset("style.css") + ReadAsset("works.css") + ReadAsset("reader.css") + ReadAsset("mode.css") +
+            ReadAsset("design.css") + ReadAsset("style.css") + ReadAsset("works.css") + ReadAsset("reader.css") + ReadAsset("config.css") + ReadAsset("mode.css") +
             ReadAsset("batch.css") + ReadAsset("navigation.css") + ReadAsset("group.css") + ReadAsset("room.css");
         _palettes = palettes;
         if (_windowTheme != null) SetWindowTheme(_windowTheme);
         return css;
     }
 
+    // Match only the original template. Text from a script or an asset must
+    // never be interpreted as another placeholder or as part of the HTML.
+    private static string Expand(string template, Dictionary<string,string> fields) =>
+        Regex.Replace(template, string.Join("|", fields.Keys.Select(Regex.Escape)), m => fields[m.Value]);
+
     private void RefreshUI(string state)
     {
         var mark = PageStamp();
         var sheet = StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root, "desktop", "brand.png")));
-        var page = ReadAsset("index.html").Replace("APP_LOGO", logo)
-            .Replace("/*APP_JS*/", "'use strict';\n" + ReadAsset("typography.js") + "\n" + ReadAsset("app.js")
-                .Replace("/*ROOM_JS*/", ReadAsset("room.js"))
-                .Replace("/*GROUP_JS*/", ReadAsset("group.js"))
-                .Replace("/*PHRASES_JS*/", ReadAsset("phrases.js"))
-                .Replace("/*PLANS_JS*/", ReadAsset("plan-insights.js")+"\n"+ReadAsset("plans.js"))
-                .Replace("/*NAVIGATION_JS*/", ReadAsset("navigation.js"))
-                .Replace("/*BATCH_JS*/", ReadAsset("batch.js"))
-                .Replace("/*WORKS_JS*/", ReadAsset("works.js") + "\n" + ReadAsset("markdown-it.min.js") + "\n" + ReadAsset("reader.js"))
-                .Replace("/*MODE_JS*/", ReadAsset("mode.js").Replace("/*PREFERENCES*/", ReadAsset("preferences.js"))));
-        page = page.Replace("{{WTM_NAME}}", WtmInfo.Name)
-            .Replace("{{WTM_EN}}", WtmInfo.EnglishName)
-            .Replace("{{WTM_SHORT}}", WtmInfo.ShortName)
-            .Replace("{{WTM_VERSION}}", WtmInfo.Version)
-            .Replace("{{WTM_SUMMARY}}", WtmInfo.Tagline + "<br>" + WtmInfo.Features);
-        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
+        var product = new Dictionary<string,string>
+        {
+            ["{{WTM_NAME}}"] = WtmInfo.Name,
+            ["{{WTM_EN}}"] = WtmInfo.EnglishName,
+            ["{{WTM_SHORT}}"] = WtmInfo.ShortName,
+            ["{{WTM_VERSION}}"] = WtmInfo.Version,
+            ["{{WTM_SUMMARY}}"] = WtmInfo.Tagline + "<br>" + WtmInfo.Features
+        };
+        var script = "'use strict';\n" + ReadAsset("typography.js") + "\n" + Expand(ReadAsset("app.js"), new()
+        {
+            ["/*ROOM_JS*/"] = ReadAsset("room.js"),
+            ["/*GROUP_JS*/"] = ReadAsset("group.js"),
+            ["/*PHRASES_JS*/"] = ReadAsset("phrases.js"),
+            ["/*PLANS_JS*/"] = ReadAsset("plan-insights.js") + "\n" + ReadAsset("plans.js"),
+            ["/*NAVIGATION_JS*/"] = ReadAsset("navigation.js"),
+            ["/*BATCH_JS*/"] = ReadAsset("batch.js"),
+            ["/*WORKS_JS*/"] = ReadAsset("works.js") + "\n" + ReadAsset("markdown-it.min.js") + "\n" + ReadAsset("reader.js") + "\n" + ReadAsset("config.js"),
+            ["/*MODE_JS*/"] = Expand(ReadAsset("mode.js"), new() { ["/*PREFERENCES*/"] = Expand(ReadAsset("preferences.js"), product) })
+        });
+        var page = Expand(ReadAsset("index.html"), new Dictionary<string,string>(product)
+        {
+            ["APP_LOGO"] = logo,
+            ["/*APP_CSS*/"] = Styles(),
+            ["RESTORE_STATE"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(state))
+        });
         _navigating = false;
-        _page = Encoding.UTF8.GetBytes(page.Replace("/*APP_CSS*/", Styles()).Replace("RESTORE_STATE", encoded));
+        _page = Encoding.UTF8.GetBytes(page);
+        _script = Encoding.UTF8.GetBytes(script);
         web.CoreWebView2.Navigate(PageUrl);
+        ClearThumbnails();
         _pageStamp = mark;
         _styleStamp = sheet;
     }
@@ -698,11 +895,7 @@ sealed partial class MainWindow : Form
                 if (state != "null" && !closing) RefreshUI(state);
             }
         }
-        catch (IOException) { }
-        catch (InvalidOperationException) { }
-        catch (UnauthorizedAccessException) { }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or KeyNotFoundException)
-        { Trace.WriteLine(ex.Message); }
+        catch (Exception ex) { Trace.WriteLine(ex.Message); }
         finally { _reloading = false; }
     }
 
@@ -733,6 +926,7 @@ sealed partial class MainWindow : Form
             var env = await CoreWebView2Environment.CreateAsync(null, browser, options);
             if (closing) return;
             await web.EnsureCoreWebView2Async(env);
+            if (closing || web.IsDisposed) return;
             web.AllowExternalDrop = true;
             var core = web.CoreWebView2;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -763,30 +957,30 @@ sealed partial class MainWindow : Form
             };
             core.NavigationCompleted += async (_, a) =>
             {
-                if (!a.IsSuccess) { ReportError("界面加载失败 " + a.WebErrorStatus); return; }
-                if (_fitted) return;
-                double ratio;
                 try
                 {
+                    if (closing) return;
+                    if (!a.IsSuccess) { ReportError("界面加载失败 " + a.WebErrorStatus); return; }
+                    if (_fitted) return;
                     var raw = await core.ExecuteScriptAsync("window.devicePixelRatio");
                     if (closing) return;
-                    if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out ratio) || ratio < 0.5 || ratio > 5)
+                    if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var ratio) || ratio < 0.5 || ratio > 5)
                         using (var g = CreateGraphics()) ratio = g.DpiX / 96.0;
-                }
-                catch (ObjectDisposedException) { return; }
-                if (WindowState == FormWindowState.Normal) FitWindow(ratio);
-                _fitted = true;
+                    if (WindowState == FormWindowState.Normal) FitWindow(ratio);
+                    _fitted = true;
 #if UITEST
-                Location = new Point(-10000, -10000);
-                ready = true;
-                Reveal();
-                RunTest(ratio);
+                    Location = new Point(-10000, -10000);
+                    ready = true;
+                    Reveal();
+                    RunTest(ratio);
 #else
-                Reveal();
-                await Task.Delay(1800);
-                ready = true;
-                Reveal();
+                    Reveal();
+                    await Task.Delay(1800);
+                    ready = true;
+                    Reveal();
 #endif
+                }
+                catch (Exception ex) { if (!closing) ReportError("界面初始化失败。\n" + ex.Message); }
             };
             RefreshUI("{}");
 #if WTM_PREVIEW || UITEST
@@ -799,9 +993,10 @@ sealed partial class MainWindow : Form
 
     private void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (e.Source != PageUrl || closing || _shutdown != null) return;
+        if (closing || _shutdown != null) return;
         try
         {
+            if (e.Source != PageUrl) return;
             var req = Json.AsDict(Json.Deserialize(e.WebMessageAsJson));
             if (req == null) return;
             int id = (int)(Json.GetLong(req, "id") ?? 0);
@@ -830,7 +1025,7 @@ sealed partial class MainWindow : Form
                 return;
             }
             if (op == "ready") { ready = true; Reveal(); return; }
-            if (op == "closeEditor") { ShutdownWindow(); return; }
+            if (op == "closeEditor") { _ = ShutdownWindow(); return; }
             if (op == "droppedPackages")
             {
                 try

@@ -86,10 +86,11 @@ partial class MainWindow
 
     private void PaintSettingsButton(object? sender, PaintEventArgs e)
     {
-        if (!_customFrame || _windowTheme == null) return;
+        if (!_customFrame || _windowTheme == null || ClientSize.Width <= 1 || Padding.Top <= 0
+            || !_palettes.TryGetValue(_windowTheme, out var palette)) return;
         var button = _settingsButton;
-        var palette = _palettes[_windowTheme];
         var box = button.ClientRectangle;
+        if (box.Width <= 1 || box.Height <= 1) return;
         var g = e.Graphics;
         // 使用与整窗相同的渐变坐标，按钮静止时不留底色。
         PaintTitleSurface(g, new Rectangle(-button.Left, -button.Top, ClientSize.Width, Padding.Top), palette);
@@ -298,8 +299,8 @@ partial class MainWindow
     {
         base.OnPaint(e);
         int width = ClientSize.Width, height = Padding.Top;
-        if (!_customFrame || _windowTheme == null || width <= 1 || height <= 0) return;
-        var palette = _palettes[_windowTheme];
+        if (!_customFrame || _windowTheme == null || width <= 1 || height <= 0
+            || !_palettes.TryGetValue(_windowTheme, out var palette)) return;
         PaintTitleSurface(e.Graphics, new Rectangle(0, 0, width, height), palette);
         int side = Dip(17);
         if (Icon != null) e.Graphics.DrawIcon(Icon, new Rectangle(Dip(12), (height - side) / 2, side, side));

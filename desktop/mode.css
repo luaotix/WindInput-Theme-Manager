@@ -4,11 +4,8 @@
 .reader #nativeImage{height:clamp(110px,40cqw,30vh);border-radius:var(--radius-panel)}
 .reader #nativeImage.vertical{height:clamp(175px,65cqw,43vh)}
 .reader #nativeImage img{width:94%;height:87%}
-.reader #currentPreview .sectionHead{margin:0 0 10px}
-.reader #currentPreview .sectionHead select{--field-min:30px}
-.reader #inspection .detailBar{margin:10px 0}
 #paneTags:empty{display:none}
-#stepper{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid var(--line);color:var(--muted);font-size:var(--type-meta);font-variant-numeric:tabular-nums}
+#stepper{margin-top:10px;display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid var(--line);color:var(--muted);font-size:var(--type-meta);font-variant-numeric:tabular-nums}
 #stepper button{color:var(--accent);padding:5px 7px;font-size:var(--type-control)}
 #stepper svg{height:15px;width:15px}
 #stepper:not([hidden])~#auxWindows{margin-top:0}
@@ -60,18 +57,15 @@ aside.rail .workspaceMark{width:30px}
 #paneSplit{position:absolute;inset:0 auto 0 -1px;width:11px;z-index:2}
 #paneActions{container-type:inline-size}
 @container pane (max-width:350px){
-  #pane .tabs button{padding-inline:5px}
   #pane #stepper button{padding-inline:3px;gap:3px}
   #pane #paneActions{padding:9px 8px;gap:4px}
   #pane #paneActions button:not(.icon){padding-inline:6px}
   #pane #facts{column-gap:8px}
 }
 @container pane (max-width:305px){
-  #pane :is(.tabs button,#stepper button,#position,#paneActions button){font-size:min(.93rem,14px)}
-  #pane .tabs button{padding-inline:3px}
+  #pane :is(#stepper button,#position,#paneActions button){font-size:min(.93rem,14px)}
   #pane #paneActions #themeActions button{padding-inline:3px}
   #pane #paneActions button[data-do=group]{padding-inline:4px}
-  #pane .detailBar{gap:3px}
 }
 @container pane (min-width:460px){
   #pane #strip .photo img{height:clamp(78px,16cqw,114px)}
@@ -108,12 +102,14 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 #keyPrefs h3{margin:0}
 #keyReset{color:var(--accent);padding:.4em .65em;font-size:.92rem}
 #keyHint{margin:6px 0 1.25rem;font-size:.95rem}
-#keyHint.conflict{color:var(--error)}
+#keyHint.conflict{position:sticky;top:0;z-index:1;background:var(--panel);color:var(--error);padding:.5em .75em;border-radius:var(--radius-small)}
 #keyList+p{margin-top:1rem}
 #keyList{border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--panel)}
-.keyRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:1rem 1.25rem;font-weight:var(--weight-emphasis)}
+.keyRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:.4rem 1rem;font-weight:var(--weight-emphasis)}
 .keyRow+.keyRow{border-top:1px solid var(--line)}
-.keyRow button{padding:.45em .6em;min-width:9rem;justify-content:flex-end;min-height:2.7rem;color:var(--muted);gap:5px}
+.keyActions{display:flex;align-items:center;gap:6px;margin-left:auto;max-width:100%}
+.keyActions [data-action]{padding:.45em .6em;min-width:min(9rem,100% - 36px);justify-content:flex-end;flex-wrap:wrap;min-height:2.7rem;color:var(--muted);gap:5px}
+.keyActions .icon:enabled{color:var(--accent)}
 .keyRow kbd{display:inline-block;font:500 .95rem/1.5 "Segoe UI",sans-serif;min-width:2em;padding:.15em .65em;color:var(--ink);border:1px solid var(--line);border-bottom-width:2px;border-radius:var(--radius-small);background:var(--panel)}
 .keyRow button.listening{outline:1px solid var(--accent);background:var(--pale);color:var(--accent);justify-content:center;font-size:.93rem}
 @container (max-width:540px){
@@ -217,8 +213,8 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 .options .actions button{min-width:6em}
 #storagePrefs{max-width:840px;margin-inline:auto}
 #storagePrefs h3{margin:0}
-#storageTotal,#activityUsage{font-size:var(--type-control);font-weight:var(--weight-body);color:var(--muted);margin-left:.65rem;font-variant-numeric:tabular-nums}
-#personalData,#activityPrefs{padding-bottom:1.25rem;margin-bottom:1.2rem;border-bottom:1px solid var(--line)}
+#storageTotal,#activityUsage,#cacheUsage{font-size:var(--type-control);font-weight:var(--weight-body);color:var(--muted);margin-left:.65rem;font-variant-numeric:tabular-nums}
+#personalData,#activityPrefs,#cachePrefs{padding-bottom:1.25rem;margin-bottom:1.2rem;border-bottom:1px solid var(--line)}
 #personalData{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem 1.2rem;align-items:center}
 #personalData p{margin:0}
 #dataDir,#storageRoot{font:var(--type-control)/1.6 Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -233,16 +229,16 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
   #openDataDir{grid-row:1;padding-inline:10px}
   #personalData :is(bdi,p){grid-column:1/-1}
 }
-.activitySetting,.activityControls,#activityConsent{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:var(--type-control)}
+.activitySetting,.activityControls,#activityConsent,#cacheConsent{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:var(--type-control)}
 .activitySetting{justify-content:space-between}
 .activityControls :is(select,input){border:1px solid var(--control-line);border-radius:var(--radius-control);background:var(--field);padding:5px 9px;min-height:2.55em;font:inherit;color:inherit}
-#activityLimit{width:8.6em;max-width:100%;font-variant-numeric:tabular-nums}
-#activityHelp{margin:.45rem 0 0}
-#activityHelp.error{color:var(--error)}
-#activityConsent{color:var(--error);margin-top:.6rem;cursor:pointer;flex-wrap:nowrap}
-#activityConsent input{margin:0;accent-color:var(--accent)}
+#activityLimit,#cacheLimit{width:8.6em;max-width:100%;font-variant-numeric:tabular-nums}
+#cachePrefs p,#activityHelp{margin:.45rem 0 0}
+#activityHelp.error,#cacheHelp.error{color:var(--error)}
+#activityConsent,#cacheConsent{color:var(--error);margin-top:.6rem;cursor:pointer;flex-wrap:nowrap}
+#activityConsent input,#cacheConsent input{margin:0;accent-color:var(--accent)}
 @container(max-width:480px){
-  #activityUsage{margin:3px 0 0;display:block}
+  #activityUsage,#cacheUsage{margin:3px 0 0;display:block}
   .activityControls{gap:6px}
 }
 #storageRoot{user-select:text;color:var(--muted);margin:.3rem 0 1rem}

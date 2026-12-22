@@ -67,8 +67,8 @@ function stepTheme(direction){
 const stageImage=$('#large img');
 stageImage.onload=()=>{
   // 小尺寸提示和工具栏在大屏上限制放大倍数，纯图模式仍可铺满。
-  stageImage.style.setProperty('--window-width',stageImage.naturalWidth*1.5+'px');
-  if(!big.open||!stageImage.src.startsWith('data:image/'))return;
+  stageImage.style.setProperty('--window-width',stageImage.naturalWidth*1.5/devicePixelRatio+'px');
+  if(!big.open||!(stageImage.src.startsWith('data:image/')||stageImage.src.startsWith('wtm-local://app/previews/')))return;
   const canvas=document.createElement('canvas');
   canvas.width=64;canvas.height=32;
   const ctx=canvas.getContext('2d');
@@ -130,16 +130,15 @@ function renderStage(){
 }
 function openStage(){
   if(!selected||big.open)return;
-  if(contrast){contrast=false;drawPane(true);}
+  if(contrast){contrast=false;drawPane();}
   remember();big.showModal();renderStage();
 }
 $('#stageQuantity').innerHTML=countOptions;
 function redrawStage(){
-  if(stageWindow>=0){drawAux(byId.get(selected),true);return;}
-  if(view==='names')drawNative(byId.get(selected),true);else drawPane(true);
+  redrawTheme();
   renderStage();
 }
-$('#stageQuantity').onchange=e=>{quantity.value=e.target.value;redrawStage();big.focus({preventScroll:true});};
+$('#stageQuantity').onchange=e=>{quantity.value=e.target.value;if(view!=='names')drawPane();renderStage();big.focus({preventScroll:true});};
 $('#stageReload').onclick=redrawStage;
 for(const b of $$('[data-stage-layout],[data-stage-style]'))b.onclick=()=>{
   const {stageLayout,stageStyle}=b.dataset;
@@ -177,7 +176,7 @@ big.onclose=()=>{
 };
 big.onclick=e=>{if(e.target===big)big.close();};
 function previewState(){
-  if(!room.hidden||roomPending||metaDrafts.size||reading.active||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return null;
+  if(!room.hidden||roomPending||metaDrafts.size||themeConfig.draftCount||reading.active||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return null;
   if(!initialized||busy||modal.open||big.open||!settingsPane.hidden||!albumView.hidden||navDrag||groupDrag||$('#groupDraft'))return null;
   return {selected,scope,paneOpen,layout,style,sort:sort.value,stage:stage.value,quantity:quantity.value,
           tags:[...tags],q:q.value,scroll:$('#scroll').scrollTop,right:$('#paneBody').scrollTop};
@@ -188,10 +187,9 @@ function restoreView(){
   if(byId.has(old.selected))selected=old.selected;
   scope=old.scope;paneOpen=old.paneOpen;q.value=old.q;tags=new Set(old.tags);
   validateScope();
-  revealGroup(activeGroup());
   sort.value=old.sort;stage.value=old.stage;quantity.value=old.quantity;
   layout=old.layout;style=old.style;
-  $$('.tabs button').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
+  $$('.tabs button[data-layout],.tabs button[data-style]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
   renderNav();render();showPane();
   $('#scroll').scrollTop=old.scroll;$('#paneBody').scrollTop=old.right;
 }

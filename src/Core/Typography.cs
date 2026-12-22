@@ -37,6 +37,8 @@ public static class Typography
 
     private static readonly object CacheLock = new();
     private sealed record Face(string Family, string RenderName, List<AxisInfo> Axes, HashSet<string> Aliases);
+    private sealed record FontFile(long Size, long Modified, List<Face> Faces);
+    private static Dictionary<string,FontFile> _fontFiles = new(StringComparer.OrdinalIgnoreCase);
     private sealed record Catalog(Dictionary<string,List<AxisInfo>> Families, Dictionary<string,List<AxisInfo>> Accepted,
         Dictionary<string,string> RenderNames);
     private static Catalog? _inventoryCache;
@@ -51,6 +53,7 @@ public static class Typography
 
         byte[] ReadAt(long offset, int count)
         {
+            if (offset < 0 || count < 0 || count > fs.Length - offset) throw new EndOfStreamException();
             fs.Seek(offset, SeekOrigin.Begin);
             var data = br.ReadBytes(count);
             if (data.Length != count) throw new EndOfStreamException();
@@ -75,32 +78,34 @@ public static class Typography
         var results = new List<Face>();
         foreach (var start in offsets)
         {
-            var nTables = ReadU16BE(ReadAt(start + 4, 2), 0);
-            var tables = new Dictionary<string, uint>(StringComparer.Ordinal);
+            var nTables = ReadU16BE(ReadAt(start + 4L, 2), 0);
+            var tables = new Dictionary<string, (long Offset,int Size)>(StringComparer.Ordinal);
             var limit = Math.Min((int)nTables, 256);
-            var dirBuf = ReadAt(start + 12, limit * 16);
+            var dirBuf = ReadAt(start + 12L, limit * 16);
             for (int i = 0; i < limit; i++)
             {
                 int o = i * 16;
                 var tag = Encoding.ASCII.GetString(dirBuf, o, 4);
                 var offset = ReadU32BE(dirBuf, o + 8);
                 var size = ReadU32BE(dirBuf, o + 12);
-                if ((tag == "name" || tag == "fvar") && size <= 1048576)
-                    tables[tag] = offset;
+                if ((tag == "name" || tag == "fvar") && size <= 1048576 && size <= fs.Length - offset)
+                    tables[tag] = (offset,(int)size);
             }
-            if (!tables.TryGetValue("name", out var nameBase)) continue;
+            if (!tables.TryGetValue("name", out var name) || name.Size < 6) continue;
 
-            var nameHdr = ReadAt(nameBase + 2, 4);
-            ushort total = ReadU16BE(nameHdr, 0);
-            ushort stringsOffset = ReadU16BE(nameHdr, 2);
+            // Read each table once. All subsequent offsets must stay in that
+            // table, even when the following table contains plausible names.
+            var recBuf = ReadAt(name.Offset, name.Size);
+            ushort total = ReadU16BE(recBuf, 2);
+            ushort stringsOffset = ReadU16BE(recBuf, 4);
+            if (stringsOffset < 6 + total * 12 || stringsOffset > recBuf.Length) continue;
             var names = new Dictionary<int, (int Rank, string Value)>();
             var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string? english=null, typographic=null;
             int recLimit = Math.Min((int)total, 4096);
-            var recBuf = ReadAt(nameBase + 6, recLimit * 12);
             for (int i = 0; i < recLimit; i++)
             {
-                int o = i * 12;
+                int o = 6 + i * 12;
                 ushort platform = ReadU16BE(recBuf, o);
                 ushort lang = ReadU16BE(recBuf, o + 4);
                 ushort nameId = ReadU16BE(recBuf, o + 6);
@@ -109,8 +114,8 @@ public static class Typography
                 if ((platform != 0 && platform != 3) || length > 256 || (nameId != 1 && nameId != 16 && nameId < 256))
                     continue;
                 int rank = lang switch { 0x0804 => 3, 0x0409 => 2, 0 => 1, _ => 0 };
-                var strBytes = ReadAt(nameBase + stringsOffset + pos, length);
-                var value = Encoding.BigEndianUnicode.GetString(strBytes).Trim();
+                if (length % 2 != 0 || stringsOffset + pos + length > recBuf.Length) continue;
+                var value = Encoding.BigEndianUnicode.GetString(recBuf, stringsOffset + pos, length).Trim();
                 if (value.Length == 0 || value.Any(char.IsControl)) continue;
                 if (nameId is 1 or 16)
                 {
@@ -131,22 +136,23 @@ public static class Typography
             if (family.Length == 0 || family.StartsWith("@", StringComparison.Ordinal)) continue;
 
             var axes = new List<AxisInfo>();
-            if (tables.TryGetValue("fvar", out var fvarBase))
+            if (tables.TryGetValue("fvar", out var fvar) && fvar.Size >= 16)
             {
-                var fHdr = ReadAt(fvarBase + 4, 8);
-                ushort startAxes = ReadU16BE(fHdr, 0);
-                ushort axisCount = ReadU16BE(fHdr, 4);
-                ushort stride = ReadU16BE(fHdr, 6);
-                int aLimit = Math.Min((int)axisCount, 32);
+                var ab = ReadAt(fvar.Offset, fvar.Size);
+                ushort startAxes = ReadU16BE(ab, 4);
+                ushort axisCount = ReadU16BE(ab, 8);
+                ushort stride = ReadU16BE(ab, 10);
+                int aLimit = startAxes >= 16 && stride >= 20 ? Math.Min((int)axisCount, 32) : 0;
                 for (int i = 0; i < aLimit; i++)
                 {
-                    var ab = ReadAt(fvarBase + startAxes + i * stride, 20);
-                    var tagBytes = Encoding.ASCII.GetString(ab, 0, 4);
-                    int lo = ReadI32BE(ab, 4);
-                    int def = ReadI32BE(ab, 8);
-                    int hi = ReadI32BE(ab, 12);
-                    ushort flags = ReadU16BE(ab, 16);
-                    ushort labelId = ReadU16BE(ab, 18);
+                    var pos = startAxes + i * stride;
+                    if (pos + 20 > ab.Length) break;
+                    var tagBytes = Encoding.ASCII.GetString(ab, pos, 4);
+                    int lo = ReadI32BE(ab, pos + 4);
+                    int def = ReadI32BE(ab, pos + 8);
+                    int hi = ReadI32BE(ab, pos + 12);
+                    ushort flags = ReadU16BE(ab, pos + 16);
+                    ushort labelId = ReadU16BE(ab, pos + 18);
                     if ((flags & 1) != 0 || lo > def || def > hi || lo == hi || !AxisTagRegex.IsMatch(tagBytes))
                         continue;
                     var axisName = names.TryGetValue(labelId, out var nm) ? nm.Value : tagBytes;
@@ -201,6 +207,7 @@ public static class Typography
         lock (CacheLock)
         {
             if (!refresh && _inventoryCache != null) return _inventoryCache;
+            var files = new Dictionary<string,FontFile>(StringComparer.OrdinalIgnoreCase);
             var fonts = new Dictionary<string, List<AxisInfo>>(StringComparer.OrdinalIgnoreCase);
             var accepted = new Dictionary<string, List<AxisInfo>>(StringComparer.OrdinalIgnoreCase);
             var renderNames = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -216,16 +223,28 @@ public static class Typography
                     ? Path.Combine(parent, "Fonts")
                     : Path.Combine(parent, "Microsoft", "Windows", "Fonts");
                 if (!Directory.Exists(folder)) continue;
-                foreach (var file in Directory.EnumerateFiles(folder))
+                FileInfo[] entries;
+                try { entries = new DirectoryInfo(folder).GetFiles(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                foreach (var file in entries)
                 {
-                    if (!FontExtensions.Contains(Path.GetExtension(file))) continue;
+                    if (!FontExtensions.Contains(file.Extension)) continue;
                     try
                     {
-                        foreach (var face in ReadFont(file))
+                        var path = file.FullName;
+                        var size = file.Length;
+                        var modified = file.LastWriteTimeUtc.Ticks;
+                        if (!_fontFiles.TryGetValue(path,out var cached) || cached.Size != size || cached.Modified != modified)
+                            cached = new FontFile(size,modified,ReadFont(path));
+                        files[path] = cached;
+                        foreach (var face in cached.Faces)
                         {
                             Add(fonts,face.Family,face.Axes);
-                            if (ReferenceEquals(fonts[face.Family],face.Axes) && face.Family!=face.RenderName)
-                                renderNames[face.Family]=face.RenderName;
+                            if (ReferenceEquals(fonts[face.Family],face.Axes))
+                            {
+                                if (face.Family!=face.RenderName) renderNames[face.Family]=face.RenderName;
+                                else renderNames.Remove(face.Family);
+                            }
                             foreach (var alias in face.Aliases) Add(accepted,alias,face.Axes);
                         }
                     }
@@ -235,6 +254,7 @@ public static class Typography
                 }
             }
             // Publish the picker choices and validation names together after a refresh.
+            _fontFiles = files;
             return _inventoryCache = new Catalog(fonts,accepted,renderNames);
         }
     }

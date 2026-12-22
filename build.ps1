@@ -33,7 +33,7 @@ try {
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         if (!(Test-Path 'desktop\SceneEncoder.exe') -or
             (Get-Item 'desktop\SceneEncoder.cs').LastWriteTime -gt (Get-Item 'desktop\SceneEncoder.exe').LastWriteTime) {
-            & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /r:System.Drawing.dll /out:desktop\SceneEncoder.exe desktop\SceneEncoder.cs
+            & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /r:System.Drawing.dll /r:System.Xaml.dll /r:WPF\WindowsBase.dll /r:WPF\PresentationCore.dll /out:desktop\SceneEncoder.exe desktop\SceneEncoder.cs
             if ($LASTEXITCODE) { throw 'Preview encoder compilation failed' }
         }
         $options = @(

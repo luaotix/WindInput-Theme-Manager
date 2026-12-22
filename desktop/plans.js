@@ -201,7 +201,8 @@ function drawProbe(preview){
       const first=esc(lines[0]);
       el.innerHTML=lines.length===1?first:`<details><summary>${first}<span>另 ${lines.length-1} 条</span></summary>${lines.slice(1).map(t=>`<div>${esc(t)}</div>`).join('')}</details>`;
     });
-    root.hidden=!!info.error||!info.keys?.length||!['random','round'].includes(info.targetMode||info.mode);
+    toggle.textContent=info.routing?'组合试算':'随机试算';
+    root.hidden=!!info.error||!info.keys?.length||(!info.routing&&!['random','round'].includes(info.targetMode||info.mode));
     if(root.hidden){expand(false);return;}
     if(body.hidden)return;
     const chances=info.chances||[],sequence=info.sequence||[],available=chances.filter(r=>r.chance>0).length;
@@ -212,7 +213,7 @@ function drawProbe(preview){
     }
     get('strong').textContent=info.drawError||(!available?'当前没有其他可选主题':info.held?'本周期已选定':
       '下次可抽 '+available+' / '+chances.length+' 款'+(info.autoLimit!=null?' · 冷却上限 '+info.autoLimit+' 款':''));
-    get('.probeNote').textContent=(info.newRound?'概率按新一轮计算。':'')+(conditional?'固定本次命中的范围和规则。':'')+
+    get('.probeNote').textContent=(info.newRound?'概率按新一轮计算。':'')+(info.routing?'固定模拟时间，逐次推进各层选择。':conditional?'固定本次命中的范围和规则。':'')+
       (chances.length===1?'只有一款主题，无法连续切换。':period?'从本期开始，按「'+periodLabel(period)+'」推演。':'')+'不切换主题，不改变真实进度。';
     get('.probeTools').hidden=scroll.hidden=!chances.length;
     const hits=new Map();
@@ -226,7 +227,7 @@ function drawProbe(preview){
         <td title="${esc(key)}">${esc(title)}</td><td>${esc(reason)}</td>
         <td>${percent(chance)}</td>${sequence.length?`<td>${hits.get(key)||0} 次</td>`:''}</tr>`;
     }).join('');
-    order.innerHTML=sequence.map((k,i)=>`<span><b>${i+1}</b>${esc(name(k))}</span>`).join('');
+    order.innerHTML=sequence.map((k,i)=>`<span><b>${i+1}</b>${info.sequencePaths?esc(info.sequencePaths[i].slice(1).join(' → '))+' → ':''}${esc(name(k))}</span>`).join('');
     view(false);
   }
   return {place,start,show};
@@ -238,9 +239,17 @@ function retainedSource(key,label){
 function sourceLabel(scopes,key){
   return scopes[key]??(key==='mine'?'按制作者署名':'原有来源');
 }
+const selectionNames={time:'按时间选择',cycle:'目标轮换',random:'目标随机',round:'目标单轮随机'};
+const isCombo=p=>p.mode==='conditional'||p.mode==='combine';
 function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
+  const pick=$('#planPick'),timed=()=>pick.value==='time';
+  const nested=!!plan.referencedBy?.length;
+  const eligible=p=>!isCombo(p)?Object.hasOwn(scopes,p.scope):
+    !nested&&p.depth===2&&!p.restricted&&!(timed()&&p.mode==='conditional')&&
+    !p.rules.some(r=>r.target===plan.id)&&(!p.fallback||p.fallback!==plan.id);
+
   const weekdays='一二三四五六日';
-  const available=targets.filter(p=>Object.hasOwn(scopes,p.scope));
+
   const options=pairs=>pairs.map(([key,text])=>`<option value="${esc(key)}">${esc(text)}</option>`).join('');
   function destination(el,initial,period,backup=false){
     el.insertAdjacentHTML('beforeend',`<label class="periodPick">周期<select class="rulePeriod" aria-label="切换周期">
@@ -256,26 +265,35 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
     const today=new Date();
     anchor.value=period?.anchor||[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
     unit.oninput=()=>{
-      unit.parentElement.hidden=backup&&!picker.value;
-      if(backup)el.querySelector('.fallbackNote').hidden=!picker.value||!unit.value;
+      unit.parentElement.hidden=!timed()||backup&&!picker.value||targets.some(p=>p.id===picker.value&&isCombo(p));
+      if(backup)el.querySelector('.fallbackNote').hidden=unit.parentElement.hidden||!unit.value;
       el.querySelector('.periodCustom').hidden=unit.parentElement.hidden||unit.value!=='custom';
     };
     el.readPeriod=()=>!unit.value||unit.parentElement.hidden?null:{unit:unit.value,slot:period?.slot,
       ...(unit.value==='custom'?{days:Number(days.value),anchor:anchor.value}:{})};
-    const original=targets.find(p=>p.id===initial);
-    const missing=typeof initial==='string'&&initial&&!original;
     const retained=initial?.scope&&!Object.hasOwn(scopes,initial.scope);
-    picker.innerHTML=`<option value="">${backup?'保持当前主题':'选择方案或来源'}</option>`+
-      (missing?options([[initial,'已删除 · '+(plan.lost?.[initial]||'原方案')]]):'')+
-      (retained?retainedSource(initial.scope,sourceLabel(scopes,initial.scope)):'')+
-      (original&&!available.includes(original)?retainedSource(initial,original.name):'')+
-      (available.length?`<optgroup label="引用普通方案">${options(available.map(p=>[p.id,p.name]))}</optgroup>`:'')+
-      `<optgroup label="直接选择主题来源">${options(Object.entries(scopes))}</optgroup>`;
-    picker.value=initial?.scope||initial||'';
+    function populate(value){
+      const original=targets.find(p=>p.id===value);
+      const available=targets.filter(t=>eligible(t)&&!t.broken);
+      const groups=[['引用组合方案',true],['引用普通方案',false]].map(([label,combo])=>{
+        const list=available.filter(p=>isCombo(p)===combo);
+        return list.length?`<optgroup label="${label}">${options(list.map(p=>[p.id,p.name]))}</optgroup>`:'';
+      });
+      const missing=value&&!original&&!Object.hasOwn(scopes,value)&&!(retained&&value===initial.scope);
+      picker.innerHTML=`<option value="">${backup?'保持当前主题':'选择方案或来源'}</option>`+
+        (missing?options([[value,'已删除 · '+(plan.lost?.[value]||'原方案')]]):'')+
+        (retained?retainedSource(initial.scope,sourceLabel(scopes,initial.scope)):'')+
+        (original&&!available.includes(original)?retainedSource(value,original.name):'')+
+        groups.join('')+`<optgroup label="直接选择主题来源">${options(Object.entries(scopes))}</optgroup>`;
+      picker.value=value;
+      el.classList.toggle('invalid',!!missing||!!original?.broken);
+    }
+    populate(initial?.scope||initial||'');
+    el.syncPick=()=>{populate(picker.value);unit.oninput();};
     function paint(saved){
       unit.oninput();
       const scope=picker.value;
-      el.classList.toggle('invalid',!!missing&&scope===initial);
+      el.classList.remove('invalid');
       more.replaceChildren();
       if(!Object.hasOwn(scopes,scope)&&!(retained&&scope===initial.scope))return;
       const pick=['group','author','series'].includes(scope);
@@ -289,16 +307,16 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
       more.readDraw=drawEditor(more.querySelector('.directDraw'),mode,saved?.draw);
     }
     picker.oninput=()=>paint(null);
-    paint(initial);
+    paint(initial);el.syncPick();
   }
   function readTarget(picker){
     const row=picker.closest('.ruleDestination'),mode=row.querySelector('.directMode');
     return !mode?picker.value:{scope:picker.value,mode:mode.value,value:row.querySelector('.directValue')?.value||'',
       recursive:!!row.querySelector('.directRecursive')?.checked,draw:row.querySelector('.ruleExtra').readDraw()};
   }
-  host.innerHTML=`<div class="phraseSequence"><strong class="ruleStep"><b>1</b>设置切换条件</strong>
+  host.innerHTML=`<div class="phraseSequence"><strong class="ruleStep"><b>1</b><span id="pickTitle"></span></strong>
     <button class="secondary" id="ruleAdd">${icon('add')}添加条件</button></div>
-    <p class="phraseHint">触发时按本地时间匹配第一条符合的条件。设置周期后，同一期内使用同一款主题，到期不会自动切换。</p>
+    <p id="pickNote" class="phraseHint"></p>
     <div id="planRules"></div>
     <div class="ruleDestination ruleFallback"><label for="planFallback">没有匹配时</label><select id="planFallback"></select><div class="ruleExtra"></div></div>
     <section class="rulePreview">
@@ -307,7 +325,7 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
       <label>模拟时间<input id="ruleAt" type="datetime-local"></label>
       <details id="coverMap" class="planInsight" hidden></details>
       <div id="ruleResult" role="status"></div>
-      <p class="phraseHint">试算不切换主题，也不消耗轮次。每条条件独立记住本期主题，引用普通方案时共享单轮随机进度。</p>
+      <p class="phraseHint">试算仅供预览，不消耗进度。引用的方案沿用各自的进度。</p>
     </section>`;
   const list=$('#planRules'),probe=$('#ruleAt'),fallback=$('#planFallback'),result=$('#ruleResult');
   const coverage=coverageMap($('#coverMap'),probe,preview);
@@ -355,12 +373,15 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
   }
   function number(){
     [...list.children].forEach((row,i)=>{
-      row.querySelector('strong').textContent='条件 '+(i+1);
+      row.classList.remove('matched');
+      row.querySelector('strong').textContent=(timed()?'条件 ':'目标 ')+(i+1);
+      row.querySelector('[data-step="0"]').title=timed()?'移除条件':'移除目标';
       row.querySelector('[data-step="-1"]').disabled=!i;
       row.querySelector('[data-step="1"]').disabled=!row.nextElementSibling;
     });
   }
   function read(){
+    if(!timed())return {mode:'combine',pick:pick.value,rules:[...list.children].map(row=>({target:readTarget(field(row,'Target'))}))};
     return {fallback:readTarget(fallback),fallbackPeriod:fallback.parentElement.readPeriod(),rules:[...list.children].map(row=>{
       const dates=field(row,'Dates').value,from=dates?field(row,'From').value:'';
       return {target:readTarget(field(row,'Target')),period:row.querySelector('.ruleDestination').readPeriod(),allDay:field(row,'Day').checked,
@@ -369,26 +390,81 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
         from,to:dates==='range'?field(row,'To').value:from};
     })};
   }
+  function syncClock(){
+    const visible=timed()||[...list.querySelectorAll('.ruleTarget')].some(el=>
+      targets.some(p=>p.id===el.value&&p.mode==='conditional'));
+    probe.parentElement.hidden=$('#ruleNow').hidden=!visible;
+    if(!visible)probe.value='';
+  }
   function request(){
+    syncClock();
     const missing=[...list.querySelectorAll('.ruleDatesRow input[type=date]:not([hidden])')].find(el=>!el.value);
-    if(missing)throw Error('请填写完整的指定日期或日期范围。');
+    if(timed()&&missing)throw Error('请填写完整的指定日期或日期范围。');
     if(probe.validity.badInput)throw Error('请填写完整的试算时间。');
     return {previewAt:probe.value};
   }
-  function show(info){
+  function show(info,dirty){
+    const route=$('#planRoute');
+    route.hidden=true;
+    route.replaceChildren();
     coverage(info);
+    number();
     for(const [i,row] of [...list.children].entries())row.classList.toggle('matched',info.matched===i+1);
     if(info.error){result.textContent=info.error;return;}
+    const pathLine=p=>'<div class="planTrail">'+p.names.map((n,i)=>
+      '<span><small>第 '+(i+1)+' 层 · '+esc(p.levels[i])+'</small>'+esc(n)+'</span>').join('')+
+      (p.chance<1?'<b>'+Number((p.chance*100).toFixed(2))+'%</b>':'')+'</div>';
+    if(info.routing){
+      if(info.broken){result.textContent=info.broken;return;}
+      if(!timed())for(const [i,row] of [...list.children].entries()){
+        const t=info.targets[i];
+        row.classList.toggle('matched',t.chance===1);
+        row.querySelector('strong').textContent='目标 '+(i+1)+' · '+(t.status||t.size+' 款');
+      }
+      const paths=info.paths||[];
+      if(paths.length===1&&!dirty&&!probe.value&&!timed()){
+        const p=paths[0];
+        route.innerHTML='<strong>下次执行</strong>'+pathLine(p);
+        route.hidden=false;
+        result.textContent=p.held?'沿用本期主题「'+planTitle(p.held)+'」':'下次从「'+p.names.at(-1)+'」的 '+p.size+' 款主题中选择。';
+        return;
+      }
+      const headline=paths.length===1?(probe.value?'模拟执行':'下次执行'):paths.length?(probe.value?'模拟时可能执行 ':'下次可能执行 ')+paths.length+' 条路径':'没有可切换的目标，保持当前主题';
+      result.innerHTML='<strong>'+headline+'</strong>'+paths.slice(0,3).map(pathLine).join('')+
+        (paths.length>3?'<details><summary>查看其余 '+(paths.length-3)+' 条路径</summary>'+paths.slice(3).map(pathLine).join('')+'</details>':'');
+      return;
+    }
     const reason=info.matched?'条件 '+info.matched:(info.targetName||info.targetWarning)?'备用目标':'没有命中条件';
     const target=info.targetWarning||(info.targetName?'「'+info.targetName+'」 · '+modes[info.targetMode]+' · '+(info.keys.length?info.keys.length+' 款':'暂无匹配，保持当前主题'):'保持当前主题');
     const key=info.held||info.cycleNext;
     const selected=key?(info.held?'本期已选':'下次轮换')+'「'+planTitle(key)+'」':'';
     const range=info.periodStart&&info.periodStart+' 至 '+info.periodEnd;
     const summary=[info.targetMode==='round'&&info.keys.length?'本轮已用 '+info.used+' 款':'',roundNote(info),info.startDay&&'按 '+info.startDay+' 归期',info.targetName&&periodLabel(info.targetPeriod),range,drawSummary(info.targetDraw),selected].filter(Boolean).join(' · ');
-    result.textContent=(probe.value?'试算':'当前')+' · '+info.checkedAt.replace('T',' ')+' · '+reason+' → '+target+(summary?' · '+summary:'');
+    const detail=info.targetName&&!info.targetWarning?modes[info.targetMode]+' · '+(info.keys.length?info.keys.length+' 款':'暂无匹配，保持当前主题'):reason+' → '+target;
+    result.textContent=(probe.value?'试算':'当前')+' · '+info.checkedAt.replace('T',' ')+' · '+detail+(summary?' · '+summary:'');
+    if(info.targetName&&!info.targetWarning)result.insertAdjacentHTML('afterbegin',pathLine({
+      names:[info.name,reason+' · '+info.targetName],
+      levels:['按时段选择',({cycle:'主题轮换',round:'主题单轮随机',random:'主题随机'})[info.targetMode]]
+    }));
   }
   if(plan.rules)plan.rules.forEach(add);else add();
-  number();
+  function sync(){
+    host.classList.toggle('mixTargets',!timed());
+    const notes={
+      time:'按本地时间匹配第一条条件。跨夜时段按开始日判断。',
+      cycle:'按列表顺序，每次使用一个目标。轮到空目标时自动跳过。',
+      random:'每次等概率选择一个可用目标，可能连续选中同一个目标。',
+      round:'每个可用目标选一次，再开始新一轮。组内主题另算进度。'
+    };
+    if(!timed()&&!plan.id&&list.children.length===1)add();
+    $('#pickTitle').textContent=timed()?'设置切换条件':'安排目标';
+    $('#ruleAdd').innerHTML=icon('add')+(timed()?'添加条件':'添加目标');
+    $('#pickNote').textContent=notes[pick.value]+' '+(nested?'本方案已被引用，下一级只能选主题。':'最多三层，同一路径只判断一次时间。');
+    if(plan.id&&timed()!==(plan.mode==='conditional'))$('#pickNote').textContent+=' 保存后将替换原选择方式和对应的时间或轮换设置。';
+    for(const el of host.querySelectorAll('.ruleDestination'))el.syncPick();
+    number();syncClock();
+  }
+  sync();
   const original=JSON.stringify(read());
   $('#ruleAdd').onclick=()=>{
     const row=add();number();preview();field(row,'Target').focus();
@@ -408,7 +484,7 @@ function conditionEditor(host,plan,targets,preview,scopes,modes,bindSource){
     preview(e.target===probe?'live':0);
   };
   $('#ruleNow').onclick=()=>{probe.value='';preview('live');};
-  return {read,request,show,changed:()=>JSON.stringify(read())!==original};
+  return {read,request,show,sync,changed:()=>JSON.stringify(read())!==original};
 }
 function openThemePlans(fromGroup=null){
   if(!enterPhrasePage('themePlans'))return;
@@ -418,8 +494,8 @@ function openThemePlans(fromGroup=null){
   phrasePage.innerHTML=`
     ${phraseHeading({
       plan:true,
-      lead:'WTM 按规则选主题，名单自动更新',
-      example:'关联短语按需启动 WTM，可随分组更新名单，支持单轮随机、普通随机和顺序轮换。'
+      lead:'按规则选主题，或组合多套方案',
+      example:'例如，让浅色和深色分组轮流出场，每组内单轮随机。关联短语后，关闭 WTM 也能切换。'
     })}
     <section id="planPaths" hidden aria-label="关联短语路径"></section>
     <div class="pmLayout"><section class="pmIndex" aria-label="方案列表">
@@ -441,13 +517,13 @@ function openThemePlans(fromGroup=null){
     const matches=items.filter(p=>p.name.toLowerCase().includes(term));
     $('#pmTotal').textContent=items.length+' 个';
     function section(conditional){
-      const group=matches.filter(p=>(p.mode==='conditional')===conditional);
+      const group=matches.filter(p=>isCombo(p)===conditional);
       if(!group.length)return '';
       return `<section class="planGroup ${conditional?'conditionalList':''}">
-        <h2>${icon(conditional?'time':'shuffle')}${conditional?'条件方案':'普通方案'}<span>${group.length}</span></h2>
+        <h2>${icon(conditional?'time':'shuffle')}${conditional?'组合方案':'普通方案'}<span>${group.length}</span></h2>
         ${group.map(p=>`<button class="pmRow ${p.broken?'isBroken':''}" aria-pressed="${p.id===active?.id}" data-id="${p.id}">
           <strong class="truncate" title="${esc(p.name)}">${p.broken?'<em>已失效</em>':''}${esc(p.name)}</strong>
-          ${conditional?`<small>${p.rules.length} 条条件</small><small>${p.broken?'暂停执行，请修复':p.targetWarning?'需检查':'按日期与时段切换'}</small>`:
+          ${conditional?`<small>${p.rules.length} ${p.mode==='conditional'?'条条件':'个目标'}</small><small>${p.broken?'暂停执行，请修复':p.targetWarning?'需检查':selectionNames[p.pick||'time']+' · '+p.depth+' 层'}</small>`:
             `<small>${p.keys.length} 款</small><small>${esc(sourceLabel(scopes,p.scope))}<span class="planMode">${modes[p.mode]}</span></small>
             <small>${p.error?'需检查':p.referencedBy?.length?'被引用 '+p.referencedBy.length:''}</small>`}</button>`).join('')}
       </section>`;
@@ -478,14 +554,18 @@ function openThemePlans(fromGroup=null){
       items=snapshot.plans;snapshotError='';
     }catch(e){
       if(i!==snapshotRequest||!rows.isConnected)return;
+      const fallback=await send('themePlans');
+      if(i!==snapshotRequest||!rows.isConnected)return;
       snapshotError='试算未更新 · '+e.message;
-      items=await send('themePlans');
+      items=fallback;
     }
+    return i;
   }
   async function load(id,seed=null){
-    await syncPlans();
+    const request=await syncPlans();
+    if(!request)return;
     await readLinks();
-    if(!rows.isConnected)return;
+    if(request!==snapshotRequest||!rows.isConnected)return;
     if(seed){
       const base=(seed.name.trim()||'分组方案').slice(0,64).replace(/[\uD800-\uDBFF]$/,'');
       let name=base;
@@ -495,7 +575,7 @@ function openThemePlans(fromGroup=null){
       }
       edit({...seed,name,id:'',scope:'group',tags:[],keys:[],fromGroup:true});
       $('#planName').focus();
-    }else edit(items.find(p=>p.id===id)||items.find(p=>p.mode==='conditional')||items[0]);
+    }else edit(items.find(p=>p.id===id)||items.find(isCombo)||items[0]);
   }
   async function readLinks(result=null){
     links=[];linkError='';
@@ -579,27 +659,30 @@ function openThemePlans(fromGroup=null){
     create.disabled=!active.id;
     const p=active,existing=!!p.id;
     const installed=[...(planCatalog||byId).values()].filter(t=>t.installed!==false);
-    const targets=items.filter(item=>item.mode!=='conditional');
-    const parents=p.referencedBy||[],isRule=p.mode==='conditional';
+    const targets=items.filter(item=>item.id!==p.id);
+    const parents=p.referencedBy||[],isRule=isCombo(p);
     const targetIds=isRule?[...p.rules.map(r=>r.target),p.fallback]:[];
-    const related=isRule?targets.filter(t=>targetIds.includes(t.id)):parents;
+    const related=targets.filter(t=>targetIds.includes(t.id));
     const warning=parents.length?`删除「${p.name}」后，${parents.map(r=>'「'+r.name+'」').join('、')} 将失效并暂停执行。确定删除？`:
-      isRule?'删除此条件方案？引用的普通方案及进度会保留。':'删除此方案和本轮进度？';
+      isRule?'删除此组合方案？被引用的方案及进度会保留。':'删除此方案和本轮进度？';
     const tags=[...new Set([...(p.tags||[]),...installed.flatMap(t=>t.tags||[])])].sort((a,b)=>a.localeCompare(b,'zh-CN'));
     detail.innerHTML=`<div class="pmForm" id="planForm">
       <div class="pmTitle"><h2 class="truncate">${p.broken?'<em>已失效</em>':''}${esc(p.name||'新增方案')}</h2>
         <button id="planRun" class="primary" ${existing?'':'hidden'}>${icon('shuffle')}执行一次</button></div>
+      <div id="planRoute" hidden></div>
       <details id="planActivity" class="planInsight" ${existing||!items.length?'':'hidden'}></details>
       ${p.broken?`<p class="planBroken" role="alert">${esc(p.broken)} 当前方案和关联短语已暂停执行。请修复后保存。</p>`:''}
-      ${related.length?`<div id="planRefs"><strong>${isRule?'引用普通方案':'被条件方案引用'}</strong>
-        ${related.map(r=>`<button data-ref="${r.id}">${esc(r.name)}${icon('right')}</button>`).join('')}</div>`:''}
+      ${related.length||parents.length?`<div id="planRefs">
+        ${[['引用',related],['被引用',parents]].map(([label,refs])=>refs.length?`<strong>${label}</strong>`+
+          refs.map(r=>`<button data-ref="${r.id}">${esc(r.name)}${r.indirect?'（间接）':''}${icon('right')}</button>`).join(''):'').join('')}</div>`:''}
       <div class="phraseScope planType" ${existing?'hidden':''}><strong>方案类型</strong><div>
-        <label><input type="radio" name="planType" id="planBasic" ${p.mode!=='conditional'?'checked':''}>普通方案</label>
-        <label><input type="radio" name="planType" id="planConditional" ${p.mode==='conditional'?'checked':''}>条件方案</label>
+        <label><input type="radio" name="planType" id="planBasic" ${!isRule?'checked':''}>普通方案</label>
+        <label><input type="radio" name="planType" id="planConditional" ${isRule?'checked':''}>组合方案</label>
       </div></div>
-      <p class="phraseHint" id="planKindHint" ${existing?'hidden':''}>想让同一条短语在不同时间执行不同方案？选择「条件方案」。</p>
+      <p class="phraseHint" id="planKindHint" ${existing?'hidden':''}>普通方案直接选主题，组合方案先选目标，再选主题。</p>
       <div class="phraseFields planFields">
         <label>方案名称<input id="planName" maxlength="64" placeholder="例如，日常随机" value="${esc(p.name)}"></label>
+        <label hidden>选择目标<select id="planPick">${Object.entries(selectionNames).map(([k,v])=>opt(k,v,p.pick||'time')).join('')}</select></label>
         <label>切换策略<select id="planMode">${options(modes,p.mode)}</select></label>
         <label>主题范围<select id="planScope">${p.scope&&!Object.hasOwn(scopes,p.scope)?retainedSource(p.scope,sourceLabel(scopes,p.scope)):''}${options(scopes,p.scope)}</select></label>
         <label id="planValueLabel"><span></span><select id="planValue"></select></label>
@@ -670,24 +753,28 @@ function openThemePlans(fromGroup=null){
     const probe=drawProbe(preview);
     const readDraw=drawEditor($('#planDraw'),mode,p.draw),originalDraw=JSON.stringify(readDraw());
     $('#planDraw').oninput=preview;
+    const pick=$('#planPick');
+    const timeBlocked=parents.some(r=>items.some(t=>t.id===r.id&&t.mode==='conditional'));
+    if(timeBlocked)pick.querySelector('[value=time]').disabled=true;
+    pick.onchange=()=>{rules.sync();setType();};
     let rules;
     function setType(){
       const on=conditional.checked;
       conditions.hidden=!on;
       $('#planDraw').hidden=on;
       mode.parentElement.hidden=scope.parentElement.hidden=$('.planTags').hidden=$('.planPreview').hidden=on;
-      name.parentElement.style.gridColumn=on?'1/-1':'';
-      name.placeholder=on?'例如，早晚换主题':'例如，日常随机';
+      pick.parentElement.hidden=!on;
+      name.placeholder=on?(pick.value==='time'?'例如，早晚换主题':'例如，浅深交替'):'例如，日常随机';
       if(on){
         sub.parentElement.hidden=$('#planValueLabel').hidden=true;
         if(!rules)rules=conditionEditor(conditions,p,targets,preview,scopes,modes,bindSource);
-        $('#planKindHint').textContent='每条条件可引用普通方案，也可直接选择分组、收藏、作者或系列。';
-        execute.innerHTML=icon('shuffle')+'按当前时间执行';
+        $('#planKindHint').textContent='可直接选择分组等来源，也可以引用已保存的方案。';
+        execute.innerHTML=icon('shuffle')+(pick.value==='time'?'按当前时间执行':'执行一次');
       }else{
         sub.parentElement.hidden=scope.value!=='group';
         $('#planValueLabel').hidden=!['group','author','series'].includes(scope.value);
         $('#planKindHint').textContent=p.fromGroup?'已从分组带入名称、范围和切换方式。保存后可另行关联清风短语。':
-          '想让同一条短语在不同时间执行不同方案？选择「条件方案」。';
+          '普通方案直接选主题，组合方案先选目标，再选主题。';
       }
       probe.place(on);
       preview();
@@ -809,14 +896,14 @@ function openThemePlans(fromGroup=null){
       if(!conditional.checked)$('.planTags summary span').textContent=d.tags.length?' · '+d.tags.join(' + '):' · 不限';
       reset.parentElement.hidden=!existing||!round||p.mode!=='round';
       addLink.disabled=!!linkError||dirty||!!p.broken;
-      if(isRule&&$('#planRefs'))$('#planRefs').hidden=dirty;
+      if($('#planRefs'))$('#planRefs').hidden=dirty;
       for(const btn of $$('#planRefs button'))btn.disabled=dirty;
       linkList.inert=dirty;
       function show(result){
         if(i!==rev||!save.isConnected)return;
-        probe.show(result,d.mode==='conditional');
-        if(d.mode==='conditional'){
-          rules.show(result);
+        probe.show(result,isCombo(d));
+        if(isCombo(d)){
+          rules.show(result,dirty);
           const problem=result.error||result.broken;
           save.disabled=!dirty||!d.name||!!problem;
           execute.disabled=dirty||!!problem||!!p.broken;
@@ -838,8 +925,7 @@ function openThemePlans(fromGroup=null){
         if(!save.isConnected)return;
         try{
           if(count==='live'||drawCount>0||snapshotError){
-            await syncPlans();
-            if(i!==rev||!save.isConnected)return;
+            if(!await syncPlans()||i!==rev||!save.isConnected)return;
             syncPlanOptions();
             render();
           }
@@ -860,7 +946,7 @@ function openThemePlans(fromGroup=null){
               addLink.disabled=!!linkError||dirty||!!p.broken;
             }
           }
-          show(await send('previewPlan',{...d,name:d.name||'预览',drawCount,useSnapshot:true,...(d.mode==='conditional'?rules.request():{})}));
+          show(await send('previewPlan',{...d,name:d.name||'预览',drawCount,useSnapshot:true,...(isCombo(d)?rules.request():{})}));
         }
         catch(e){show({error:e.message,keys:[]});}
       },100);
@@ -886,7 +972,9 @@ function openThemePlans(fromGroup=null){
       }
       await scan();
       // Refresh the saved progress without replacing the editor and its simulated time.
-      items=await send('themePlans');
+      const request=++snapshotRequest,updated=await send('themePlans');
+      if(request!==snapshotRequest||!rows.isConnected||!save.isConnected)return;
+      items=updated;
       planCatalog=new Map(data.items.map(t=>[t.id,t]));
       syncPlanOptions();
       snapshotError=data.error||'';

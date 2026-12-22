@@ -40,6 +40,7 @@ const reading=(()=>{
   }
   function snapshot(){
     if(!state)return null;
+    if(state.config)return {...state,...themeConfig.position()};
     return {...state,position:page.offsetHeight?position():state.position};
   }
   function wide(enabled){
@@ -53,12 +54,15 @@ const reading=(()=>{
     const pos=position();
     if(!state.wide)state.listTop=library.scrollTop;
     state.wide=!state.wide;
-    wide(state.wide);restore(pos);track();
+    wide(state.wide);
+    if(state.config)themeConfig.resize();
+    else{restore(pos);track();}
   }
   function leave(){
     if(!state)return;
     sequence++;
     if(state.wide)wide(false);
+    if(state.config)themeConfig.unmount();
     page.hidden=true;pane.classList.remove('reading');
     body.scrollTop=state.detailTop;
     paper.replaceChildren();contents.replaceChildren();sections.replaceChildren();
@@ -68,12 +72,18 @@ const reading=(()=>{
     if(!state)return;
     const parent=state.parent;
     if(parent){display({...parent,wide:state.wide});return;}
-    const entry=state.name==='CHANGELOG.md'?$('#fullLog'):$('#readIntro');
+    const entry=state.config?($('#openConfig').hidden?$('#projectConfig'):$('#openConfig')):
+      state.name==='CHANGELOG.md'?$('#fullLog'):$('#readIntro');
+    if(state.config&&themeConfig.hasDraft(byId.get(state.key)))toast('TOML 修改已保留在本窗口，尚未写入工程。');
     leave();entry?.focus({preventScroll:true});
   }
   width.onclick=toggle;back.onclick=previous;
+  function available(doc){
+    const t=byId.get(doc.key);
+    return doc.config?themeConfig.available(t):creator&&!!t?.project;
+  }
   function sync(){
-    if(state&&(!creator||!byId.get(selected)?.project||!paneOpen||view==='names'||
+    if(state&&(!available(state)||!paneOpen||view==='names'||
        selected!==state.key||!$('#groupPhrasePane').hidden))leave();
   }
   function track(){
@@ -199,12 +209,24 @@ const reading=(()=>{
   }
   async function display(next){
     const ticket=++sequence;
+    if(state?.config)themeConfig.unmount();
     paper.classList.remove('originalSize');
     state=next;
     pane.classList.add('reading');page.hidden=false;
     wide(state.wide);
     back.lastElementChild.textContent=state.parent?'返回上页':'作品详情';
     const {name,key,photo}=next;
+    $('#readArea').hidden=!!state.config;
+    $('#configPane').hidden=!state.config;
+    if(state.config){
+      sections.hidden=contents.hidden=true;
+      headings=[];paper.replaceChildren();
+      page.setAttribute('aria-label','主题配置');
+      page.setAttribute('aria-busy','true');
+      try{await themeConfig.mount(next);}
+      finally{if(sequence===ticket)page.setAttribute('aria-busy','false');}
+      return;
+    }
     const kind=name==='README.md'?'作品说明':name==='CHANGELOG.md'?'版本记录':name.split('/').at(-1);
     const title=titleOf(byId.get(key));
     page.setAttribute('aria-label',title+' · '+kind);
@@ -259,6 +281,12 @@ const reading=(()=>{
     }
   }
   function open(name,anchor='',photo=null){
+    if(name==='theme.toml'){
+      if(!themeConfig.available(byId.get(selected)))return;
+      remember();
+      return display({key:selected,name,config:true,tab:anchor||'source',wide:false,
+        detailTop:body.scrollTop,listTop:library.scrollTop});
+    }
     if(!creator||!byId.get(selected)?.project)return;
     remember();
     const parent=snapshot();
@@ -268,6 +296,10 @@ const reading=(()=>{
   }
   function key(e){
     if(!state)return false;
+    if(state.config){
+      if(themeConfig.key(e))return true;
+      if(e.key!=='Escape')return false;
+    }
     if(e.key==='Escape'){
       e.preventDefault();
       if(!e.repeat){if(state.wide)toggle();else previous();}
@@ -285,5 +317,9 @@ const reading=(()=>{
     }
     return !e.altKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight');
   }
-  return {open,sync,leave,key,snapshot,display,get active(){return !!state;}};
+  return {open,sync,leave,key,snapshot,display,available,copy,get active(){return !!state;}};
 })();
+// The legacy host shares these assets but has no TOML commands.
+const themeConfig=typeof createThemeConfig==='function'?createThemeConfig():{
+  draftCount:0,hasDraft:()=>false,available:()=>false,details(){}
+};

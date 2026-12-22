@@ -90,7 +90,9 @@ bindColumn(paneSplit,pane,-1,resizePane,savePane,()=>{paneWidth=0;});
 window.addEventListener('resize',()=>{if(sidebar)paintColumns();});
 
 const shortcutLabels={
-  search:'搜索主题',refresh:'刷新主题库',rename:'重命名当前分组',room:'打开试打室',settings:'打开或关闭设置'
+  search:'搜索主题',refresh:'刷新主题库',useTheme:'使用主题',favorite:'收藏或取消收藏',
+  group:'管理主题所属分组',preview:'放大预览',random:'随机查看一款',room:'打开试打室',allPhotos:'打开图片库',
+  togglePane:'展开或收起详情栏',toggleTags:'展开或收起标签栏',rename:'重命名当前分组',settings:'打开或关闭设置'
 };
 function shortcutCombo(e){
   if(e.metaKey||e.getModifierState?.('AltGraph'))return '';
@@ -116,8 +118,35 @@ function runShortcut(e){
   if(e.repeat||roomPending||busy)return true;
   closeSortMenu();
   switch(id){
+    case 'useTheme':
+    case 'favorite':
+    case 'group':
+    case 'preview':{
+      if(reading.active||!$('#groupPhrasePane').hidden||!metaEditor.hidden||$('#groupRemoval'))break;
+      // 空筛选可能仍显示上一款的详情，只对当前结果中高亮的主题操作。
+      if(pane.hidden||!paneOpen||$('#gallery article.focused')?.dataset.key!==selected){
+        toast('请先在主题库中选择一款主题，打开右侧详情。');
+        break;
+      }
+      if(id==='preview'){openStage();break;}
+      const button=$({useTheme:'#useTheme',favorite:'#paneActions [data-do=fav]',group:'#paneActions [data-do=group]'}[id]);
+      if(button&&!button.disabled&&button.getClientRects().length)button.click();
+      break;
+    }
+    case 'random':
+    case 'togglePane':
+    case 'toggleTags':{
+      const button=$('#'+id);
+      if(button&&!button.hidden&&!reading.active&&$('#groupPhrasePane').hidden&&!$('#groupRemoval'))button.click();
+      break;
+    }
     case 'search':q.focus();q.select();showSearchHistory(q);break;
     case 'refresh':$('#refresh').click();break;
+    case 'allPhotos':
+      if(!$('#groupPhrasePane').hidden||$('#groupRemoval'))break;
+      if($('#allPhotos'))$('#allPhotos').click();
+      else toast(creator?'请先在工作区启用图片来源。':'图片库仅在制作模式下可用。');
+      break;
     case 'rename':
       renameGroup(activeGroup());
       break;
@@ -128,29 +157,35 @@ function runShortcut(e){
   }
   return true;
 }
+function shortcutHint(node,id,title=shortcutLabels[id]){
+  if(!node)return;
+  const key=data.settings.shortcuts[id];
+  node.title=title+(key?' ('+key+')':'');
+  if(key)node.setAttribute('aria-keyshortcuts',key.replace('Ctrl+','Control+'));
+  else node.removeAttribute('aria-keyshortcuts');
+}
 function syncShortcutHints(){
   const keys=data.settings.shortcuts;
-  function hint(node,id,title){
-    const key=keys[id];
-    node.title=title+(key?' ('+key+')':'');
-    if(key)node.setAttribute('aria-keyshortcuts',key.replace('Ctrl+','Control+'));
-    else node.removeAttribute('aria-keyshortcuts');
-  }
   $('#searchKey').textContent=keys.search;
-  hint(q,'search','搜索主题');
-  hint($('#refresh'),'refresh','重新读取清风主题列表');
-  if(activeGroup())hint($('#heading'),'rename','右键管理分组 · 重命名');
+  shortcutHint(q,'search');
+  shortcutHint($('#refresh'),'refresh','重新读取主题列表并重绘当前主题');
+  shortcutHint($('#togglePane'),'togglePane');
+  shortcutHint($('#nativeImage'),'preview');
+  shortcutHint($('#random'),'random','从筛选结果中随机查看一款');
+  if(activeGroup())shortcutHint($('#heading'),'rename','右键管理分组 · 重命名');
   else $('#heading').removeAttribute('aria-keyshortcuts');
-  hint($('#openRoom'),'room','试打室 · 使用日用清风，退出后恢复设置');
-  hint($('#settings'),'settings','设置');
+  shortcutHint($('#openRoom'),'room','试打室 · 使用日用清风，退出后恢复设置');
+  shortcutHint($('#allPhotos'),'allPhotos','图片库');
+  shortcutHint($('#settings'),'settings','设置');
 }
 function setupShortcutEditor(s,keys){
   const hint=$('#keyHint'),list=$('#keyList');
   const help='点击右侧按键，再按下新快捷键。按 Esc 取消录入，按 Delete 清除绑定。';
   function paint(button){
-    const value=keys[button.dataset.action];
+    const id=button.dataset.action,value=keys[id];
+    button.nextElementSibling.disabled=value===s.shortcutDefaults[id];
     button.classList.remove('listening');
-    button.setAttribute('aria-label',shortcutLabels[button.dataset.action]+'，'+(value||'未设置'));
+    button.setAttribute('aria-label',shortcutLabels[id]+'，'+(value||'未设置'));
     button.replaceChildren();
     if(!value)button.textContent='未设置';
     else for(const key of value.split('+')){
@@ -165,11 +200,29 @@ function setupShortcutEditor(s,keys){
     hint.classList.add('conflict');
     hint.textContent=message;
   }
+  function assign(button,combo,reset=false){
+    const id=button.dataset.action;
+    const other=combo&&Object.keys(keys).find(k=>k!==id&&keys[k]===combo);
+    if(other)return warn(combo+' 已用于「'+shortcutLabels[other]+'」，'+
+      (reset?'请先修改或清除该项，再恢复默认。':'请换一个快捷键。'));
+    keys[id]=combo;
+    paint(button);
+  }
   for(const [id,label] of Object.entries(shortcutLabels)){
+    if(!(id in keys))continue;
     const row=document.createElement('div'),button=document.createElement('button');
+    const actions=document.createElement('div'),reset=document.createElement('button');
     row.className='keyRow';
+    actions.className='keyActions';
     button.dataset.action=id;
-    row.append(label,button);
+    reset.className='icon';
+    reset.dataset.resetKey=id;
+    reset.title='恢复「'+label+'」默认快捷键（'+s.shortcutDefaults[id]+'）';
+    reset.setAttribute('aria-label',reset.title);
+    reset.innerHTML=icon('undo');
+    reset.onclick=()=>assign(button,s.shortcutDefaults[id],true);
+    actions.append(button,reset);
+    row.append(label,actions);
     list.append(row);
     paint(button);
     button.onclick=()=>{
@@ -187,15 +240,12 @@ function setupShortcutEditor(s,keys){
       const combo=shortcutCombo(e);
       if(!clear&&!combo)return warn('请选择字母、数字、逗号、句号或 F1–F12，可搭配 Ctrl、Alt、Shift。');
       if(s.reservedKeys.includes(combo))return warn(combo+' 已用于常用操作，请换一个快捷键。');
-      const other=Object.keys(keys).find(k=>k!==id&&keys[k]===combo);
-      if(combo&&other)return warn(combo+' 已用于「'+shortcutLabels[other]+'」，请换一个快捷键。');
-      keys[id]=combo;
-      paint(button);
+      assign(button,combo);
     };
   }
   $('#keyReset').onclick=()=>{
     Object.assign(keys,s.shortcutDefaults);
-    list.querySelectorAll('button').forEach(paint);
+    list.querySelectorAll('[data-action]').forEach(paint);
   };
 }
 
@@ -403,7 +453,7 @@ function setupAbout(){
     finally{check.disabled=false;}
   };
 }
-function setupStorage(initial){
+function setupStorage(initial,initialLimit){
   const box=$('#storagePrefs'),list=$('#storageList'),total=$('#storageTotal'),status=$('#storageStatus');
   const refresh=$('#storageRefresh'),root=$('#storageRoot');
   const dataDir=$('#dataDir'),openData=$('#openDataDir'),dataError=$('#dataDirError');
@@ -455,6 +505,50 @@ function setupStorage(initial){
     if(!approval.hidden&&!confirm.checked)return false;
     return mode.value==='forever'?{mode:'forever'}:{mode:mode.value,limit:limit.valueAsNumber,confirmed:!approval.hidden&&confirm.checked};
   }
+  const cacheButton=$('#clearPreviews'),cacheConfirm=$('#previewConfirm'),cacheStatus=$('#cacheStatus');
+  const cacheLimit=$('#cacheLimit'),consent=$('#cacheConsent'),accept=$('#confirmCacheTrim'),cacheHelp=$('#cacheHelp');
+  let cacheBytes=null;
+  cacheLimit.value=initialLimit;
+  function explainCache(){
+    const valid=cacheLimit.validity.valid,mb=cacheLimit.valueAsNumber;
+    const excess=valid&&mb<initialLimit&&cacheBytes!==null&&cacheBytes>mb*1024**2;
+    cacheHelp.classList.toggle('error',!valid);
+    cacheHelp.textContent=valid?'默认 500 MB。超出上限时，优先清理最久未查看的预览。':
+      cacheLimit.validity.rangeOverflow?'上限过大，请调低数值。':'请填写大于零的整数。';
+    consent.hidden=!excess;
+    accept.checked=false;
+    if(excess)consent.querySelector('span').textContent='确认保存时清理最久未查看的预览，将缓存从 '+size(cacheBytes)+' 降至 '+mb+' MB 以内。清理后可重新生成。';
+  }
+  cacheLimit.oninput=explainCache;
+  explainCache();
+  function readCache(){
+    const mb=cacheLimit.valueAsNumber;
+    if(mb===initialLimit)return null;
+    if(!cacheLimit.validity.valid||(!consent.hidden&&!accept.checked))return false;
+    return {previewLimitMB:mb,confirmPreviewTrim:!consent.hidden&&accept.checked};
+  }
+  function cacheUsage(info){
+    if(cacheBytes!==info.bytes){cacheBytes=info.bytes;explainCache();}
+    $('#cacheUsage').textContent=info.count+' 组 · '+size(info.bytes);
+    cacheButton.disabled=!info.count;
+  }
+  cacheButton.onclick=()=>{
+    list.querySelector('.backupConfirm')?.remove();
+    cacheConfirm.hidden=false;cacheStatus.textContent='';
+    $('#cancelPreviewClear').focus({preventScroll:true});
+    cacheConfirm.scrollIntoView({block:'nearest'});
+  };
+  $('#cancelPreviewClear').onclick=()=>{cacheConfirm.hidden=true;cacheButton.focus({preventScroll:true});};
+  $('#confirmPreviewClear').onclick=()=>run(async()=>{
+    cacheConfirm.hidden=true;cacheButton.disabled=true;
+    try{
+      images.clear();loading.clear();sceneCache.clear();
+      shownCase='';auxKey='';
+      const skipped=await send('clearPreviews',{confirmed:true});
+      cacheUsage(await send('previewStorage'));
+      cacheStatus.textContent=skipped?skipped+' 组预览无法删除，已保留。':'已清理预览缓存。';
+    }catch(err){cacheStatus.textContent=err.message;cacheButton.disabled=false;}
+  });
   let request=0,clearing=false;
   function report(message,error=false){
     status.textContent=message;
@@ -467,6 +561,13 @@ function setupStorage(initial){
     refresh.disabled=true;
     list.replaceChildren();total.textContent='正在统计……';report('');
     try{
+      cacheConfirm.hidden=true;
+      cacheStatus.textContent='';
+      try{
+        const info=await send('previewStorage');
+        if(!box.isConnected||request!==current)return;
+        cacheUsage(info);
+      }catch(err){cacheStatus.textContent=err.message;}
       const usage=await send('activityStorage');
       if(!box.isConnected||request!==current)return;
       if(!stats||stats.count!==usage.count||stats.bytes!==usage.bytes){
@@ -479,7 +580,7 @@ function setupStorage(initial){
       root.textContent=info.path;
       const labels={
         Phrases:['用户短语','保留最近 '+info.phrases+' 条'],
-        ThemeMetadata:['主题描述与标签','每款主题保留最近 '+info.versions+' 个版本'],
+        ThemeMetadata:['工程配置与文案','每款主题保留最近 '+info.versions+' 个版本'],
         Uninstalled:['卸载前的主题包','保留 '+info.days+' 天'],
         Overwritten:['覆盖前的主题包','保留 '+info.days+' 天'],
         Other:['数据库迁移与其他备份','单独保留，仅通过文件夹管理']
@@ -503,6 +604,7 @@ function setupStorage(initial){
           return;
         }
         if(!button.hasAttribute('data-clear')||!group.token)return;
+        cacheConfirm.hidden=true;
         list.querySelector('.backupConfirm')?.remove();
         report('');
         const panel=document.createElement('div');
@@ -534,7 +636,7 @@ function setupStorage(initial){
     }finally{if(request===current)refresh.disabled=false;}
   }
   refresh.onclick=()=>load();
-  return {load,readPolicy};
+  return {load,readPolicy,readCache};
 }
 // Writes here affect WindInput immediately. Keep them independent of the
 // settings draft, and only request the list when the row is expanded.
@@ -822,10 +924,10 @@ function showSettings(origin){
       </div>
     </div>
     <div id="keyPrefs" hidden>
-      <div class="prefLabel"><h3>主题库快捷键</h3><button id="keyReset">恢复默认快捷键</button></div>
+      <div class="prefLabel"><h3>主题库快捷键</h3><button id="keyReset">全部恢复默认</button></div>
       <p id="keyHint" role="status"></p>
       <div id="keyList"></div>
-      <p>快捷键仅在 WTM 内生效。输入文字时，单个字母和数字仍用于打字。</p>
+      <p>快捷键仅在 WTM 内生效。「使用主题」会直接切换到右侧详情中的主题。输入文字时，单个字母和数字仍用于打字。</p>
     </div>
     <div id="storagePrefs" hidden>
       <div id="personalData">
@@ -848,6 +950,24 @@ function showSettings(origin){
         </div>
         <p id="activityHelp"></p>
         <label id="activityConsent" hidden><input type="checkbox" id="activityConfirm"><span></span></label>
+      </div>
+      <div id="cachePrefs">
+        <div class="activitySetting"><h3>预览缓存 <span id="cacheUsage"></span></h3>
+          <div class="activityControls">
+            <label for="cacheLimit">容量上限</label>
+            <input id="cacheLimit" type="number" required min="1" max="2147483647" step="1" aria-label="预览缓存容量上限（MB）" aria-describedby="cacheHelp">
+            <span>MB</span>
+            <button id="clearPreviews" class="secondary" disabled>清理缓存</button>
+          </div>
+        </div>
+        <p id="cacheHelp"></p>
+        <label id="cacheConsent" hidden><input type="checkbox" id="confirmCacheTrim"><span></span></label>
+        <div id="previewConfirm" class="backupConfirm" hidden>
+          <span>删除全部预览缓存？下次查看时会重新生成，主题和留存图片不受影响。</span>
+          <button id="cancelPreviewClear" class="secondary">取消</button>
+          <button id="confirmPreviewClear" class="danger">确认清理</button>
+        </div>
+        <div id="cacheStatus" role="status"></div>
       </div>
       <div class="prefLabel"><h3>本地备份 <span id="storageTotal"></span></h3>
         <button id="storageRefresh">${icon('refresh')}刷新</button></div>
@@ -934,7 +1054,7 @@ function showSettings(origin){
     radio.onchange=()=>applyUiTheme(radio.value);
   }
   const pages=['general','theme','workspace','key','storage','about'];
-  const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100});
+  const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100},s.previewLimitMB??500);
   const launch=setupLaunchPhrase();
   // Compare only editable values. Opening a tab can populate font options and
   // storage statistics asynchronously without changing any saved preference.
@@ -946,7 +1066,7 @@ function showSettings(origin){
     !!invalidFontField()
   ]);
   const initialValues=settingsValues();
-  settingsPane.hasDraft=()=>launch.dirty()||storage.readPolicy()!==null||settingsValues()!==initialValues;
+  settingsPane.hasDraft=()=>launch.dirty()||storage.readPolicy()!==null||storage.readCache()!==null||settingsValues()!==initialValues;
   let loadingFonts=false;
   async function tab(name){
     for(const id of pages){
@@ -988,12 +1108,26 @@ function showSettings(origin){
       $($('#activityConsent').hidden?'#activityLimit':'#activityConfirm').focus();
       return;
     }
+    const cachePolicy=storage.readCache();
+    if(cachePolicy===false){
+      if($('#storagePrefs').hidden)await tab('storage');
+      $('#cachePrefs').scrollIntoView({block:'nearest'});
+      $($('#cacheConsent').hidden?'#cacheLimit':'#confirmCacheTrim').focus();
+      return;
+    }
     const field=invalidFontField();
     if(field){
       await tab('theme');field.focus();field.reportValidity();return;
     }
     const uiTheme=choices.querySelector(':checked').value;
     if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
+    const directories=enabled?readDirectories():null;
+    const leaving=leavingProjects(enabled,directories);
+    if(leaving.labels.length){
+      if(typeof confirmWindowExit!=='function')throw Error('请先保存或取消工程修改。');
+      const discardDrafts=await new Promise(resolve=>confirmWindowExit(leaving.labels,()=>resolve(true),()=>resolve(false)));
+      if(!discardDrafts)return;
+    }
     const button=$('#saveOptions');button.disabled=true;
     choices.inert=true;
     back.disabled=discard.disabled=true;
@@ -1001,11 +1135,12 @@ function showSettings(origin){
       const next=await send('settings',{creator:enabled,quantity:+$('#defaultCount').value,author:$('#authorName').value,
         ...(s.maxSearchLimit?{searchLimit:+$('#searchLimit').value}:{}),
         planNotices:$('#planNotices').value==='on',
-        ...(activityPolicy?{activityPolicy}:{}),
-        ...(enabled?{directories:readDirectories()}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
+        ...(activityPolicy?{activityPolicy}:{}),...(cachePolicy||{}),
+        ...(enabled?{directories}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
+      leaving.discard();
       photoIndexCache=null;clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
       $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();
-      images.clear();contrast=false;lastDefault=null;
+      images.clear();loading.clear();sceneCache.clear();contrast=false;lastDefault=null;
       const modeChanged=creator!==next.settings.creator;
       if(modeChanged){
         tags.clear();q.value='';stage.value='all';scope='all';paneOpen=true;
@@ -1013,7 +1148,8 @@ function showSettings(origin){
       }
       leaveSettings();setState(next,modeChanged);lastScan=Date.now();
       if(fromPhrases&&!afterBusy)afterBusy=()=>openThemePhrases(fromPhrases);
-      toast('设置已保存');
+      if(next.previewTrimPending)toast('设置已保存，部分预览缓存暂时无法清理。',true);
+      else toast('设置已保存');
     }finally{choices.inert=button.disabled=back.disabled=discard.disabled=false;}
   });
 }

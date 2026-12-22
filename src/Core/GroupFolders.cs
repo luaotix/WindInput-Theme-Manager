@@ -232,6 +232,6 @@ public sealed class GroupFolders
         }
         SaveOrder();
         _lib.Db.Execute("DELETE FROM groups WHERE id=?", gid);
-        _lib.Db.Execute("DELETE FROM prefs WHERE key IN (?,?)", $"group.{gid}", $"folder.{gid}");
+        _lib.Db.Execute("DELETE FROM prefs WHERE key IN (?,?,?)", $"group.{gid}", $"folder.{gid}", $"foldedGroup.{gid}");
     }
 }

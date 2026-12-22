@@ -21,7 +21,12 @@
 !/packaging/Launcher.cs
 !/packaging/pack.py
 !/packaging/pack.ps1
+!/packaging/agent-guide.md
 !/packaging/export-design.ps1
+!/packaging/export-gallery.ps1
+!/packaging/生成首页截图.cmd
+!/packaging/GalleryCapture.cs
+!/packaging/首页截图.md
 !/packaging/design.html
 !/packaging/使用说明.txt
 !/.gitignore
@@ -55,6 +60,8 @@
 !/desktop/works.js
 !/desktop/reader.js
 !/desktop/reader.css
+!/desktop/config.js
+!/desktop/config.css
 !/desktop/markdown-it.min.js
 !/examples.py
 !/manager.py

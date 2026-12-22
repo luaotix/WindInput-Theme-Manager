@@ -240,7 +240,11 @@ partial class MainWindow : Form {
         var mark=PageStamp();
         var sheet=StyleStamp();
         var logo = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(root,"desktop","brand.png")));
+        // Legacy uses NavigateToString and has no local resource handler.
+        var nonce = Guid.NewGuid().ToString("N");
         var page = Read("index.html").Replace("APP_LOGO",logo)
+            .Replace("script-src 'self'", "script-src 'nonce-"+nonce+"'")
+            .Replace("<script src=\"/desktop/app.js\"></script>", "<script nonce=\""+nonce+"\">/*APP_JS*/</script>")
             .Replace("/*APP_JS*/",Read("typography.js")+"\n"+Read("app.js").Replace("/*ROOM_JS*/",Read("room.js")).Replace("/*GROUP_JS*/",Read("group.js")).Replace("/*NAVIGATION_JS*/",Read("navigation.js")).Replace("/*BATCH_JS*/",Read("batch.js")).Replace("/*WORKS_JS*/",Read("works.js")+"\n"+Read("markdown-it.min.js")+"\n"+Read("reader.js")).Replace("/*MODE_JS*/",Read("mode.js").Replace("/*PREFERENCES*/",Read("preferences.js"))));
         page = page.Replace("{{WTM_NAME}}", Wtm.Name).Replace("{{WTM_EN}}", Wtm.EnglishName)
             .Replace("{{WTM_SHORT}}", Wtm.ShortName).Replace("{{WTM_VERSION}}", Wtm.Version)

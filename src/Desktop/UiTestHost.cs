@@ -13,6 +13,8 @@ partial class MainWindow
     private string? _testTempDir;
     private static bool _mockReleaseOnline;
     private static bool MarketTest => Environment.GetEnvironmentVariable("WTM_TEST_MARKET")=="1";
+    private static bool ConfigTest => Environment.GetEnvironmentVariable("WTM_TEST_CONFIG")=="1";
+    private static bool SimulateThemes => MarketTest || ConfigTest;
     private int _marketRequests;
     private MarketCatalog TestMarket()
     {
@@ -143,7 +145,7 @@ partial class MainWindow
         {
             if (method is not ("theme.exportPackage" or "theme.importPackage" or "theme.previewPackage"))
             {
-                if(MarketTest)throw new InvalidOperationException("模拟市场禁止访问清风");
+                if(SimulateThemes)throw new InvalidOperationException("模拟主题禁止访问清风");
                 return base.Exchange(method,args,trackTimeout);
             }
             if(!MarketTest)throw new InvalidOperationException("测试窗口禁止导入日用主题");
@@ -166,15 +168,15 @@ partial class MainWindow
             }
             return new Dictionary<string,object?>{["ok"]=true,["slug"]=key};
         }
-        public override Dictionary<string,object?>? InstalledInfo(string key) => MarketTest
+        public override Dictionary<string,object?>? InstalledInfo(string key) => SimulateThemes
             ? new(){["name"]=key,["builtin"]=false,["dir"]=Path.Combine(UserThemesDir,key)}
             : base.InstalledInfo(key);
         public override byte[] Render(string key,string layout,string style,int? count=null) =>
-            MarketTest ? File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"desktop","brand.png"))
+            SimulateThemes ? File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"desktop","brand.png"))
                        : base.Render(key,layout,style,count);
         public override (List<Dictionary<string,object?>> Items,string Current) Scan(bool planOnly=false)
         {
-            if (MarketTest)
+            if (SimulateThemes)
             {
                 var items=new List<Dictionary<string,object?>>();
                 foreach(var name in new[]{"示例·春山","示例·夏雨"})
@@ -189,7 +191,11 @@ partial class MainWindow
             var scan = base.Scan(planOnly);
             if (planOnly && _restorePlanSource)
                 scan.Items.Add(new() { ["id"]="test-reinstall",["installed"]=true,["author"]="重装作者",["series"]="重装系列" });
+#if WTM_GALLERY
+            return GallerySamples(scan.Items);
+#else
             return (scan.Items,_simulatedTheme ?? scan.Current);
+#endif
         }
         public override string Switch(string key,string expected,bool plan=false)
         {
@@ -246,8 +252,38 @@ partial class MainWindow
         SwitchGate.InitializeTestScope(run);
         _testTempDir = Path.Combine(Path.GetTempPath(), $"wtm-uitest-{run:N}");
         Directory.CreateDirectory(_testTempDir);
+        if(Environment.GetEnvironmentVariable("WTM_TEST_PREVIEW_CACHE")=="1")
+        {
+            var tools=File.ReadAllText(Path.Combine(root,"preview-tools.txt")).Trim();
+            var project=Directory.GetParent(tools)!.FullName;
+            File.WriteAllText(Path.Combine(_testTempDir,"machine.json"),Json.Serialize(new { project,tools=true }));
+            using var seed=new Manager(_testTempDir,false,new ReadOnlyWind(),headless:true);
+            seed.PutPref("creator",true);
+            seed.SetWorkspaceForTest(new Workspace(new(){["projects"]=Path.Combine(project,"themes")}),project);
+        }
         var manager = new Manager(_testTempDir, existingProfile: false, new ReadOnlyWind(), programFile: System.Windows.Forms.Application.ExecutablePath);
-        if (MarketTest) { ((ReadOnlyWind)manager.Wind).SeedMarket(manager); return manager; }
+        if (SimulateThemes)
+        {
+            ((ReadOnlyWind)manager.Wind).SeedMarket(manager);
+            if (ConfigTest)
+            {
+                var projects = Path.Combine(manager.Profile, "themes");
+                var src = Directory.CreateDirectory(Path.Combine(projects, "sample")).FullName;
+                File.WriteAllText(Path.Combine(src, "theme.toml"),
+                    "# 春山 · 窗框与文字 🌿\nbase = \"_base\"\n\n[meta]\nname = \"示例·春山\"\nversion = \"2.0.0\"\n" +
+                    "author = \"示例\"\ndescription = \"山色落在纸上，编码与候选之间留一道浅青色的分隔线。\"\ntags = \"浅色,风景\"\n\n" +
+                    "[colors]\nbg = { light = \"#F5FAF8\", dark = \"#182422\" }\nprimary = \"#126550\"\naccent = \"\u0024{primary}\"\n\n" +
+                    "[behavior]\nfont_size = 27\n\n[text]\nfont_family = \"宋体\" # 保留正文注释\nfont_weight = 400\n\n" +
+                    "[index]\nfont_family = \"宋体\"\nfont_size = -5\nfont_weight = 400\n\n" +
+                    "[mode_label]\nfont_family = \"宋体\"\nfont_weight = 600\nfont_size = 3\n\n" +
+                    "[[skin.horizontal.decor]]\nx=1\n[[skin.horizontal.decor]]\nx=2\n# <img src=x onerror=window.badConfig=1>\n",
+                    new UTF8Encoding(true));
+                File.WriteAllText(Path.Combine(src, "CHANGELOG.md"),
+                    string.Concat(Enumerable.Range(1,6).Reverse().Select(i=>$"## 0.0.{i} · 2026-12-0{i} · 完成\n说明\n\n")));
+                manager.SetWorkspaceForTest(new Workspace(new(){["projects"]=projects}),manager.Profile);
+            }
+            return manager;
+        }
 
         try
         {
@@ -322,7 +358,11 @@ partial class MainWindow
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine(ex);
+            if (Environment.GetEnvironmentVariable("WTM_TEST_FIXTURE")=="1") throw;
+        }
         if(Environment.GetEnvironmentVariable("WTM_TEST_STORAGE")=="1" || Environment.GetEnvironmentVariable("WTM_TEST_PLANS")=="1")
         {
             manager.PutPref("planActivity.v1",Enumerable.Range(1,100).Select(i=>new {
@@ -333,6 +373,11 @@ partial class MainWindow
         }
         if(Environment.GetEnvironmentVariable("WTM_TEST_STORAGE")=="1")
         {
+            // Keep the trim-confirmation test independent of the installed gallery size.
+            var sampleKey=manager.Previews.Key(new(){["id"]="fixture"},"test",null,new("storage","horizontal","light"));
+            var samplePng=File.ReadAllBytes(Path.Combine(root,"desktop","brand.png"));
+            Array.Resize(ref samplePng,2*1024*1024);
+            manager.Previews.Write(sampleKey,[PreviewCache.Prefix+Convert.ToBase64String(samplePng)]);
             string Folder(string name) => Directory.CreateDirectory(Path.Combine(manager.Profile,"Backups",name)).FullName;
             for(int i=0;i<102;i++)
                 File.WriteAllText(Path.Combine(Folder("Phrases"),$"20261219-110100-{i:D6}-{Guid.NewGuid():N}.json"),

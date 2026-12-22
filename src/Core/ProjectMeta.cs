@@ -34,12 +34,18 @@ public static class ProjectMeta
         return path;
     }
 
-    public static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(Workspace layout, Dictionary<string, object?> item)
+    internal static string SourceFile(Workspace layout, Dictionary<string, object?> item)
     {
         var folder = Folder(layout, item);
         var path = System.IO.Path.Combine(folder, "theme.toml");
-        if (!PathUtil.IsDirectPath(path) || !File.Exists(path))
+        if (layout.Ignored(path) || !PathUtil.IsDirectPath(path) || !File.Exists(path))
             throw new ArgumentException("工程配置不存在或为链接，不能直接编辑。");
+        return path;
+    }
+
+    public static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(Workspace layout, Dictionary<string, object?> item)
+    {
+        var path = SourceFile(layout, item);
         var raw = File.ReadAllBytes(path);
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
@@ -63,15 +69,19 @@ public static class ProjectMeta
         return (path, raw, info);
     }
 
-    public static byte[] Rewrite(byte[] raw, string description, string tags)
+    internal static string NormalizeTags(string tags)
     {
         var labels = TagSplit.Split(tags).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
         if (labels.Count > 5 || labels.Distinct(StringComparer.Ordinal).Count() != labels.Count)
             throw new ArgumentException("最多 5 个标签，不能重复。");
         if (labels.Any(s => s.Contains('\n') || s.Contains('\r')))
             throw new ArgumentException("标签请用逗号分隔。");
+        return string.Join(",", labels);
+    }
 
-        bool hasBom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+    public static byte[] Rewrite(byte[] raw, string description, string tags)
+    {
+        var normalized = NormalizeTags(tags);
         var text = PathUtil.DecodeUtf8Strict(raw);
         var expected = TomlMini.Parse(text);
         var meta = TomlMini.GetTable(expected, "meta") ?? throw new InvalidDataException("缺少 [meta]");
@@ -79,7 +89,7 @@ public static class ProjectMeta
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["description"] = description,
-            ["tags"] = string.Join(",", labels)
+            ["tags"] = normalized
         };
         var changed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var kv in values)
@@ -142,7 +152,13 @@ public static class ProjectMeta
         if (!TomlMini.DeepEquals(TomlMini.Parse(updated), expected))
             throw new InvalidOperationException("校验发现其他配置会发生变化，已取消保存。");
 
-        var utf8 = new UTF8Encoding(false).GetBytes(updated);
+        return Encode(raw, updated);
+    }
+
+    internal static byte[] Encode(byte[] raw, string updated)
+    {
+        bool hasBom = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
+        var utf8 = new UTF8Encoding(false, true).GetBytes(updated);
         if (!hasBom) return utf8;
         var withBom = new byte[3 + utf8.Length];
         withBom[0] = 0xEF; withBom[1] = 0xBB; withBom[2] = 0xBF;
@@ -169,6 +185,18 @@ public static class ProjectMeta
             return current;
         }
 
+        var backup = Commit(profile, layout, item, path, raw, updated);
+        var info = Read(layout, item).Info;
+        info["changed"] = true;
+        info["backup"] = backup;
+        return info;
+    }
+
+    // Both editors use the same revision history and replace only the verified source.
+    internal static string Commit(string profile, Workspace layout, Dictionary<string, object?> item,
+        string path, byte[] raw, byte[] updated)
+    {
+        var revision = PathUtil.Sha256Hex(raw);
         var folder = Path.Combine(profile, "Backups", "ThemeMetadata", PathUtil.Sha256Hex(item["id"]!.ToString()!).Substring(0, 16));
         var backup = Path.Combine(folder, revision + ".toml");
         if (!PathUtil.IsDirectPath(backup)) throw new InvalidOperationException("备份位置已变化，已停止保存。");
@@ -190,7 +218,7 @@ public static class ProjectMeta
         {
             File.WriteAllBytes(temp, updated);
             if (!PathUtil.BytesEqual(File.ReadAllBytes(temp), updated)
-                || !PathUtil.BytesEqual(Read(layout, item).Raw, raw))
+                || SourceFile(layout, item) != path || !PathUtil.BytesEqual(File.ReadAllBytes(path), raw))
                 throw new InvalidOperationException("文件已变化，未覆盖。请重新读取。");
             File.Replace(temp, path, destinationBackupFileName: null);
         }
@@ -199,12 +227,9 @@ public static class ProjectMeta
             if (File.Exists(temp)) try { File.Delete(temp); } catch { }
         }
 
-        var (_, actual, info) = Read(layout, item);
-        if (!PathUtil.BytesEqual(updated, actual))
+        if (SourceFile(layout, item) != path || !PathUtil.BytesEqual(updated, File.ReadAllBytes(path)))
             throw new InvalidOperationException("保存后文件又发生变化，请刷新核对。");
-        info["changed"] = true;
-        info["backup"] = PathUtil.RelativePath(profile, backup);
-        return info;
+        return PathUtil.RelativePath(profile, backup);
     }
 
     private static List<string> SplitLinesKeepEnds(string text)

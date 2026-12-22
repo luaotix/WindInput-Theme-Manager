@@ -26,7 +26,7 @@ public sealed partial class ThemePlans
     private Row Direct(Row raw)
     {
         string scope=S(raw,"scope"), value=S(raw,"value").Trim();
-        if (IsConditional(raw)) throw new ArgumentException("不能嵌套条件方案。");
+        if (IsContainer(raw)) throw new ArgumentException("请选择已保存的组合方案。");
         var result=Normalize(new Row {
             ["name"]="直接选择",["mode"]=S(raw,"mode"),["scope"]=scope,
             ["draw"]=Field(raw,"draw"),
@@ -46,45 +46,115 @@ public sealed partial class ThemePlans
     {
         if (Json.AsDict(binding) is Row raw) return Direct(raw);
         if (binding is not string id || !IsPlanId(id) || id==S(owner,"id"))
-            throw new ArgumentException("请选择普通方案或主题来源。");
+            throw new ArgumentException("请选择普通方案、组合方案或主题来源。");
         var lost=Json.AsDict(Field(owner,"lost"));
         if (lost!=null && lost.ContainsKey(id))
-            throw new InvalidOperationException($"普通方案「{S(lost,id)}」已删除，请重新选择。");
+            throw new InvalidOperationException($"方案「{S(lost,id)}」已删除，请重新选择。");
         var target=Load(id);
-        if (IsConditional(target)) throw new ArgumentException("不能嵌套条件方案。");
         if (S(target,"scope")=="group") new GroupFolders(_lib).Require(long.Parse(S(target,"value")));
         return target;
     }
 
-    // Validate the whole chain, even if today's rule would have used a different target.
+    private static bool IsMix(Row plan) => S(plan,"mode")=="combine";
+    private static bool IsContainer(Row plan) => IsMix(plan)||IsConditional(plan);
+    private static string TargetKey(object? binding) => binding is Row direct ? RoundKey(direct) : binding as string??"";
+
+    private Row NormalizeMix(Row input,string name,bool preview)
+    {
+        var pick=S(input,"pick");
+        if(pick is not ("cycle" or "round" or "random"))throw new ArgumentException("请选择目标切换方式。");
+        var rules=Rules(input);
+        if(rules.Length<2)throw new ArgumentException("请至少添加两个目标。");
+        var unique=new HashSet<string>(StringComparer.Ordinal);
+        var rows=new List<Row>();
+        foreach(var rule in rules)
+        {
+            var binding=Field(rule,"target");
+            if(binding is Row raw)binding=Direct(raw);
+            if(binding is not Row && !IsPlanId(binding as string))
+                throw new ArgumentException($"目标 {rows.Count+1} · 请选择方案或主题来源。");
+            if(!unique.Add(TargetKey(binding)))
+                throw new ArgumentException($"目标 {rows.Count+1} 重复，请更换来源或引用另一份方案。");
+            rows.Add(new Row{["target"]=binding});
+        }
+        var plan=new Row {["id"]=S(input,"id"),["mode"]="combine",["pick"]=pick,["name"]=name,["rules"]=rows};
+        if(!preview)CheckBindings(plan);
+        return plan;
+    }
+
+    // A target's identity follows it across reordering. Only the parent owns
+    // the order of targets. A referenced plan keeps its own draw history.
+    private static void KeepMix(Row plan,Row prior)
+    {
+        if(!IsContainer(plan)||!IsContainer(prior))return;
+        var keys=Destinations(plan).Select(TargetKey).Where(k=>k!="").ToHashSet(StringComparer.Ordinal);
+        if(IsMix(plan)&&S(plan,"pick")==S(prior,"pick"))
+        {
+            if(keys.Contains(S(prior,"lastTarget")))plan["lastTarget"]=prior["lastTarget"];
+            plan["usedTargets"]=Strings(prior,"usedTargets").Where(keys.Contains).ToArray();
+        }
+        var cursors=Json.AsDict(Field(prior,"cursors"));
+        if(cursors!=null)plan["cursors"]=cursors.Where(x=>keys.Contains(x.Key)).ToDictionary(x=>x.Key,x=>x.Value);
+    }
+
+    private static List<Row> Parents(List<Row> existing,string id)
+    {
+        var direct=existing.Where(p=>IsContainer(p)&&References(p).Contains(id)).ToList();
+        var set=direct.Select(p=>S(p,"id")).ToHashSet(StringComparer.Ordinal);
+        return direct.Concat(existing.Where(p=>IsContainer(p)&&!set.Contains(S(p,"id"))&&References(p).Any(set.Contains))).ToList();
+    }
+
+    // A path contains at most two decisions and one terminal source. Count
+    // inline and saved sources alike. Check every edge, even inactive ones.
     internal void CheckBindings(Row plan)
     {
-        if (!IsConditional(plan))
+        void Visit(Row node,int depth,bool timed,HashSet<string> path)
         {
-            if(S(plan,"scope")=="group")new GroupFolders(_lib).Require(long.Parse(S(plan,"value")));
-            return;
-        }
-        var issues = new List<string>();
-        int i=0, count=Rules(plan).Length;
-        foreach(var binding in Destinations(plan))
-        {
-            i++;
-            if (i>count && binding is "") continue;
-            try
+            if(!IsContainer(node))
             {
-                var target=BoundTarget(binding,plan);
-                var scope=S(target,"scope");
-                // Authors and series are filters. An empty pool can refill without repairing the plan.
-                if (scope=="mine" && _lib.Author.Trim().Length==0)
+                if(S(node,"scope")=="group")new GroupFolders(_lib).Require(long.Parse(S(node,"value")));
+                if(S(node,"scope")=="mine"&&_lib.Author.Trim().Length==0)
                     throw new InvalidOperationException("请先在制作模式的工作区设置制作者名字。");
+                return;
             }
-            catch(Exception ex) when(ex is ArgumentException or InvalidOperationException)
+            if(!path.Add(S(node,"id")))throw new InvalidOperationException("不能循环引用方案。");
+            if(depth>=3)throw new InvalidOperationException("最多三层，第三层只能选择普通方案或主题来源。");
+            if(timed&&IsConditional(node))throw new InvalidOperationException("同一路径只能按时间选择一次。");
+            int n=0,count=Rules(node).Length;
+            var issues=new List<string>();
+            foreach(var binding in Destinations(node))
             {
-                var where=i>count?"备用目标":$"条件 {i}";
-                issues.Add(where+" · "+ex.Message);
+                n++;
+                if(n>count && binding is "")continue;
+                try
+                {
+                    var target=BoundTarget(binding,node);
+                    if(IsContainer(target)&&IsConditional(node)&&PeriodAt(node,n>count?0:n)!=null)
+                        throw new ArgumentException("周期只能设在直接选主题的目标上。");
+                    Visit(target,depth+1,timed||IsConditional(node),new HashSet<string>(path));
+                }
+                catch(Exception ex) when(ex is ArgumentException or InvalidOperationException)
+                {
+                    var where=n>count?"备用目标":IsMix(node)?$"目标 {n}":$"条件 {n}";
+                    issues.Add(where+" · "+ex.Message);
+                }
             }
+            if(issues.Count>0)throw new InvalidOperationException(string.Join("；",issues));
         }
-        if (issues.Count>0) throw new InvalidOperationException(string.Join("；",issues));
+        Visit(plan,1,false,new());
+    }
+
+    // Saving an intermediate node must not create a fourth level upstream.
+    private static void CheckIncoming(Row plan,List<Row> existing)
+    {
+        if(!IsContainer(plan)||S(plan,"id")=="")return;
+        var parents=Parents(existing,S(plan,"id"));
+        if(parents.Count==0)return;
+        var children=References(plan).ToHashSet(StringComparer.Ordinal);
+        if(existing.Any(p=>IsContainer(p)&&children.Contains(S(p,"id"))))
+            throw new InvalidOperationException("此方案已被引用，继续嵌套将超过三层。请直接选主题来源或普通方案。");
+        if(IsConditional(plan)&&parents.Any(IsConditional))
+            throw new InvalidOperationException("上级已按时间选择，同一路径只能按时间选择一次。");
     }
 
     private static string RoundKey(Row direct) =>
@@ -169,12 +239,14 @@ public sealed partial class ThemePlans
 
     private Row DescribeConditions(Row plan, DateTime at)
     {
+        if(IsMix(plan))return DescribeMix(plan,at);
         var (binding,number)=Resolve(plan,at);
         var result=new Row(plan) {
             ["checkedAt"]=at.ToString("yyyy-MM-ddTHH:mm",CultureInfo.InvariantCulture),
             ["matched"]=number, ["keys"]=Array.Empty<string>()
         };
         result.Remove("rounds");
+        result.Remove("cursors");
         result.Remove("holds");
         try { CheckBindings(plan); }
         catch(InvalidOperationException ex) { result["broken"]=ex.Message; }
@@ -182,6 +254,7 @@ public sealed partial class ThemePlans
         try
         {
             var target=BoundTarget(binding,plan);
+            if(IsMix(target)&&!result.ContainsKey("broken"))return DescribeMix(plan,at);
             result["targetName"]=S(target,"name");
             result["targetMode"]=S(target,"mode");
             result["targetDraw"]=Field(target,"draw");

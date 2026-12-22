@@ -29,7 +29,8 @@ public class WindClient
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
     private static extern bool CancelIoEx(Microsoft.Win32.SafeHandles.SafePipeHandle handle, IntPtr overlapped);
 
-    private Task? _pendingRoomWrite;
+    private volatile Task? _pendingRoomWrite;
+    private readonly bool _useExplicitCli;
 
     public string ProgramPath { get; }
     public string DataDir { get; }
@@ -46,6 +47,10 @@ public class WindClient
             defaultProg = Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? @"C:\Program Files", "WindInput", "wind_input.exe");
 
         ProgramPath = string.IsNullOrEmpty(program) ? defaultProg! : program!;
+        // An explicitly selected installation can differ from the process
+        // serving the default pipe. Keep the existing CLI checks in that case.
+        _useExplicitCli = !string.IsNullOrEmpty(program)
+            && !string.Equals(program, defaultProg, StringComparison.OrdinalIgnoreCase);
         DataDir = Path.Combine(Path.GetDirectoryName(ProgramPath) ?? "", "data");
         UserThemesDir = !string.IsNullOrEmpty(userThemesDir)
             ? userThemesDir!
@@ -152,6 +157,8 @@ public class WindClient
                     {
                         ["path"] = layout.Relative(folder),
                         ["editable"] = role == "projects",
+                        ["tomlCreated"] = CreatedMs(tomlPath),
+                        ["tomlModified"] = PathUtil.MtimeMs(tomlPath),
                         ["shelved"] = role == "archive",
                         ["version"] = meta != null && meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "",
                         ["description"] = TomlMini.GetString(meta, "description") ?? "",
@@ -163,6 +170,12 @@ public class WindClient
             }
         }
         return projects;
+    }
+
+    internal static long CreatedMs(string path)
+    {
+        var stamp = File.GetCreationTimeUtc(path);
+        return stamp.Year > 1601 ? new DateTimeOffset(stamp).ToUnixTimeMilliseconds() : 0;
     }
 
     public static Dictionary<string, object?> Describe(
@@ -179,7 +192,7 @@ public class WindClient
         var rowVersion = row.TryGetValue("version", out var rv) ? rv?.ToString() ?? "" : "";
 
         Dictionary<string, object?> config = new(StringComparer.Ordinal);
-        long modifiedMs = 0;
+        long modifiedMs = 0, created = 0;
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         sha.AppendData(Encoding.UTF8.GetBytes(engine + key + rowVersion));
         try
@@ -195,6 +208,7 @@ public class WindClient
                 var toml = Path.Combine(place, "theme.toml");
                 var raw = File.ReadAllBytes(toml);
                 modifiedMs = PathUtil.MtimeMs(toml);
+                if (!planOnly) created = CreatedMs(toml);
                 sha.AppendData(raw);
                 config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
                 var assetsDir = Path.Combine(place, "assets");
@@ -265,6 +279,7 @@ public class WindClient
             ["tags"] = tagsList,
             ["bg"] = color,
             ["updated"] = modifiedMs,
+            ["tomlCreated"] = created,
             ["spelling"] = pinyin.Spell(label),
             ["revision"] = revision
         };
@@ -336,24 +351,38 @@ public class WindClient
         const string prefix = @"\\.\pipe\";
         var reqBytes = EncodeRequest(method, paramsDict);
         var name = Pipe.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? Pipe.Substring(prefix.Length) : Pipe;
-        using var stream = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        using var deadline = new CancellationTokenSource();
-        var timer = Stopwatch.StartNew();
-        stream.Connect(4000);
-        var task = SendAsync(deadline.Token);
-        // Framework 4.8 may ignore token cancellation on an outstanding pipe read.
-        // Bound the caller independently and cancel the native overlapped request.
-        int timeout = method is "theme.importPackage" or "theme.exportPackage" ? 35000 : 6000;
-        int remaining = Math.Max(0, timeout - (int)timer.ElapsedMilliseconds);
-        if (Task.WaitAny(new Task[]{task}, remaining) < 0)
+        var stream = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var deadline = new CancellationTokenSource();
+        Task? pending = null;
+        void Release()
         {
+            stream.Dispose();
+            deadline.Dispose();
+        }
+        try
+        {
+            var timer = Stopwatch.StartNew();
+            stream.Connect(4000);
+            var task = SendAsync(deadline.Token);
+            // Framework 4.8 may ignore token cancellation on an outstanding pipe read.
+            // Cancel the native I/O, but let the operation keep its handles until it ends.
+            int timeout = method is "theme.importPackage" or "theme.exportPackage" ? 35000 : 6000;
+            int remaining = Math.Max(0, timeout - (int)timer.ElapsedMilliseconds);
+            if (Task.WaitAny(new Task[]{task}, remaining) >= 0)
+                return task.GetAwaiter().GetResult();
+
+            pending = task;
             if (trackTimeout) _pendingRoomWrite = task;
             deadline.Cancel();
             CancelIoEx(stream.SafePipeHandle, IntPtr.Zero);
-            _ = task.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
             throw new TimeoutException("清风服务响应超时");
         }
-        return task.GetAwaiter().GetResult();
+        finally
+        {
+            if (pending == null) Release();
+            else _ = pending.ContinueWith(t => { _ = t.Exception; Release(); },
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
 
         async Task<object?> SendAsync(CancellationToken token)
         {
@@ -407,8 +436,9 @@ public class WindClient
     {
         if (method is not ("config.getItem" or "config.setItems"))
             throw new ArgumentException("不支持的试打操作。");
-        if (_pendingRoomWrite != null && !_pendingRoomWrite.IsCompleted)
+        if (_pendingRoomWrite is { IsCompleted: false })
             throw new InvalidOperationException("清风仍在处理上一次试打写入，请稍后重试。");
+        _pendingRoomWrite = null;
         return Exchange(method, paramsDict, trackTimeout: method == "config.setItems");
     }
 
@@ -466,13 +496,18 @@ public class WindClient
             {
                 var row = Json.AsDict(obj);
                 var id = Json.GetString(row, "name");
-                if (string.IsNullOrEmpty(id) || Json.GetBool(row,"builtin")==null || rows.ContainsKey(id!)) return false;
+                if (string.IsNullOrWhiteSpace(id) || Json.GetBool(row,"builtin")==null || rows.ContainsKey(id!))
+                {
+                    rows.Clear();
+                    return false;
+                }
                 rows.Add(id!, row!);
             }
             current = ReadOnlineTheme();
             return rows.ContainsKey(current);
         }
-        catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException or TimeoutException)
+        catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException or TimeoutException
+            or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             return false;
         }
@@ -480,25 +515,29 @@ public class WindClient
 
     private (Dictionary<string, Dictionary<string, object?>> Items, string Current) ScanRows(bool planOnly)
     {
-        if (planOnly && TryOnlineList(out var online, out var selected)) return (online, selected);
+        Dictionary<string, Dictionary<string, object?>>? online = null;
+        if ((planOnly || !_useExplicitCli) && TryOnlineList(out online, out var selected)) return (online, selected);
         var (rows, current) = Listing();
         try
         {
-            var details = Json.AsArray(Query("theme.list", new()));
+            // Reuse a valid directory even when config.getItem was unavailable.
+            var details = online != null ? online.Values.ToArray() : Json.AsArray(Query("theme.list", new()));
             if (details != null)
             {
                 foreach (var obj in details)
                 {
                     var d = Json.AsDict(obj);
                     var nm = Json.GetString(d, "name");
-                    if (nm != null && rows.TryGetValue(nm, out var target))
+                    if (nm != null && rows.TryGetValue(nm, out var target)
+                        && Json.GetBool(d, "builtin") == Json.GetBool(target, "builtin"))
                     {
                         foreach (var kv in d!) target[kv.Key] = kv.Value;
                     }
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException or TimeoutException
+            or UnauthorizedAccessException or System.Text.Json.JsonException) { Trace.WriteLine(ex.Message); }
         return (rows, current);
     }
 
@@ -544,7 +583,7 @@ public class WindClient
         if (weight != 0) font["weight"] = weight;
         if (font.Count > 0) ui["font"] = font;
 
-        var res = Json.AsDict(Query("theme.renderPreview", new()
+        var request = new Dictionary<string,object?>
         {
             ["name"] = key,
             ["style"] = style,
@@ -552,7 +591,9 @@ public class WindClient
             ["kind"] = kind,
             ["inline"] = true,
             ["ui"] = ui
-        }));
+        };
+        if(kind=="toolbar")request["scale"]=4;
+        var res = Json.AsDict(Query("theme.renderPreview",request));
         var b64 = Json.GetString(res, "png") ?? throw new InvalidDataException("清风未返回有效预览");
         var data = Convert.FromBase64String(b64);
         if (data.Length < 8 || data[0] != 0x89 || data[1] != 0x50 || data[2] != 0x4E || data[3] != 0x47
@@ -565,7 +606,7 @@ public class WindClient
     {
         Dictionary<string, Dictionary<string, object?>> rows = null!;
         string before = "";
-        bool online = plan && TryOnlineList(out rows, out before);
+        bool online = (plan || !_useExplicitCli) && TryOnlineList(out rows, out before);
         if (!online) (rows,before) = Listing();
         if (before != expected)
             throw new InvalidOperationException("当前主题已在其他窗口更改，请重新选择。");

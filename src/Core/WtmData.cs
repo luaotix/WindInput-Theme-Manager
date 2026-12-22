@@ -110,12 +110,17 @@ public static class WtmData
         return path;
     }
 
-    public static SqliteDb OpenLibrary(string profile, bool required)
+    public static SqliteDb OpenLibrary(string profile, bool required) => OpenLibrary(profile, required, false);
+
+    internal static SqliteDb OpenLibrary(string profile, bool required, bool readOnly)
     {
         var dbPath = Path.GetFullPath(Path.Combine(profile, DatabaseFile));
-        if (!required)
+        // Discovery before first launch needs an empty schema, not an on-disk profile.
+        bool scratch = readOnly && !required && !File.Exists(dbPath);
+        if (!required && !readOnly)
             Directory.CreateDirectory(profile);
-        var db = SqliteDb.Open(dbPath, createIfMissing: !required, timeoutMs: 4000);
+        var db = SqliteDb.Open(scratch ? ":memory:" : dbPath, createIfMissing: scratch || (!required && !readOnly),
+            readOnly: readOnly && !scratch, timeoutMs: 4000);
         try
         {
             db.Exec("PRAGMA foreign_keys=ON");
@@ -127,7 +132,7 @@ public static class WtmData
                 .Select(r => r[0] as string ?? "")
                 .ToHashSet(StringComparer.Ordinal);
 
-            if (tables.Count == 0 && version == 0 && !required)
+            if (tables.Count == 0 && version == 0 && !required && (!readOnly || scratch))
             {
                 db.RunInTransaction(() =>
                 {
@@ -149,7 +154,7 @@ public static class WtmData
                         throw new InvalidOperationException($"WTM 数据表结构不匹配，请检查 {dbPath} 或恢复备份。");
                 }
 
-                if (version == 0)
+                if (version == 0 && !readOnly)
                 {
                     Backup(db, Path.Combine(profile, "Backups"));
                     db.RunInTransaction(() => db.Exec($"PRAGMA user_version={SchemaVersion}"));

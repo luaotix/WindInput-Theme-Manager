@@ -87,13 +87,14 @@ try {
     foreach ($name in @(
         'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'design.css', 'typography.js', 'style.css', 'palettes.json',
         'batch.css', 'batch.js', 'group.css', 'group.js', 'mode.css', 'mode.js',
-        'reader.css', 'reader.js', 'markdown-it.min.js',
+        'reader.css', 'reader.js', 'config.css', 'config.js', 'markdown-it.min.js',
         'navigation.css', 'navigation.js', 'phrases.js', 'plans.js', 'plan-insights.js', 'room.css', 'room.js', 'works.css', 'works.js'
     )) { $entries["desktop/$name"] = Join-Path $root "desktop\$name" }
     foreach ($doc in @('LICENSE', 'LICENSES/GPL-3.0.txt', 'NOTICE.md')) {
         $entries[$doc] = Join-Path $root $doc
     }
     $entries['使用说明.txt'] = Join-Path $here '使用说明.txt'
+    $entries['AGENTS.md'] = Join-Path $here 'agent-guide.md'
 
     $expected = @{}
     foreach ($key in $entries.Keys) {

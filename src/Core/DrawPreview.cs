@@ -11,6 +11,7 @@ public sealed partial class ThemePlans
     {
         var settings=Json.AsDict(Field(target,"draw"))??new Row();
         var warnings=new List<string>();
+        var issues=new List<Row>();
         var hints=new List<string>();
         int n=keys.Count;
         bool weighted=settings.Keys.Any(k=>k is "favorite" or "fresh" or "prefer" or "weights");
@@ -18,7 +19,11 @@ public sealed partial class ThemePlans
         var groups=keys.GroupBy(k=>series.TryGetValue(k,out var s)?s:"",StringComparer.OrdinalIgnoreCase).ToList();
         if(n is 1 or 2) hints.Add(n==1?"只有一款，已在使用时保持不变。":"仅两款，排除当前主题后会交替使用。");
         if(n>1 && Json.GetLong(settings,"cooldown")>=n-1)
+        {
+            issues.Add(new(){["field"]="draw.cooldown",["issue"]="cooldown_may_force_rotation",
+                ["pool"]=n,["value"]=settings["cooldown"],["suggest"]="auto"});
             warnings.Add($"共 {n} 款，冷却 {settings["cooldown"]} 款可能变成固定轮换。建议改用智能冷却。");
+        }
         if(S(settings,"cooldown")=="auto")
             hints.Add($"当前范围的智能冷却上限为 {SmartCooldown(n,n-1)} 款，候选不足时自动缩减。");
         if(Json.GetBool(settings,"avoid")==true && n>1 && groups.Count==1)
@@ -26,14 +31,17 @@ public sealed partial class ThemePlans
         if(balance && weighted)
         {
             if(n>1 && !groups.Any(g=>g.Key!="" && g.Count()>1))
+            {
+                issues.Add(new(){["field"]="draw.balance",["issue"]="balance_cancels_weights",["suggest"]=false});
                 warnings.Add("各系列都只有一款或没有系列，系列均衡会抵消所有加权。");
+            }
             else hints.Add("系列均衡下，各组机会相同，权重只影响组内选择。");
         }
         if(weighted && S(target,"mode")=="round")
             hints.Add("单轮随机中，加权只改变抽取顺序，每轮每款仍只抽一次。");
         if(S(target,"scope")=="fav" && settings.ContainsKey("favorite"))
             hints.Add("范围内全是收藏，统一加权不会改变概率。");
-        return new Row { ["warnings"]=warnings,["hints"]=hints };
+        return new Row { ["warnings"]=warnings,["hints"]=hints,["issues"]=issues };
     }
 
     // -1 only checks the configuration. Detailed estimates run on demand for one destination.

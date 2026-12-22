@@ -1,0 +1,126 @@
+/* Keep the preview row usable even when a project has both comparison and configuration. */
+#openConfig,#projectConfig{font-variant-numeric:tabular-nums;color:var(--accent)}
+.configDirty::after{content:"";width:6px;height:6px;background:var(--warn);border-radius:50%}
+@container preview (max-width:24rem){
+  .previewHead{gap:2px}
+  .previewHead button{padding-inline:4px;gap:2px}
+  .previewHead:has(#openConfig:not([hidden])) #redraw svg{display:none}
+  #previewTitle{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+}
+#configPane,#cfgSource,#cfgWorkspace{display:flex;min-height:0;min-width:0;flex:1;flex-direction:column}
+#configPane{font-size:var(--type-control);container:config / inline-size}
+.cfgBar,.cfgFind,#cfgFooter,#cfgConfirm{display:flex;flex:none;align-items:center;gap:5px;padding:8px 12px}
+.cfgBar{flex-wrap:wrap}
+#cfgMode{flex:1;color:var(--muted);font-size:var(--type-meta)}
+#cfgTabs button{font-size:var(--type-control);min-height:27px}
+#configPane .icon,#configPane .cfgFind button{width:2em;height:2em;flex:none;font-size:var(--type-control);color:var(--muted)}
+#configPane svg{width:var(--icon-small);height:var(--icon-small);flex:none}
+#cfgWrap[aria-pressed=true],#configPane #cfgCase[aria-pressed=true]{color:var(--accent);background:var(--pale)}
+.cfgFind{gap:2px;padding-top:0}
+.cfgFind label,.cfgFind select,#cfgForm :is(input,textarea){
+  background:var(--control);border:1px solid var(--line);border-radius:var(--radius-control);font-size:var(--type-control);
+  padding:5px 8px;color:var(--ink);min-width:0;min-height:2.25em;outline:none
+}
+.cfgFind label{flex:1;display:flex;align-items:center;gap:5px;color:var(--muted);padding-block:2px}
+.cfgFind input{flex:1;min-width:0;width:100%;padding:0;font-size:inherit}
+#cfgSections{flex:0 1 7em;width:7em;margin-right:4px;padding-left:6px;padding-right:4px;text-overflow:ellipsis}
+#cfgHits{font-size:var(--type-meta);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cfgFind label:focus-within,.cfgFind select:focus,#cfgForm :is(input,textarea):focus{border-color:var(--focus)}
+#cfgWorkspace{flex-direction:row;background:var(--card);border-top:1px solid var(--divider)}
+#cfgCode{flex:1;position:relative;min-width:0;overflow:hidden}
+#cfgCode:focus-within{outline:1px solid var(--edge-accent);outline-offset:-1px}
+#cfgInput,#cfgMirror{
+  position:absolute;inset:0;margin:0;padding:12px 14px 32px 4.25em;width:100%;height:100%;border:none;
+  white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;line-break:auto;
+  font:400 max(13px,.96rem)/1.7 Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;
+  letter-spacing:normal;font-variation-settings:normal;font-kerning:none;font-variant-ligatures:none;
+  text-align:left;text-indent:0;tab-size:4;direction:ltr;overscroll-behavior:contain;
+}
+#cfgInput{resize:none;outline:none;display:block;color:transparent;background:transparent;caret-color:var(--ink);
+  user-select:text;overflow:auto;box-shadow:none;border-radius:0}
+#cfgInput::selection{background:var(--selected);color:var(--ink)}
+#cfgInput.composing{color:var(--ink);background:var(--card)}
+#cfgMirror{pointer-events:none;overflow:hidden;color:var(--text)}
+#cfgMirror>div{position:relative;min-height:1.7em}
+#cfgMirror>div::before{content:attr(data-line);position:absolute;right:calc(100% + 1em);top:0;
+  color:var(--muted);opacity:.74;font-variant-numeric:tabular-nums;white-space:nowrap}
+#cfgCode.nowrap :is(#cfgInput,#cfgMirror){white-space:pre;overflow-wrap:normal}
+#cfgCode.nowrap #cfgMirror>div{min-width:max-content}
+#cfgMirror .tok-key{color:var(--mark-cyan)}
+#cfgMirror .tok-table{color:var(--mark-blue)}
+#cfgMirror .tok-array,#cfgMirror .tok-bool{color:var(--mark-purple)}
+#cfgMirror .tok-number{color:var(--mark-orange)}
+#cfgMirror .tok-comment{color:var(--muted);opacity:.82}
+#cfgMirror .tok-string{color:var(--mark-teal)}
+#cfgMirror .cfgRef{color:var(--mark-rose)}
+#cfgMirror .badLine{background:var(--warn-soft)}
+#cfgMirror .badLine::before{color:var(--error);opacity:1}
+#cfgMirror .cfgSwatch{position:relative}
+#cfgMirror .cfgSwatch::after{
+  content:"";position:absolute;top:100%;left:0;width:100%;height:.28em;border-radius:2px;
+  box-shadow:0 0 0 1px var(--divider);
+  background:linear-gradient(var(--swatch),var(--swatch)),repeating-conic-gradient(#aaa 0 25%,#fff 25% 50%) 0 / 6px 6px
+}
+#cfgMirror .cfgHit{background:var(--warn-soft);color:var(--warn);text-decoration:underline;opacity:1}
+#cfgMirror .cfgHit.active{background:var(--accent);color:var(--on-accent);text-decoration:none}
+#cfgOutline{display:none;min-width:0;border-left:1px solid var(--divider);padding:10px;overflow:auto}
+#cfgOutline button{display:block;width:100%;text-align:left;font:inherit;padding:5px 8px;
+  font-size:var(--type-meta);white-space:normal;overflow-wrap:anywhere;color:var(--muted)}
+#cfgOutline .cfgArray{color:var(--mark-purple)}
+#cfgOutline .current{background:var(--pale);color:var(--accent)}
+@container config (min-width:760px){
+  #cfgOutline{display:block;flex:0 0 clamp(200px,25cqw,315px)}
+  #cfgSections{display:none}
+  .cfgFind{width:min(640px,100%);padding-bottom:10px}
+}
+#cfgForm{border-top:1px solid var(--divider);overflow:auto;overscroll-behavior:contain;flex:1;padding:15px}
+#cfgForm>*{max-width:54rem;margin-inline:auto}
+#cfgForm label{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--text)}
+#cfgForm input{width:100%}
+#cfgForm textarea{resize:vertical;min-height:7em}
+#cfgForm :disabled:not(button){opacity:.65}
+#cfgForm small,#cfgForm p{color:var(--muted);font-size:var(--type-meta);line-height:1.65}
+#cfgForm small{display:block;margin-top:6px}
+.cfgIntro label+label{margin-top:16px}
+.cfgCommon,.cfgCommon>div>div{display:flex;gap:9px}
+.cfgCommon>label{flex:0 0 5em}
+.cfgCommon>div{flex:1;min-width:0}
+.cfgCommon>div>div{margin-top:5px}
+#cfgForm .secondary{font-size:var(--type-meta);padding:0 8px}
+.cfgRoles>div{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,2.6fr) minmax(0,1fr) minmax(0,1fr);
+  gap:7px;align-items:center;padding:5px 0}
+.cfgHead{border-bottom:1px solid var(--divider);color:var(--muted);font-size:var(--type-meta)}
+.cfgRole button{color:var(--accent);justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:var(--type-meta)}
+.cfgRole button:disabled{opacity:1;color:var(--text)}
+#cfgSample{font-size:1.5rem;line-height:1.7;margin-top:14px;border-top:1px solid var(--divider);padding-top:12px;overflow-wrap:anywhere}
+#cfgFooter,#cfgConfirm{border-top:1px solid var(--divider);background:var(--bar);flex-wrap:wrap}
+#cfgFooter button,#cfgConfirm button{padding:5px 14px;font-size:var(--type-control)}
+#cfgFooter span,#cfgConfirm span{margin-right:auto;font-size:var(--type-meta);color:var(--muted)}
+#cfgFooter .pending{color:var(--warn)}
+#cfgNotice{padding:7px 12px;background:var(--pale);color:var(--accent);font-size:var(--type-meta);overflow-wrap:anywhere;
+  max-height:7em;overflow:auto;user-select:text}
+#cfgNotice.error{color:var(--error);background:var(--warn-soft)}
+#cfgNotice[title]{cursor:pointer}
+@container config (max-width:390px){
+  .cfgBar,.cfgFind,#cfgFooter,#cfgConfirm{padding-inline:7px;gap:2px}
+  #cfgTabs button{font-size:var(--type-meta);padding-inline:6px}
+  #configPane .icon,#configPane .cfgFind button{width:1.7em}
+  #cfgSections{flex:0 1 5.8em;font-size:var(--type-meta)}
+  .cfgFind label svg{display:none}
+  #cfgForm{padding:10px}
+  .cfgRoles>div{gap:4px}
+  #cfgForm input{padding-inline:4px}
+  #cfgForm .cfgRole input{font-size:var(--type-meta)}
+}
+@container config (max-width:21rem){
+  .cfgCommon{flex-wrap:wrap}
+  .cfgCommon>div{flex-basis:100%}
+  #cfgForm .cfgCommon>label{flex:1 1 100%;align-items:center;flex-direction:row}
+  #cfgForm .cfgCommon>label input{flex:1;max-width:7em}
+  .cfgFind{flex-wrap:wrap}
+  #cfgSections{flex:1 1 100%;max-width:100%;margin:0 0 3px}
+  #cfgFooter button{padding-inline:9px}
+  #cfgForm .cfgRole button,.cfgHead{font-size:12px}
+  .cfgRoles>div{grid-template-columns:minmax(0,1.2fr) minmax(0,2fr) 3em 3em}
+  #cfgForm .cfgRole input{padding-inline:3px}
+}

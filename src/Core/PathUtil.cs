@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace Wtm.Core;
 
@@ -18,22 +19,18 @@ public static class PathUtil
         Path.GetInvalidFileNameChars().Concat(['<', '>', ':', '"', '/', '\\', '|', '?']).Distinct().ToArray();
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateFileW(
+    private static extern SafeFileHandle CreateFileW(
         string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
         uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFinalPathNameByHandleW(
-        IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+        SafeFileHandle hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
 
     private const uint FILE_READ_ATTRIBUTES = 0x80;
     private const uint FILE_SHARE_ALL = 0x07;
     private const uint OPEN_EXISTING = 3;
     private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
-    private static readonly IntPtr INVALID_HANDLE = new(-1);
 
     public static string FullPath(string path) => Path.GetFullPath(path);
 
@@ -127,52 +124,80 @@ public static class PathUtil
                     full = parent;
                 }
             }
-            var resolved = FinalPath(full);
-            if (resolved == null) return false;
-            if (string.Equals(resolved, full, StringComparison.OrdinalIgnoreCase)) return true;
-            // A substituted drive can have a different physical root. Only allow
-            // that substitution; redirects anywhere below the root still fail.
-            var root = Path.GetPathRoot(full)!;
-            if (root.Length != 3 || root[1] != ':') return false;
-            var physical = FinalPath(root);
-            return physical != null && !string.Equals(physical, root, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(TrimEndSep(Path.Combine(physical, full.Substring(root.Length))),
-                    resolved, StringComparison.OrdinalIgnoreCase);
+            return MatchesPath(full,FinalPath(full));
         }
         catch { return false; }
+    }
+
+    private static bool MatchesPath(string full,string? resolved)
+    {
+        if (resolved == null) return false;
+        if (string.Equals(resolved, full, StringComparison.OrdinalIgnoreCase)) return true;
+        // A substituted drive can have a different physical root. Only allow
+        // that substitution; redirects anywhere below the root still fail.
+        var root = Path.GetPathRoot(full)!;
+        if (root.Length != 3 || root[1] != ':') return false;
+        var physical = FinalPath(root);
+        return physical != null && !string.Equals(physical, root, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(TrimEndSep(Path.Combine(physical, full.Substring(root.Length))),
+                resolved, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string? FinalPath(string full)
     {
         try
         {
-            var handle = CreateFileW(full, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero,
+            using var handle = CreateFileW(full, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero,
                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
-            if (handle == INVALID_HANDLE) return null;
-            try
-            {
-                var sb = new StringBuilder(1024);
-                var len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0 /* VOLUME_NAME_DOS */);
-                if (len == 0) return null;
-                if (len >= sb.Capacity)
-                {
-                    sb = new StringBuilder((int)len + 2);
-                    len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
-                    if (len == 0 || len >= sb.Capacity) return null;
-                }
-                var finalPath = sb.ToString();
-                if (finalPath.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
-                    finalPath = @"\\" + finalPath.Substring(8);
-                else if (finalPath.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
-                    finalPath = finalPath.Substring(4);
-                return TrimEndSep(finalPath);
-            }
-            finally
-            {
-                CloseHandle(handle);
-            }
+            return handle.IsInvalid ? null : FinalPath(handle);
         }
         catch { return null; }
+    }
+
+    private static string? FinalPath(SafeFileHandle handle)
+    {
+        var sb = new StringBuilder(1024);
+        var len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0 /* VOLUME_NAME_DOS */);
+        if (len == 0) return null;
+        if (len >= sb.Capacity)
+        {
+            sb = new StringBuilder((int)len + 2);
+            len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+            if (len == 0 || len >= sb.Capacity) return null;
+        }
+        var finalPath = sb.ToString();
+        if (finalPath.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            finalPath = @"\\" + finalPath.Substring(8);
+        else if (finalPath.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+            finalPath = finalPath.Substring(4);
+        return TrimEndSep(finalPath);
+    }
+
+    // The gallery can retain a token long after scanning the workspace. Check
+    // the handle used for this read so a replaced ancestor cannot redirect it.
+    public static byte[] ReadDirectBytes(string path)
+    {
+        var full = TrimEndSep(path);
+        if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("图片路径已变化，请刷新后重试。");
+        using var stream = File.Open(full,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if (!MatchesPath(full,FinalPath(stream.SafeFileHandle)))
+            throw new IOException("图片路径已变化，请刷新后重试。");
+        return ReadContent(stream,stream.Length);
+    }
+
+    internal static byte[] ReadContent(Stream stream,long length)
+    {
+        if (length is < 0 or > int.MaxValue) throw new InvalidDataException("文件长度无效。");
+        var raw = new byte[(int)length];
+        for (int offset=0; offset<raw.Length;)
+        {
+            int read = stream.Read(raw,offset,raw.Length-offset);
+            if (read == 0) throw new InvalidDataException("文件内容不完整。");
+            offset += read;
+        }
+        if (stream.ReadByte() != -1) throw new InvalidDataException("文件大小与声明不符。");
+        return raw;
     }
 
     public static bool IsReservedName(string name) => ReservedNameRegex.IsMatch(name);

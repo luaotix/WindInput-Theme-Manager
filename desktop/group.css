@@ -104,10 +104,15 @@ body.reordering,body.reordering *{cursor:grabbing!important}
   padding:18px var(--gap);border-bottom:1px solid var(--line);background:var(--heading)}
 .pmIdentity{grid-area:title;align-self:stretch;padding-right:1.6rem;border-right:1px solid var(--line)}
 .pmIdentity svg{color:var(--accent);width:1.86rem;height:1.86rem}
+#pmAi{display:flex;align-items:flex-start;gap:.4em;margin-top:3px;color:var(--accent);line-height:1.55;user-select:text}
+#pmAi svg{width:1.3em;height:1.3em;margin-top:.125em;flex:none}
+#pmAi code{font:600 1.08em Consolas,monospace;font-variant-ligatures:none;white-space:nowrap}
+#pmAi code span{letter-spacing:.14em}
 #pmTotal{font-size:var(--type-control);color:var(--muted);white-space:nowrap}
 .pmLead,.pmExample{user-select:text;text-wrap:balance}
 .pmLead{grid-area:lead;color:var(--accent);font-size:1.14rem;font-weight:var(--weight-heading)}
-.pmExample{grid-area:example;line-height:1.65;color:var(--text)}
+.pmNotes{grid-area:example;min-width:0;color:var(--text)}
+.pmExample{line-height:1.65}
 #pmLaunch{color:var(--accent);gap:3px;vertical-align:baseline;font-size:var(--type-control);font-weight:var(--weight-link);padding:0 4px}
 #pmLaunch svg{width:.95em;height:.95em;align-self:center}
 #pmLaunch:hover{text-decoration:underline;text-underline-offset:3px}
@@ -118,10 +123,10 @@ body.reordering,body.reordering *{cursor:grabbing!important}
   .pmIdentity{padding-right:1em;align-self:center}
   .pmIdentity h1{font-size:1.36rem}
   .pmLead{font-size:1.04rem}
-  .pmExample{font-size:var(--type-control)}
+  .pmNotes{font-size:var(--type-control)}
 }
 @container phrases (max-width:46em){
-  .pmIdentity svg,#pmRefresh span{display:none}
+  .pmIdentity>svg,#pmRefresh span{display:none}
   .pmHeading{gap:6px .75em}
   .pmIdentity{padding-right:.75em}
   .pmHeading :is(.secondary,.primary){padding-inline:8px}
@@ -535,4 +540,28 @@ body.reordering,body.reordering *{cursor:grabbing!important}
   .logRow>div{grid-column:1/-1}
   .coverPlot{column-gap:6px}
   .coverBody{padding-inline:10px}
+}
+
+/* Each editor displays one decision. Only the read-only path spans levels. */
+.mixTargets .ruleSpan,.mixTargets .planRule>details,.mixTargets .ruleFallback,
+.mixTargets .periodPick,.mixTargets .periodCustom{display:none!important}
+.mixTargets .planRule{padding:10px 14px;margin-bottom:8px}
+.mixTargets .planRule.matched .ruleOrder strong::after{content:"下次"}
+.mixTargets .ruleDestination{margin-top:4px}
+.mixTargets .ruleOrder strong{font-size:var(--type-control);white-space:normal}
+#planRoute{margin:-8px 0 18px;padding:10px 14px;border-radius:var(--radius-control);color:var(--accent);font-size:var(--type-control)}
+#planRoute,#ruleResult:has(.planTrail){background:var(--inset);border:1px solid var(--line)}
+.planTrail{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;color:var(--ink);padding-top:8px}
+.planTrail+.planTrail{margin-top:8px;border-top:1px solid var(--divider)}
+.planTrail span{flex:1 1 9em;min-width:0;overflow-wrap:anywhere;padding:1px 0 2px 10px;border-left:3px solid var(--accent)}
+.planTrail span:last-of-type{border-color:var(--condition)}
+.planTrail small{display:block;color:var(--muted);font-size:var(--type-meta);font-weight:var(--weight-body);margin-bottom:3px}
+.planTrail b{align-self:center;color:var(--accent);font-variant-numeric:tabular-nums}
+#ruleResult details{margin-top:10px}
+#ruleResult summary{cursor:pointer}
+@container pm (max-width:40em){
+  .planTrail{flex-direction:column;gap:6px}
+  .planTrail span{flex:none}
+  .planTrail b{align-self:flex-start}
+  .mixTargets .planRule{padding:8px}
 }

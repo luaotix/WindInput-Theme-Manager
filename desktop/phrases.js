@@ -87,9 +87,13 @@ let phraseObserver;
 function phraseHeading({plan=false,lead,example}){
   const subject=plan?'方案':'短语';
   return `<div class="pmHeading">
-    <div class="pmIdentity">${icon(plan?'shuffle':'phrase')}<h1>主题${subject}</h1><span id="pmTotal"></span></div>
+    <div class="pmIdentity">${icon(plan?'shuffle':'phrase')}<h1>主题${subject}</h1><span id="pmTotal"></span>
+    </div>
     <strong class="pmLead">${esc(lead)}</strong>
-    <p class="pmExample">${esc(example)}${plan?'':'<button id="pmLaunch">用短语打开 WTM'+icon('right')+'</button>'}</p>
+    <div class="pmNotes">
+      <p class="pmExample">${esc(example)}${plan?'':'<button id="pmLaunch">用短语打开 WTM'+icon('right')+'</button>'}</p>
+      ${plan?`<p id="pmAi">${icon('sparkles')}<span>规则太复杂？让 AI 用 <code><span>--</span>ai</code> 参数运行 WTM，替你配置方案。</span></p>`:''}
+    </div>
     <div class="pmTools">
       <button class="secondary" id="pmRefresh" aria-label="刷新" title="刷新">${icon('refresh')}<span>刷新</span></button>
       <button class="primary" id="${plan?'planNew':'pmNew'}" ${plan?'':'disabled'}>${icon('add')}新增${subject}</button>
@@ -175,14 +179,10 @@ function changePhrase(action,leaving){
 function otherWindowDrafts(){
   const labels=[];
   if(!settingsPane.hidden&&settingsPane.hasDraft?.())labels.push('设置');
-  let projects=0;
-  for(const draft of metaDrafts.values()){
-    if(draft.description!==draft.originalDescription||draft.tags!==draft.originalTags)projects++;
-  }
-  if(projects)labels.push(projects+' 款作品的描述或标签');
+  labels.push(...projectDrafts().labels);
   return labels;
 }
-function confirmWindowExit(labels,close){
+function confirmWindowExit(labels,close,cancel=null){
   const host=document.activeElement?.closest('dialog[open]')||$('dialog[open]')||document.body;
   const prior=document.activeElement;
   const paused=[...host.children].filter(el=>!el.inert&&el.id!=='toast'&&!el.matches('script,style'));
@@ -196,12 +196,18 @@ function confirmWindowExit(labels,close){
   host.appendChild(bar);
   $('#exitPending').textContent=labels.join('、')+'尚未保存。';
   const stay=$('#exitStay');
-  stay.onclick=()=>{
+  const discard=$('#exitDiscard');
+  if(cancel){
+    discard.textContent='放弃草稿并保存设置';
+    stay.textContent='保留草稿';
+  }
+  function dismiss(){
     bar.remove();
     for(const el of paused)el.inert=false;
     if(prior?.isConnected)prior.focus({preventScroll:true});
-  };
-  $('#exitDiscard').onclick=close;
+  }
+  stay.onclick=()=>{dismiss();cancel?.();};
+  discard.onclick=()=>{if(cancel)dismiss();close();};
   bar.onkeydown=e=>{
     e.stopPropagation();
     if(e.key==='Escape'&&!e.isComposing&&!e.repeat){e.preventDefault();stay.click();}

@@ -58,21 +58,7 @@ public sealed class ThemeActions
     {
         if (!File.Exists(path) || !path.EndsWith(".wtheme", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("请选择 .wtheme 文件。");
-        using var zip = ZipFile.OpenRead(path);
-        var matches = zip.Entries.Where(e => e.FullName == "theme.toml").ToList();
-        if (matches.Count != 1 || matches[0].Length > 4L * 1024 * 1024)
-            throw new InvalidDataException("主题配置缺失、重复或过大。");
-        using var s = matches[0].Open();
-        var raw = new byte[(int)matches[0].Length];
-        for (int offset=0; offset<raw.Length;)
-        {
-            int read=s.Read(raw,offset,raw.Length-offset);
-            if (read==0) throw new InvalidDataException("主题配置不完整。");
-            offset+=read;
-        }
-        if (s.ReadByte()!=-1) throw new InvalidDataException("主题配置大小与包内声明不符。");
-        var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
-        var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("主题配置格式无效。");
+        var meta = Works.ReadPackageMeta(path);
         var name = TomlMini.GetString(meta, "name");
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("缺少主题名。");
         var version = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
@@ -100,7 +86,9 @@ public sealed class ThemeActions
 
     public static void BuildProject(string folder, string targetZip)
     {
-        var raw = File.ReadAllBytes(Path.Combine(folder, "theme.toml"));
+        var source = Path.Combine(folder, "theme.toml");
+        var raw = File.ReadAllBytes(source);
+        var modified = File.GetLastWriteTime(source);
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
 
@@ -120,8 +108,8 @@ public sealed class ThemeActions
         if (File.Exists(Path.Combine(folder, "preview.png"))) refs.Add("preview.png");
 
         using var zip = ZipFile.Open(targetZip, ZipArchiveMode.Create);
-        WriteEntry(zip, "package.toml", new UTF8Encoding(false).GetBytes(manifest.ToString()));
-        WriteEntry(zip, "theme.toml", raw);
+        WriteEntry(zip, "package.toml", new UTF8Encoding(false).GetBytes(manifest.ToString()), modified);
+        WriteEntry(zip, "theme.toml", raw, modified);
         foreach (var r in refs.OrderBy(x => x, StringComparer.Ordinal))
         {
             var file = Path.Combine(folder, r.Replace('/', '\\'));
@@ -131,9 +119,10 @@ public sealed class ThemeActions
         }
     }
 
-    private static void WriteEntry(ZipArchive zip, string name, byte[] data)
+    private static void WriteEntry(ZipArchive zip, string name, byte[] data, DateTime modified)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        if (modified.Year is >= 1980 and <= 2107) entry.LastWriteTime = modified;
         using var s = entry.Open();
         s.Write(data, 0, data.Length);
     }
@@ -219,21 +208,40 @@ public sealed class ThemeActions
         return table;
     }
 
-    private static List<(string Name, uint Crc32)> ReadCentralDirectoryCrcs(string zipPath)
+    internal static Dictionary<string, ZipArchiveEntry> UniqueEntries(ZipArchive zip)
     {
-        using var fs = File.Open(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // Reject collisions on Windows, but keep exact spelling for backup verification.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+        foreach (var entry in zip.Entries)
+        {
+            if (!names.Add(entry.FullName.Replace('\\', '/')))
+                throw new InvalidDataException($"主题包内有重复文件名：{entry.FullName}。");
+            entries.Add(entry.FullName, entry);
+        }
+        return entries;
+    }
+
+    private static List<(string Name, uint Crc32)> ReadCentralDirectoryCrcs(FileStream fs)
+    {
+        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
+        byte[] ReadBlock(int size)
+        {
+            var bytes = br.ReadBytes(size);
+            if (bytes.Length != size) throw new InvalidDataException("导出包校验失败：ZIP 目录不完整。");
+            return bytes;
+        }
         long len = fs.Length;
         if (len < 22) throw new InvalidDataException("导出包校验失败：不是有效的 ZIP 文件。");
 
         int searchLen = (int)Math.Min(len, 65557);
-        var tail = new byte[searchLen];
         fs.Position = len - searchLen;
-        int read = fs.Read(tail, 0, searchLen);
+        var tail = ReadBlock(searchLen);
         int eocdIdx = -1;
-        for (int i = read - 22; i >= 0; i--)
+        for (int i = searchLen - 22; i >= 0; i--)
         {
             if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06
-                && i + 22 + BitConverter.ToUInt16(tail, i + 20) == read)
+                && i + 22 + BitConverter.ToUInt16(tail, i + 20) == searchLen)
             {
                 eocdIdx = i;
                 break;
@@ -242,61 +250,66 @@ public sealed class ThemeActions
         if (eocdIdx < 0) throw new InvalidDataException("导出包校验失败：缺少 ZIP 目录结尾。");
 
         ulong totalEntries = BitConverter.ToUInt16(tail, eocdIdx + 10);
+        ulong cdSize = BitConverter.ToUInt32(tail, eocdIdx + 12);
         ulong cdOffset = BitConverter.ToUInt32(tail, eocdIdx + 16);
         long eocdFilePos = len - searchLen + eocdIdx;
+        ulong limit = (ulong)eocdFilePos;
 
-        if (totalEntries == 0xFFFF || cdOffset == 0xFFFFFFFF)
+        if (totalEntries == ushort.MaxValue || cdOffset == uint.MaxValue || cdSize == uint.MaxValue)
         {
             if (eocdFilePos < 20) throw new InvalidDataException("导出包校验失败：ZIP64 定位器无效。");
-            var loc = new byte[20];
             fs.Position = eocdFilePos - 20;
-            if (fs.Read(loc, 0, 20) != 20 || BitConverter.ToUInt32(loc, 0) != 0x07064b50u)
+            var loc = ReadBlock(20);
+            if (BitConverter.ToUInt32(loc, 0) != 0x07064b50u)
                 throw new InvalidDataException("导出包校验失败：缺少 ZIP64 定位器。");
-            long z64Pos = (long)BitConverter.ToUInt64(loc, 8);
-            var z64 = new byte[56];
-            fs.Position = z64Pos;
-            if (fs.Read(z64, 0, 56) != 56 || BitConverter.ToUInt32(z64, 0) != 0x06064b50u)
+            ulong z64Pos = BitConverter.ToUInt64(loc, 8);
+            if (limit < 76 || z64Pos > limit - 76)
+                throw new InvalidDataException("导出包校验失败：ZIP64 目录越界。");
+            fs.Position = (long)z64Pos;
+            var z64 = ReadBlock(56);
+            var recordSize = BitConverter.ToUInt64(z64, 4);
+            if (BitConverter.ToUInt32(z64, 0) != 0x06064b50u || recordSize < 44 || recordSize > limit - 32 - z64Pos)
                 throw new InvalidDataException("导出包校验失败：ZIP64 目录无效。");
+            limit = z64Pos;
             totalEntries = BitConverter.ToUInt64(z64, 32);
+            cdSize = BitConverter.ToUInt64(z64, 40);
             cdOffset = BitConverter.ToUInt64(z64, 48);
         }
 
+        if (cdOffset > limit || cdSize > limit - cdOffset || totalEntries > cdSize / 46 || totalEntries > int.MaxValue)
+            throw new InvalidDataException("导出包校验失败：ZIP 目录越界。");
+        long end = (long)(cdOffset + cdSize);
         fs.Position = (long)cdOffset;
-        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
         var result = new List<(string Name, uint Crc32)>((int)Math.Min(totalEntries, 100000UL));
         for (ulong i = 0; i < totalEntries; i++)
         {
-            uint sig = br.ReadUInt32();
-            if (sig != 0x02014b50u) throw new InvalidDataException("导出包校验失败：ZIP 目录项无效。");
-            br.ReadUInt16(); // version made by
-            br.ReadUInt16(); // version needed
-            ushort flags = br.ReadUInt16();
-            br.ReadUInt16(); // compression
-            br.ReadUInt16(); // mod time
-            br.ReadUInt16(); // mod date
-            uint crc = br.ReadUInt32();
-            br.ReadUInt32(); // compressed size
-            br.ReadUInt32(); // uncompressed size
-            ushort nameLen = br.ReadUInt16();
-            ushort extraLen = br.ReadUInt16();
-            ushort commentLen = br.ReadUInt16();
-            br.ReadUInt16(); // disk start
-            br.ReadUInt16(); // internal attrs
-            br.ReadUInt32(); // external attrs
-            br.ReadUInt32(); // local header offset
-            var nameBytes = br.ReadBytes(nameLen);
+            if (end - fs.Position < 46) throw new InvalidDataException("导出包校验失败：ZIP 目录项不完整。");
+            var header = ReadBlock(46);
+            if (BitConverter.ToUInt32(header, 0) != 0x02014b50u) throw new InvalidDataException("导出包校验失败：ZIP 目录项无效。");
+            ushort flags = BitConverter.ToUInt16(header, 8);
+            uint crc = BitConverter.ToUInt32(header, 16);
+            ushort nameLen = BitConverter.ToUInt16(header, 28);
+            ushort extraLen = BitConverter.ToUInt16(header, 30);
+            ushort commentLen = BitConverter.ToUInt16(header, 32);
+            if (nameLen + extraLen + commentLen > end - fs.Position)
+                throw new InvalidDataException("导出包校验失败：ZIP 目录项越界。");
+            var nameBytes = ReadBlock(nameLen);
             var enc = (flags & 0x0800) != 0 ? Encoding.UTF8 : Encoding.Default;
             var name = enc.GetString(nameBytes);
             fs.Position += extraLen + commentLen;
             result.Add((name, crc));
         }
+        if (fs.Position != end) throw new InvalidDataException("导出包校验失败：ZIP 目录大小不符。");
         return result;
     }
 
     public static void VerifyZipIntegrity(string zipPath)
     {
-        var expected = ReadCentralDirectoryCrcs(zipPath);
-        using var zip = ZipFile.OpenRead(zipPath);
+        using var fs = File.Open(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var expected = ReadCentralDirectoryCrcs(fs);
+        fs.Position = 0;
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+        UniqueEntries(zip);
         if (zip.Entries.Count != expected.Count)
             throw new InvalidDataException("导出包校验失败：ZIP 目录项数量不一致。");
         var buf = new byte[65536];
@@ -309,13 +322,16 @@ public sealed class ThemeActions
             uint crc = 0xFFFFFFFFu;
             using var s = entry.Open();
             int n;
+            long actualSize = 0;
             while ((n = s.Read(buf, 0, buf.Length)) > 0)
             {
+                actualSize += n;
+                if (actualSize > entry.Length) throw new InvalidDataException("导出包校验失败：文件超出声明大小。");
                 for (int b = 0; b < n; b++)
                     crc = Crc32Table[(crc ^ buf[b]) & 0xFF] ^ (crc >> 8);
             }
             uint actualCrc = ~crc;
-            if (actualCrc != expectedCrc)
+            if (actualCrc != expectedCrc || actualSize != entry.Length)
                 throw new InvalidDataException($"导出包校验失败：文件已损坏 ({entry.FullName})。");
         }
     }
@@ -357,7 +373,7 @@ public sealed class ThemeActions
     {
         var folder = InstalledFolder(row);
         using var zip = ZipFile.OpenRead(backupZip);
-        var entries = zip.Entries.ToDictionary(e => e.FullName, StringComparer.Ordinal);
+        var entries = UniqueEntries(zip);
         foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
         {
             var rel = PathUtil.RelativePath(folder, file);
