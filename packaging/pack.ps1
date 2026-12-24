@@ -69,9 +69,27 @@ try {
     if ($LASTEXITCODE) { throw 'Build failed' }
 
     $bin = Join-Path $root 'src\Desktop\bin\Release\net48'
-    if (!$Version) {
-        $Version = (Get-Item -LiteralPath (Join-Path $bin $exeName)).VersionInfo.ProductVersion -replace '-preview$', ''
-        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid application version' }
+    $appVersion = (Get-Item -LiteralPath (Join-Path $bin $exeName)).VersionInfo.ProductVersion -replace '-preview$', ''
+    if ($appVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid application version' }
+    if (!$Version) { $Version = $appVersion }
+    if ($Channel -eq 'Stable') {
+        $coreVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $bin 'Wtm.Core.dll')).Version.ToString(3)
+        if ($Version -ne $appVersion -or $Version -ne $coreVersion) { throw 'WTM package, application and core versions differ' }
+        $notice = [IO.File]::ReadAllText((Join-Path $root 'NOTICE.md'))
+        if (!$notice.Contains("/v$Version/WTM-$Version-source.zip")) { throw 'Missing WTM source link in NOTICE.md' }
+        $workspaceVersion = $null
+        foreach ($name in 'Wdm.Workspace.dll','Wdm.Core.dll') {
+            $path = Join-Path $bin "modules\WDM\$name"
+            $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($path))
+            $flags = $assembly.GetCustomAttributes([Diagnostics.DebuggableAttribute], $false)
+            if ($flags.IsJITOptimizerDisabled -contains $true) { throw "Unoptimized WDM module: $name" }
+            $actualVersion = $assembly.GetName().Version.ToString(3)
+            if ($workspaceVersion -and $workspaceVersion -ne $actualVersion) { throw 'WDM module versions differ' }
+            $workspaceVersion = $actualVersion
+        }
+        if ($notice -notmatch ("\bWDM " + [regex]::Escape($workspaceVersion) + "(?![.0-9])")) {
+            throw "Missing WDM component version $workspaceVersion in NOTICE.md"
+        }
     }
     $packageName = if ($Channel -eq 'Preview') { "WTM-$Version-preview-windows-x64" } else { "WTM-$Version-windows-x64" }
 
@@ -85,7 +103,7 @@ try {
         'System.Text.Json.dll', 'System.Threading.Tasks.Extensions.dll'
     )) { $entries[$name] = Join-Path $bin $name }
     foreach ($name in @(
-        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'design.css', 'typography.js', 'style.css', 'palettes.json',
+        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'dictionary-panel.js', 'design.css', 'typography.js', 'style.css', 'palettes.json',
         'batch.css', 'batch.js', 'group.css', 'group.js', 'mode.css', 'mode.js',
         'reader.css', 'reader.js', 'config.css', 'config.js', 'markdown-it.min.js',
         'navigation.css', 'navigation.js', 'phrases.js', 'plans.js', 'plan-insights.js', 'room.css', 'room.js', 'works.css', 'works.js'
@@ -95,6 +113,9 @@ try {
     }
     $entries['使用说明.txt'] = Join-Path $here '使用说明.txt'
     $entries['AGENTS.md'] = Join-Path $here 'agent-guide.md'
+    foreach ($name in @('Wdm.Workspace.dll','Wdm.Core.dll','LICENSE','GPL-3.0.txt')) {
+        $entries["modules/WDM/$name"] = Join-Path $bin "modules\WDM\$name"
+    }
 
     $expected = @{}
     foreach ($key in $entries.Keys) {

@@ -438,7 +438,8 @@ function startGroup(theme=null,group=null,parent=null){
       close();
       setState(state);
       if(showPicker)groups(theme);
-      else if(!theme&&!group){
+      else if(!theme&&!group&&albumView.hidden&&settingsPane.hidden&&phrasePage.hidden&&
+              $('#groupPhrasePane').hidden&&!reading.active){
         const created=state.groups.find(item=>item.name===name);
         choose('g:'+created.id);
         groupButton(created.id)?.scrollIntoView({block:'nearest'});

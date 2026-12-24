@@ -284,7 +284,7 @@ const reading=(()=>{
     if(name==='theme.toml'){
       if(!themeConfig.available(byId.get(selected)))return;
       remember();
-      return display({key:selected,name,config:true,tab:anchor||'source',wide:false,
+      return display({key:selected,name,config:true,...(anchor?{tab:anchor}:{}),wide:false,
         detailTop:body.scrollTop,listTop:library.scrollTop});
     }
     if(!creator||!byId.get(selected)?.project)return;

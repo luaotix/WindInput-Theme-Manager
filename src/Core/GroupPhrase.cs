@@ -41,7 +41,7 @@ public sealed partial class GroupPhrase
 
     public static string Quote(string value)
     {
-        if (string.IsNullOrEmpty(value) || value.Any(c => c < 32))
+        if (string.IsNullOrEmpty(value) || value.Any(char.IsControl))
             throw new ArgumentException("名称或主题 ID 为空或包含控制字符。");
         var sb = new StringBuilder("\"");
         foreach (var c in value)
@@ -115,8 +115,7 @@ public sealed partial class GroupPhrase
     {
         _plan = null;
         code = code.Trim();
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
-            throw new ArgumentException("请输入 1 至 64 个字的短语名称。");
+        ValidateTitle(name);
         ValidateCode(code);
         if (sequence != "current" && !Sorts.Contains(sequence, StringComparer.Ordinal))
             throw new ArgumentException("轮换顺序无效。");

@@ -22,7 +22,7 @@ public sealed class Manager : IDisposable
     public const int SearchLimitDefault = 5;
     public const int MaxSearchLimit = 30;
 
-    public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "mine", "local", "shelf", "themePhrases", "themePlans"];
+    public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "mine", "local", "shelf", "themePhrases", "themePlans", "openDictionary"];
     public static readonly string[] SearchScopes = ["themes", "photos", "room"];
     public static readonly string[] UiThemes = ["nord", "nord-dark", "green"];
 
@@ -50,6 +50,7 @@ public sealed class Manager : IDisposable
         ["random"] = "Ctrl+J",
         ["togglePane"] = "Ctrl+B",
         ["toggleTags"] = "Ctrl+L",
+        ["clearTags"] = "F4",
         ["allPhotos"] = "Ctrl+I"
     };
 
@@ -370,10 +371,10 @@ public sealed class Manager : IDisposable
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var row in Db.Query("""
             SELECT key,value FROM prefs WHERE key IN (
-                'opener','uiTheme','workspace','nav.authors','nav.series','searchLimit','searchHistory',
+                'opener','uiTheme','workspace','stageRules','nav.authors','nav.series','searchLimit','searchHistory',
                 'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper',
                 'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
-                'phraseExpanded','program','quantity')
+                'phraseExpanded','program','quantity','dictionaryEnabled')
             """))
             if (row[0] is string key && row[1] is string raw) values[key] = Json.Deserialize(raw);
         object? Pref(string key) => values.TryGetValue(key, out var value) ? value : null;
@@ -432,6 +433,7 @@ public sealed class Manager : IDisposable
             ["themeSources"] = Plans.AvailableSources(),
             ["workspace"] = workspace,
             ["author"] = Author,
+            ["stageRules"] = Pref("stageRules") ?? Array.Empty<object>(),
             ["font"] = Font,
             ["uiAxes"] = Typography.UiAxes(Font),
             ["uiRenderName"] = Typography.UiRenderName(Font),
@@ -454,6 +456,7 @@ public sealed class Manager : IDisposable
             ["phraseWidth"] = ToLong(Pref("phraseWidth")) ?? 0,
             ["phraseExpanded"] = Pref("phraseExpanded") is true,
             ["planNotices"] = Plans.NoticesEnabled,
+            ["dictionaryEnabled"] = Pref("dictionaryEnabled") is true,
             ["opener"] = opener,
             ["program"] = Pref("program") as string ?? "",
             ["detected"] = Wind.ProgramPath,
@@ -474,6 +477,7 @@ public sealed class Manager : IDisposable
         var author = (Json.GetString(args, "author") ?? Author).Trim();
         if (author.Length > 128) throw new ArgumentException("制作者名字过长。");
 
+        var stages = args.TryGetValue("stageRules", out var rawStages) ? new StageRules(rawStages) : null;
         string? uiTheme = null;
         if (args.TryGetValue("uiTheme", out var rawUi))
         {
@@ -496,7 +500,7 @@ public sealed class Manager : IDisposable
         var font = Typography.Validate(args.TryGetValue("font", out var rf) ? Json.AsDict(rf) : Font, Font);
         var shortcuts = args.TryGetValue("shortcuts", out var rs) ? ValidateShortcuts(Json.AsDict(rs)) : null;
 
-        var opener = (Json.GetString(args, "opener") ?? Opener()).Trim().Trim('"');
+        var opener = PathUtil.InputPath(Json.GetString(args, "opener") ?? Opener());
         if (opener.Length > 0 && opener != Opener())
         {
             if (!PathUtil.IsAbsolute(opener) || !opener.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(opener))
@@ -514,12 +518,12 @@ public sealed class Manager : IDisposable
         }
         else if (args.TryGetValue("workspace", out var rawWsObj))
         {
-            rawWs = (rawWsObj?.ToString() ?? "").Trim();
+            rawWs = PathUtil.InputPath(rawWsObj?.ToString());
             project = rawWs.Length > 0 ? Workspace.LegacyRoot(rawWs, creator.Value) : _defaultProject;
             layout = null;
         }
 
-        var program = (Json.GetString(args, "program") ?? "").Trim();
+        var program = PathUtil.InputPath(Json.GetString(args, "program"));
         var oldProg = GetPref("program") as string ?? "";
         // A read-only or simulated client must never be replaced by a live client.
         if (program != oldProg && Wind.GetType() != typeof(WindClient))
@@ -542,12 +546,15 @@ public sealed class Manager : IDisposable
         {
             if(previewLimit.HasValue)PutPref("previewLimitMB",previewLimit.Value);
             PutPref("creator", creator.Value);
+            if (stages != null) PutPref("stageRules", stages.Rows);
             PutPref("workspace", rawWs.Length > 0 ? project : "");
             if (layout != null) PutPref("workspaceDirs", layout.Options);
             else if (args.ContainsKey("workspace")) Db.Execute("DELETE FROM prefs WHERE key='workspaceDirs'");
             PutPref("program", program);
             PutPref("quantity", count.Value);
             if (planNotices.HasValue) PutPref("planNotices", planNotices.Value);
+            if (args.ContainsKey("dictionaryEnabled"))
+                PutPref("dictionaryEnabled", Json.GetBool(args,"dictionaryEnabled") ?? throw new ArgumentException("请选择是否启用词库管理。"));
             if(args.ContainsKey("activityPolicy"))
                 Plans.ConfigureActivity(Json.AsDict(args["activityPolicy"])??throw new ArgumentException("请检查执行记录设置。"));
             PutPref("author", author);
@@ -643,10 +650,11 @@ public sealed class Manager : IDisposable
         _photoPaths.Clear();
         if (Creator)
         {
+            var stages = new StageRules(GetPref("stageRules", Array.Empty<object>()));
             if (!string.IsNullOrEmpty(WorkspacePath()) && Wind.Pipe == WindClient.PipePath)
-                items = Works.Merge(items, Wind, Author, Layout);
+                items = Works.Merge(items, Wind, Author, Layout, stages);
             else
-                Works.Identify(items, Author);
+                Works.Identify(items, Author, stages);
         }
         Items = items.ToDictionary(i => i["id"]!.ToString()!, StringComparer.Ordinal);
         return Snapshot();
@@ -1074,6 +1082,9 @@ public sealed class Manager : IDisposable
 
         switch (op)
         {
+            case "openDictionary":
+                if (GetPref("dictionaryEnabled") is not true) throw new InvalidOperationException("请先在常规设置中启用词库管理。");
+                return Path.Combine(Profile, "WDM");
             case "previewStorage": return Previews.Usage();
             case "clearPreviews":
                 if(Json.GetBool(args,"confirmed")!=true)throw new ArgumentException("请确认清理预览缓存。");
@@ -1275,6 +1286,17 @@ public sealed class Manager : IDisposable
                     throw new ArgumentException("预览参数无效。");
                 return ImageData(NativePng(key!,layout,style,(int)count,Json.GetString(args,"kind")=="toolbar",Json.GetBool(args,"force")==true));
             }
+            case "openLicense":
+                if (key == null || !Items.TryGetValue(key, out var licenseItem))
+                    throw new InvalidOperationException("请刷新主题库。");
+                var origin = licenseItem;
+                if (Creator && licenseItem.TryGetValue("project", out var projectValue) &&
+                    Json.AsDict(projectValue) is { } sourceProject && Json.GetBool(sourceProject, "editable") == true)
+                    origin = sourceProject;
+                var link = origin.TryGetValue("terms", out var termsValue) ? Json.GetString(Json.AsDict(termsValue), "license_url")?.Trim() : null;
+                if (link != Json.GetString(args, "url")) throw new InvalidOperationException("协议链接已变化，请刷新。");
+                PathUtil.OpenWithShell(ProjectMeta.LicenseUri(link).AbsoluteUri);
+                return true;
             case "readThemeConfig":
                 if (key == null || !Items.TryGetValue(key, out var configItem))
                     throw new InvalidOperationException("找不到当前主题，请刷新。");
@@ -1283,6 +1305,7 @@ public sealed class Manager : IDisposable
                 if (!Creator) throw new InvalidOperationException("请先启用制作模式。");
                 return ThemeConfig.Inspect(Json.GetString(args, "text") ?? "");
             case "saveThemeConfig":
+            case "packageTarget":
             case "projectMeta":
             case "saveProjectMeta":
             case "sourceIndex":
@@ -1296,6 +1319,7 @@ public sealed class Manager : IDisposable
                 {
                     var result = ThemeConfig.Save(Profile, Layout, Wind, metaItem, args);
                     if (result.ContainsKey("backup")) Storage.Maintain("ThemeMetadata");
+                    if (Json.GetBool(result, "packageChanged") == true) Storage.Maintain("Overwritten");
                     if (result.TryGetValue("changed", out var changed) && changed is true && !IsInstalled(key))
                     {
                         // The source is already committed. A stale preview is recoverable separately.
@@ -1305,13 +1329,20 @@ public sealed class Manager : IDisposable
                     return result;
                 }
                 ThemeConfig.Source(Layout, Wind, metaItem);
+                if (op == "packageTarget")
+                    return PackageMetadata.Offer(Layout, Wind, metaItem);
                 if (op == "projectMeta")
-                    return ProjectMeta.Read(Layout, metaItem).Info;
+                {
+                    var info = ProjectMeta.Read(Layout, metaItem).Info;
+                    info["packageTarget"] = PackageMetadata.Offer(Layout, Wind, metaItem);
+                    return info;
+                }
                 var savedMetadata = ProjectMeta.Save(Profile, Layout, metaItem,
                     Json.GetString(args, "revision") ?? "",
                     Json.GetString(args, "description") ?? "",
-                    Json.GetString(args, "tags") ?? "");
+                    Json.GetString(args, "tags") ?? "", Json.GetString(args, "packageStamp"), Wind, ProjectMeta.RequestedTerms(args));
                 if (savedMetadata.ContainsKey("backup")) Storage.Maintain("ThemeMetadata");
+                if (Json.GetBool(savedMetadata, "packageChanged") == true) Storage.Maintain("Overwritten");
                 return savedMetadata;
             case "album":
                 return MediaFor(key ?? "").Payload;

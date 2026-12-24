@@ -45,7 +45,7 @@ public sealed class Workspace
 
         string DirectoryPath(object? raw)
         {
-            var text = (raw?.ToString() ?? "").Trim();
+            var text = PathUtil.InputPath(raw?.ToString());
             if (!PathUtil.IsAbsolute(text) || PathUtil.HasDotDotSegment(text) || PathUtil.FileName(text) == null)
                 throw new ArgumentException($"请选择具体文件夹，不能使用盘符根目录或相对路径：{text}");
             var full = PathUtil.TrimEndSep(text);
@@ -109,9 +109,12 @@ public sealed class Workspace
         foreach (var role in disabledList)
         {
             if (!values.TryGetValue(role, out var rawVal) || rawVal == null) continue;
-            var s = rawVal.ToString() ?? "";
+            var s = PathUtil.InputPath(rawVal.ToString());
             if (!PathUtil.IsAbsolute(s)) continue;
-            var full = PathUtil.TrimEndSep(s);
+            // Preserve unfinished input in Options. Only usable paths can exclude a nested subtree.
+            string full;
+            try { full = PathUtil.TrimEndSep(s); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
             if (Roots.Values.Any(r => !string.Equals(full, r, StringComparison.OrdinalIgnoreCase) && PathUtil.IsRelativeTo(full, r)))
                 Exclude.Add(full);
         }

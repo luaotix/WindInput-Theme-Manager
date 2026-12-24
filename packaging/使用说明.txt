@@ -1,7 +1,7 @@
 清风输入法主题管理器
 WindInput Theme Manager（WTM） · Windows x64
 
-请将整个压缩包完整解压到一个新文件夹，保留同目录下的 DLL 与 desktop 文件夹。先启动清风输入法，再双击「清风输入法主题管理器.exe」（预览版为「清风输入法主题管理器 Preview.exe」）。需要桌面入口时，请为这个文件创建快捷方式。
+请将整个压缩包完整解压到一个新文件夹，保留同目录下的 DLL、desktop 和 modules 文件夹。先启动清风输入法，再双击「清风输入法主题管理器.exe」（预览版为「清风输入法主题管理器 Preview.exe」）。需要桌面入口时，请为这个文件创建快捷方式。
 
 本程序基于原生 C#（.NET Framework 4.8）与 WebView2 构建，无需安装 Python 或其他开发工具。系统需要 .NET Framework 4.8（Win10/11 默认内置）和 Microsoft Edge WebView2 运行时。如遇组件缺失，请从微软官网获取。
 https://dotnet.microsoft.com/download/dotnet-framework/net48
@@ -19,7 +19,7 @@ https://developer.microsoft.com/microsoft-edge/webview2/
 · 「主题短语」只显示清风原生主题短语。方案关联短语在「主题方案」中编辑或删除。侧栏分别显示原生短语数和方案数，小圆点提示关联路径有差异。修改或删除短语不会改变方案、其他关联或轮换进度。
 · 点击详情中的「使用主题」会切换日用清风主题。按 Ctrl+T 进入试打室可临时调整主题和显示参数，完成后点击「退出试打」。若清风断线，请重新连接后退出，异常中断后重新打开 WTM 检查恢复情况。
 · 点击标题栏的设置齿轮可调整配色、字体、快捷键和工作模式。制作模式的工作区目录均为可选项，可分别指定或勾选「忽略」。编码对照需另配外部隔离预览工具，本包未附带这些工具或 Python 运行时。
-
+· 在「设置 → 常规」开启词库管理可查词、编辑词条和整理分库。此功能需要清风 0.137.0-beta.2 或更高版本，清风程序路径也在常规设置中修改。
 · 在图片库中滚轮缩放、拖动平移，双击进入沉浸浏览。星标只改变收藏状态。按 Delete 或点击垃圾桶会直接将所选图片原文件移入 Windows 回收站。
 
 数据和升级
@@ -34,4 +34,5 @@ https://developer.microsoft.com/microsoft-edge/webview2/
 许可与源码
 WTM 自有代码采用 GNU 宽通用公共许可证第 3 版（LGPL-3.0-only），仅限第 3 版。本软件不提供担保。
 授权范围和第三方声明见 NOTICE.md，许可原文见 LICENSE 与 LICENSES\GPL-3.0.txt。
+modules\WDM\ 中的词库工作区和核心库来自清风输入法词库管理器（WDM），采用 LGPL-3.0-only。许可原文见该目录内的 LICENSE 和 GPL-3.0.txt。WTM 完整源码包包含本版所用的词库组件源码，版本和下载地址见 NOTICE.md。
 随附第三方组件的许可与声明见 LICENSES 目录，各组件与文件的对应关系见 NOTICE.md。

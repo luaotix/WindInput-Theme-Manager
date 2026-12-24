@@ -30,13 +30,22 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="All" />
   </ItemGroup>
 
+  <!-- WebView2 1.0.2210.55: accept the three DLLs or the extracted NuGet layout. -->
+  <PropertyGroup>
+    <WtmWebView2Root Condition="'$(WtmWebView2Root)' == ''">$(MSBuildProjectDirectory)\..\..\sdk</WtmWebView2Root>
+    <_WebView2Managed>$(WtmWebView2Root)</_WebView2Managed>
+    <_WebView2Managed Condition="!Exists('$(_WebView2Managed)\Microsoft.Web.WebView2.Core.dll')">$(WtmWebView2Root)\lib\net45</_WebView2Managed>
+    <_WebView2Loader>$(WtmWebView2Root)\WebView2Loader.dll</_WebView2Loader>
+    <_WebView2Loader Condition="!Exists('$(_WebView2Loader)')">$(WtmWebView2Root)\runtimes\win-x64\native\WebView2Loader.dll</_WebView2Loader>
+  </PropertyGroup>
+
   <ItemGroup>
     <Reference Include="Microsoft.Web.WebView2.Core">
-      <HintPath>..\..\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <HintPath>$(_WebView2Managed)\Microsoft.Web.WebView2.Core.dll</HintPath>
       <Private>true</Private>
     </Reference>
     <Reference Include="Microsoft.Web.WebView2.WinForms">
-      <HintPath>..\..\Microsoft.Web.WebView2.WinForms.dll</HintPath>
+      <HintPath>$(_WebView2Managed)\Microsoft.Web.WebView2.WinForms.dll</HintPath>
       <Private>true</Private>
     </Reference>
     <Reference Include="System.Drawing" />
@@ -47,12 +56,25 @@
 
   <ItemGroup>
     <None Include="..\..\packaging\agent-guide.md" Link="AGENTS.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(_WebView2Loader)" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\desktop\**\*.*"
              Exclude="..\..\desktop\*.cs;..\..\desktop\*.exe"
              Link="desktop\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <Target Name="ValidateWebView2" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_WebView2File Include="$(_WebView2Managed)\Microsoft.Web.WebView2.Core.dll" Expected="5E172B4F558723B7DBB7F568F301077C84D6571436FBE5A5F45BFA621C020403" />
+      <_WebView2File Include="$(_WebView2Managed)\Microsoft.Web.WebView2.WinForms.dll" Expected="BEF507A4CE7B6A848993BC504AF7E2273CEC22E77469787CB1D47D3F362164ED" />
+      <_WebView2File Include="$(_WebView2Loader)" Expected="31423E905E29C8A40A483E81DAE1491990805FA066634D218B35BB96692BEF0D" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_WebView2File.Identity)')" Text="Missing WebView2 SDK 1.0.2210.55 file: %(_WebView2File.Identity)" />
+    <GetFileHash Files="@(_WebView2File)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_CheckedWebView2File" />
+    </GetFileHash>
+    <Error Condition="'%(_CheckedWebView2File.FileHash)' != '%(_CheckedWebView2File.Expected)'" Text="Unexpected WebView2 SDK file: %(_CheckedWebView2File.Identity)" />
+  </Target>
 
   <!-- Flatten x64 native e_sqlite3.dll into output root for clean single-folder distribution -->
   <Target Name="FlattenNativeSqlite" AfterTargets="Build">
@@ -62,4 +84,20 @@
           Condition="Exists('$(OutputPath)runtimes\win-x64\native\e_sqlite3.dll')" />
   </Target>
 
+  <PropertyGroup>
+    <WdmRoot Condition="'$(WdmRoot)' == ''">$(MSBuildProjectDirectory)\..\..\..\dictionary-manager</WdmRoot>
+    <WdmConfiguration>Release</WdmConfiguration>
+    <WdmConfiguration Condition="'$(WtmChannel)' == 'Stable'">Stable</WdmConfiguration>
+    <WdmOutput>$(WdmRoot)\src\Workspace\bin\$(WdmConfiguration)\net48</WdmOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(WdmRoot)\src\Workspace\Wdm.Workspace.csproj" Private="false"
+                      AdditionalProperties="Configuration=$(WdmConfiguration);WtmWebView2Root=$(WtmWebView2Root)" />
+    <ProjectReference Include="$(WdmRoot)\src\Core\Wdm.Core.csproj" Private="false"
+                      AdditionalProperties="Configuration=$(WdmConfiguration)" />
+  </ItemGroup>
+  <Target Name="CopyDictionaryModule" AfterTargets="Build">
+    <Copy SourceFiles="$(WdmOutput)\Wdm.Workspace.dll;$(WdmOutput)\Wdm.Core.dll;$(WdmRoot)\LICENSE;$(WdmRoot)\LICENSES\GPL-3.0.txt"
+          DestinationFolder="$(TargetDir)modules\WDM" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

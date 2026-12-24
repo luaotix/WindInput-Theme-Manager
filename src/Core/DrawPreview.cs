@@ -45,8 +45,9 @@ public sealed partial class ThemePlans
     }
 
     // -1 only checks the configuration. Detailed estimates run on demand for one destination.
-    private void PreviewDraw(Row result,Row plan,DateTime at,int count)
+    private void PreviewDraw(Row result,Row plan,DateTimeOffset instant,int count)
     {
+        var at=instant.DateTime;
         var series=_installed.GroupBy(x=>S(x,"id"),StringComparer.Ordinal)
             .ToDictionary(g=>g.Key,g=>S(g.First(),"series").Trim(),StringComparer.Ordinal);
         Row target=plan;
@@ -84,7 +85,7 @@ public sealed partial class ThemePlans
         bool round=S(target,"mode")=="round";
         var seen=new HashSet<string>(round?Strings(target,"seen"):Array.Empty<string>(),StringComparer.Ordinal);
         var reasons=new Dictionary<string,string>(StringComparer.Ordinal);
-        var now=new DateTimeOffset(at).ToUnixTimeMilliseconds();
+        var now=instant.ToUnixTimeMilliseconds();
         // A past probe uses today's library. Preserve ages, including installation age,
         // even when the draw does not need any usage history.
         long shift=Math.Max(DateTimeOffset.Now.ToUnixTimeMilliseconds(),

@@ -9,20 +9,22 @@
 </p>
 
 <p align="center">
-  WTM 是一款独立开发的 Windows 桌面工具，用于预览、试打、管理和制作<a href="https://github.com/huanfeng/WindInput">清风输入法</a>主题。
+  WTM 是一款独立开发的 Windows 桌面工具，用于预览、试打、管理和制作<a href="https://github.com/huanfeng/WindInput">清风输入法</a>主题，也可按需开启<a href="#词库管理">词库管理</a>。
 </p>
 
 <p align="center">
-  <a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>　·　<a href="docs/路线规划.md">路线规划</a>
+  <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases/latest">下载最新版</a>　·　<a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>　·　<a href="docs/路线规划.md">路线规划</a>
 </p>
 
-<img src="docs/gallery.png" alt="WTM 0.9.0 主题库，左侧为 Nord 浅色界面，右侧为 Nord 深色界面，详情栏展示「飞天琵琶」的横排候选窗">
+<img src="docs/gallery.png" alt="WTM 0.10.0 主题库，左侧已开启词库管理，画廊上方可按协议筛选，右侧预览「丹青·飞天琵琶」">
 
-<p align="center"><sub>主题库　·　Nord 浅色与深色　·　飞天琵琶</sub></p>
+<p align="center"><sub>主题库　·　Nord 浅色与深色　·　丹青·飞天琵琶</sub></p>
 
 ## 挑选与试打
 
-按作者、系列或分组浏览，组合「浅色」「动态」等标签筛选主题。双击放大，用左右键逐款翻看，切换横竖排和明暗配色，细看字距与选中效果。
+按作者、系列或分组浏览主题。想找浅色的动态主题，在顶部同时勾选「浅色」和「动态」即可。还可以按协议筛选，点击卡片上的协议图标，在右侧查看作者的说明。
+
+双击主题放大预览，用左右键逐款翻看，切换横竖排和明暗配色，细看字距与选中效果。
 
 <img src="docs/stage.png" alt="大图浏览中的「RoséPine·浮光」，深色横排候选窗显示八个候选">
 
@@ -34,7 +36,9 @@
 
 给常用主题加星标，在分组内拖动卡片排序。支持批量安装、备份和卸载，安装时可直接拖入多个 `.wtheme` 文件。
 
-WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，可查看清风主题市场的版本说明，勾选多款一起更新。覆盖前自动备份。
+WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，可查看清风主题市场的版本说明，勾选多款一起更新。覆盖前自动备份原版。
+
+自己安装的主题，即使版号没变，也可以从详情栏[重装](docs/guide.md#安装备份与卸载)。制作模式下，如果主题关联了可编辑的工程，WTM 会用已保存的配置和素材重装，省去手动打包和导入。
 
 ## 用短语换主题
 
@@ -50,14 +54,24 @@ WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，�
 
 ## 制作模式
 
-在主题详情中对照工程版与已安装版本，在图片库翻看原稿、工程素材和历次预览。
+在「设置 → 常规」选择制作模式，[配置工作区](docs/guide.md#配置工作区)后，可在详情中对照工程版与已安装版本，在[图片库](docs/guide.md#图片库)翻看原稿、工程素材和历次预览。
 
-[编辑 `theme.toml`](docs/guide.md#查看和编辑-toml) 时，原文、字体、描述和标签共用一份草稿。保存前检查语法并备份原文件，修改只写入本地工程。
+**标记作品阶段**　在「设置 → 工作区 → 作品阶段」按版本号自定义规则。例如，把 `0.1.*` 标成「试作」，把 `>=1.0.0` 标成「定稿」。各阶段可单独配色，也可以在主题库里筛选。
+
+**编辑主题**　在「作品介绍」里修改描述、标签和协议，或直接[编辑 `theme.toml`](docs/guide.md#查看和编辑-toml)。文案、字体和原文共用一份草稿，保存前会检查语法并备份原文件。
+
+**同步成品包**　默认只保存本地工程。在「作品介绍」勾选「同步到同版成品包」后，WTM 会先备份原包，再将描述、标签和协议写入对应的 `.wtheme`，保留包内原有的图片、字体和其他配置。
+
+## 词库管理
+
+在「设置 → 常规」开启[词库管理](docs/guide.md#词库管理)并保存，左侧就会出现同名入口。输入词语或编码，可以查到哪些分库收录了这个词、用的是什么编码。还可以给同一个词补充多个编码，或对比两个分库，找出重复收录和编码不同的词条。
+
+此功能默认关闭，需要清风 **0.137.0-beta.2 或更高版本**。词库工作区随 WTM 提供，无需另装 [WDM 独立版](https://github.com/luaotix/WindInput-Dictionary-Manager)。
 
 ## 开始使用
 
-适用于 Windows x64。先安装并启动[清风输入法](https://github.com/huanfeng/WindInput)，将 WTM 压缩包完整解压，双击「清风输入法主题管理器.exe」。
+先安装并启动[清风输入法](https://github.com/huanfeng/WindInput)，从 [GitHub Releases](https://github.com/luaotix/WindInput-Theme-Manager/releases/latest) 下载文件名以 `-windows-x64.zip` 结尾的压缩包。完整解压后，双击「清风输入法主题管理器.exe」。
 
 <p align="center">
-  <a href="docs/guide.md#配置工作区">配置工作区</a>　·　<a href="docs/guide.md#个人数据与版本更新">备份与迁移</a>　·　<a href="docs/guide.md#构建和开发">构建与开发</a>　·　<a href="NOTICE.md">LGPL-3.0-only</a>
+  <a href="docs/guide.md#快速上手">快速上手</a>　·　<a href="docs/guide.md#个人数据与版本更新">备份与迁移</a>　·　<a href="docs/guide.md#构建和开发">构建与开发</a>　·　<a href="NOTICE.md">LGPL-3.0-only</a>
 </p>

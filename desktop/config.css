@@ -17,7 +17,7 @@
 #configPane svg{width:var(--icon-small);height:var(--icon-small);flex:none}
 #cfgWrap[aria-pressed=true],#configPane #cfgCase[aria-pressed=true]{color:var(--accent);background:var(--pale)}
 .cfgFind{gap:2px;padding-top:0}
-.cfgFind label,.cfgFind select,#cfgForm :is(input,textarea){
+.cfgFind label,.cfgFind select,#cfgForm input{
   background:var(--control);border:1px solid var(--line);border-radius:var(--radius-control);font-size:var(--type-control);
   padding:5px 8px;color:var(--ink);min-width:0;min-height:2.25em;outline:none
 }
@@ -25,7 +25,7 @@
 .cfgFind input{flex:1;min-width:0;width:100%;padding:0;font-size:inherit}
 #cfgSections{flex:0 1 7em;width:7em;margin-right:4px;padding-left:6px;padding-right:4px;text-overflow:ellipsis}
 #cfgHits{font-size:var(--type-meta);font-variant-numeric:tabular-nums;white-space:nowrap}
-.cfgFind label:focus-within,.cfgFind select:focus,#cfgForm :is(input,textarea):focus{border-color:var(--focus)}
+.cfgFind label:focus-within,.cfgFind select:focus,#cfgForm input:focus{border-color:var(--focus)}
 #cfgWorkspace{flex-direction:row;background:var(--card);border-top:1px solid var(--divider)}
 #cfgCode{flex:1;position:relative;min-width:0;overflow:hidden}
 #cfgCode:focus-within{outline:1px solid var(--edge-accent);outline-offset:-1px}
@@ -77,11 +77,9 @@
 #cfgForm>*{max-width:54rem;margin-inline:auto}
 #cfgForm label{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--text)}
 #cfgForm input{width:100%}
-#cfgForm textarea{resize:vertical;min-height:7em}
 #cfgForm :disabled:not(button){opacity:.65}
 #cfgForm small,#cfgForm p{color:var(--muted);font-size:var(--type-meta);line-height:1.65}
 #cfgForm small{display:block;margin-top:6px}
-.cfgIntro label+label{margin-top:16px}
 .cfgCommon,.cfgCommon>div>div{display:flex;gap:9px}
 .cfgCommon>label{flex:0 0 5em}
 .cfgCommon>div{flex:1;min-width:0}

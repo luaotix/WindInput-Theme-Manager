@@ -29,6 +29,9 @@ aside{position:relative;container-type:inline-size}
 }
 @media(forced-colors:active){.workspaceMark .windTail{fill:currentColor}}
 #split{position:absolute;right:-8px;top:0;height:100%;width:9px;z-index:4}
+#dictionaryPage{flex:1;min-width:0;display:grid;place-items:center;color:var(--muted);border-left:1px solid var(--line)}
+body.dictionaryOpen #split{right:0;width:6px}
+body.dictionaryOpen .navItem.selected:not(#openDictionary):not(:hover){color:var(--text);background:none;font-weight:var(--weight-body)}
 aside .connection{padding:0 10px 0 17px;gap:6px;height:38px;flex:none}
 .connection i{flex:none}
 .connection #status{flex:1;font-size:0.786rem;white-space:nowrap}
@@ -98,26 +101,34 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 #themeChoices svg{display:block;width:100%;height:auto;background:var(--paper);background-image:var(--window-fill)}
 #themeChoices span{display:flex;gap:.7em;align-items:center;padding:.6em 1em;border-top:1px solid var(--line)}
 #themeChoices input{margin:0;accent-color:var(--accent);width:1.12em;height:1.12em}
-#keyPrefs .prefLabel{align-items:center;flex-direction:row}
-#keyPrefs h3{margin:0}
-#keyReset{color:var(--accent);padding:.4em .65em;font-size:.92rem}
-#keyHint{margin:6px 0 1.25rem;font-size:.95rem}
-#keyHint.conflict{position:sticky;top:0;z-index:1;background:var(--panel);color:var(--error);padding:.5em .75em;border-radius:var(--radius-small)}
-#keyList+p{margin-top:1rem}
-#keyList{border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--panel)}
-.keyRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:.4rem 1rem;font-weight:var(--weight-emphasis)}
-.keyRow+.keyRow{border-top:1px solid var(--line)}
-.keyActions{display:flex;align-items:center;gap:6px;margin-left:auto;max-width:100%}
-.keyActions [data-action]{padding:.45em .6em;min-width:min(9rem,100% - 36px);justify-content:flex-end;flex-wrap:wrap;min-height:2.7rem;color:var(--muted);gap:5px}
-.keyActions .icon:enabled{color:var(--accent)}
-.keyRow kbd{display:inline-block;font:500 .95rem/1.5 "Segoe UI",sans-serif;min-width:2em;padding:.15em .65em;color:var(--ink);border:1px solid var(--line);border-bottom-width:2px;border-radius:var(--radius-small);background:var(--panel)}
-.keyRow button.listening{outline:1px solid var(--accent);background:var(--pale);color:var(--accent);justify-content:center;font-size:.93rem}
+#keyPrefs{max-width:54rem;margin-inline:auto}
+#keyPrefs .prefLabel{align-items:center;flex-direction:row;flex-wrap:wrap}
+#keyPrefs h3{margin:0;font-size:1.12rem}
+#keyReset{color:var(--accent);padding:.4em .5em;font-size:var(--type-control)}
+#keyReset svg,.keyActions svg{width:1.1em;height:1.1em}
+#keyHint{margin:.25rem 0 1.45rem;font-size:var(--type-control)}
+#keyHint.conflict{position:sticky;top:0;z-index:1;width:fit-content;color:var(--error);background:var(--error-soft);box-shadow:0 0 0 5px var(--error-soft);border-radius:var(--radius-small)}
+#keyList+p{margin:1.3rem 0 0}
+#keyList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:clamp(1rem,3vh,1.8rem) 2rem}
+.keyGroup{min-width:0}
+.keyGroup h4{display:flex;align-items:center;gap:.55rem;margin:0 0 .35rem;color:var(--accent);font-size:var(--type-control)}
+.keyGroup h4:after{content:"";height:1px;flex:1;background:var(--divider);margin-left:.25rem}
+.keyGroup h4 svg{width:1.25em;height:1.25em}
+.keyRow{display:flex;align-items:center;flex-wrap:wrap;gap:0 .4rem;min-height:clamp(2.75rem,5vh,3.1rem);padding:.15rem 0 .15rem .25rem;font-size:var(--type-control);font-weight:var(--weight-control);border-radius:var(--radius-control)}
+.keyRow:is(:hover,:focus-within){background:var(--hover)}
+.keyActions{display:flex;align-items:center;gap:3px;margin-left:auto;max-width:100%}
+.keyActions [data-action]{padding:.3em .4em;min-width:min(6.5rem,100% - 31px);justify-content:flex-end;flex-wrap:wrap;min-height:2.35rem;color:var(--muted);gap:4px;font-size:inherit}
+.keyActions .icon{flex:none;width:28px;height:28px;color:var(--accent)}
+.keyActions .icon:disabled{visibility:hidden}
+.keyRow kbd{display:inline-block;font:var(--weight-control) .9rem/1.45 "Segoe UI",sans-serif;min-width:1.85em;padding:.1em .48em;color:var(--ink);border:1px solid var(--control-line);border-bottom-width:2px;border-radius:var(--radius-control);background:var(--field)}
+.keyActions [data-action]:hover kbd{border-color:var(--accent);color:var(--accent)}
+.keyConflict kbd{border-color:var(--error);color:var(--error);background:var(--error-soft)}
+.keyActions button.listening{outline:1px solid var(--accent);background:var(--pale);color:var(--accent);justify-content:center}
 @container (max-width:540px){
   .settingsTabs{gap:9px}
   .prefHeading{flex-wrap:wrap}
   .prefHeading h2{padding-block:.6rem}
   .settingsTabs button{padding-block:.8rem}
-  .keyRow{padding:10px}
 }
 #prefScroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:clamp(20px,3.5vh,36px) var(--pad)}
 .modeChoice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -186,11 +197,32 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 .pathRow{flex:1;max-width:68%;min-width:0}
 .options input[type=text],.fontLine input{background:var(--field);border:1px solid var(--control-line);border-radius:var(--radius-control);padding:7px 10px;flex:1;min-width:0;font-size:var(--type-control);user-select:text}
 .options input:focus{border-color:var(--accent)}
+.options input[type=text].pathDrop{border-color:var(--accent);background:var(--selected)}
 .options .pathRow button{font-size:.9rem;min-height:max(35px,2.4em);padding-inline:11px}
 .options :is(#resetMainNav,#resetManager,#fontReset,#detectDirs){color:var(--accent);padding:6px 8px;font-size:var(--type-control)}
 .options :is(#resetMainNav,#resetManager) svg{width:16px;height:16px}
 .options #resetManager{padding-inline:5px}
 .options #resetMainNav{justify-content:flex-end}
+#stagePrefs{container-type:inline-size}
+#stagePrefs small{line-height:1.55}
+#stagePrefs #stageError{color:var(--warn)}
+#stageError:empty{display:none}
+.stageRule{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 6.6rem 6.1rem auto;gap:.5rem;align-items:center;margin-top:.45rem}
+.stageRule :is(input,select){min-width:0;width:100%;padding:6px 9px;font-size:var(--type-control)}
+.stageRule .stageInk{padding-left:1.65rem;background-image:radial-gradient(circle at .86rem 50%,currentColor .32rem,transparent .36rem)}
+.stageInk.final{color:var(--accent)}
+.stageInk.draft{color:var(--warn)}
+.stageInk option[value=auto]{color:var(--text)}
+.stageRule>div{display:flex}
+.stageRule .icon{height:2rem;width:2rem}
+.stageHead{color:var(--muted);font-size:var(--type-meta);margin-top:.85rem}
+.stageHead:after{content:"";width:6rem}
+@container (max-width:36rem){
+  .stageRule{grid-template-columns:repeat(2,minmax(0,1fr)) 6rem;gap:.35rem;padding-top:.5rem;border-top:1px solid var(--line)}
+  .stageRule .stagePattern{grid-column:2/-1}
+  .stageRule>div{justify-content:flex-end}
+  .stageHead{display:none}
+}
 #folderPrefs{min-width:0}
 #folderPrefs :is([data-add-dir],.removeDir,summary){color:var(--accent);font-size:.92rem;cursor:pointer;padding:6px 3px}
 #folderPrefs details{border-top:1px solid var(--line);padding-block:.55rem}
@@ -209,8 +241,8 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 .workspaceRow input[type=checkbox]{accent-color:var(--accent)}
 #folderPrefs .subPath{justify-content:space-between;margin:.7rem 0}
 .subPath input{max-width:66%}
-.options .actions{border-top:1px solid var(--line);margin-top:0;padding:14px var(--pad);flex:none}
-.options .actions button{min-width:6em}
+.options>.actions{border-top:1px solid var(--line);margin-top:0;padding:14px var(--pad);flex:none}
+.options>.actions button{min-width:6em}
 #storagePrefs{max-width:840px;margin-inline:auto}
 #storagePrefs h3{margin:0}
 #storageTotal,#activityUsage,#cacheUsage{font-size:var(--type-control);font-weight:var(--weight-body);color:var(--muted);margin-left:.65rem;font-variant-numeric:tabular-nums}
@@ -372,12 +404,12 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
   .settingName small{display:none}
   @container (min-width:35em){
     .commonPrefs{display:grid;grid-template-columns:1fr 1fr;column-gap:1.2rem}
-    .commonPrefs>:is(h3,:has(#searchLimit),:has(#resetMainNav)){grid-column:1/-1}
+    .commonPrefs>:is(h3,:has(#searchLimit),:has(#resetMainNav),:has(#dictionaryEnabled)){grid-column:1/-1}
     .commonPrefs:has(#resetMainNav):has(#launchEditor[hidden]) #launchSetting{grid-column:1;gap:6px}
     .commonPrefs:has(#launchEditor[hidden]) .settingRow:has(#resetMainNav){grid-row:2;grid-column:2;border-top:0}
     #launchSetting:has(#launchEditor[hidden]) #launchCompact{display:block}
     #launchSetting:has(#launchEditor[hidden]) #launchHint{display:none}
-    .commonPrefs :is(#defaultCount,#planNotices){width:6.5rem}
+    .commonPrefs :is(#defaultCount,#planNotices,#dictionaryEnabled){width:6.5rem}
     .commonPrefs .noticeSetting small{display:none}
   }
   .options h3{margin-bottom:.5rem}
@@ -457,7 +489,8 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 #stageDesc{margin:0 auto;max-width:74ch;line-height:1.75;overflow-wrap:anywhere;color:var(--subArt)}
 #stageTags{justify-content:center;gap:7px}
 #stageDesc:not(:empty)+#stageTags:not(:empty){margin-top:10px}
-#stageTags span{color:var(--subArt);background:var(--well);border-radius:var(--radius-small);padding:3px 11px;font-size:.84rem}
+#stageTags .themeTag{color:var(--subArt);background:var(--well);padding:3px 11px;font-size:.84rem}
+#stageTags .themeTag:is(:hover,[aria-pressed=true]){color:var(--activeArt)}
 .stageControls{flex:none;align-self:center;padding:6px;border-radius:var(--radius-overlay);margin-top:clamp(14px,2.7vh,30px);gap:7px}
 .stageSwitch{gap:2px}
 .stageControls{max-width:100%;flex-wrap:wrap;justify-content:center}
@@ -490,4 +523,4 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
   .stageIndex{padding-right:2px}
 }
 #stageLike.liked svg{fill:#e9b049;stroke:#cc9034}
-@media(max-height:680px){.settingsTabs button{padding-block:.8rem}.options .actions{padding-block:9px}.modeChoice button{padding:9px 11px}}
+@media(max-height:680px){.settingsTabs button{padding-block:.8rem}.options>.actions{padding-block:9px}.modeChoice button{padding:9px 11px}}

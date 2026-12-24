@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Wtm.Core;
 
@@ -110,6 +112,26 @@ public static class Recycle
     public static void SendToRecycleBin(string path)
     {
         var full = Path.GetFullPath(path);
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        {
+            RecycleOnSta(full);
+            return;
+        }
+
+        ExceptionDispatchInfo? failure = null;
+        var worker = new Thread(() =>
+        {
+            try { RecycleOnSta(full); }
+            catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+        });
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        worker.Join();
+        failure?.Throw();
+    }
+
+    private static void RecycleOnSta(string full)
+    {
         var hrInit = CoInitializeEx(IntPtr.Zero, 2 /* COINIT_APARTMENTTHREADED */);
         if (hrInit < 0) Marshal.ThrowExceptionForHR(hrInit);
         IFileOperation? op = null;

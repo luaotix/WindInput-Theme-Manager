@@ -22,7 +22,6 @@ public class WindClient
     public const string PipePath = @"\\.\pipe\wind_input_ctrl";
 
     private static readonly Regex ListRowRegex = new(@"^\s*(\*?)\s*(.+?)\s+(内置|用户)(?:\s+(.+?))?\s*$", RegexOptions.Compiled);
-    private static readonly Regex VersionRegex = new(@"^\d+\.\d+(?:\.\d+)?$", RegexOptions.Compiled);
     private static readonly Regex HexColorRegex = new(@"^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
     private static readonly Regex TagSplitRegex = new(@"[,，、]", RegexOptions.Compiled);
 
@@ -109,16 +108,6 @@ public class WindClient
         return place;
     }
 
-    public static string StageOf(bool mine, string version, bool builtin = false)
-    {
-        if (builtin) return "builtin";
-        if (!mine) return "other";
-        if (!VersionRegex.IsMatch(version)) return "unknown";
-        if (version == "1.0.0") return "first";
-        if (int.Parse(version.Split('.')[0]) >= 1) return "release";
-        return version.StartsWith("0.99.", StringComparison.Ordinal) ? "candidate" : "draft";
-    }
-
     public static (string Series, string Title) ThemeName(string label, string author)
     {
         var parts = label.Split('·').Select(p => p.Trim()).ToArray();
@@ -149,10 +138,25 @@ public class WindClient
                 try
                 {
                     if (!PathUtil.IsDirectPath(tomlPath)) continue;
-                    var config = TomlMini.Parse(PathUtil.ReadUtf8Lenient(tomlPath));
+                    var raw = File.ReadAllBytes(tomlPath);
+                    string text;
+                    bool readable = true;
+                    try { text = PathUtil.DecodeUtf8Strict(raw); }
+                    catch (DecoderFallbackException)
+                    {
+                        // Tomlyn 拒绝 U+FFFD。仅供索引识别未损坏的名称，不将代替字符写回工程。
+                        readable = false;
+                        text = Encoding.UTF8.GetString(raw).Replace('\uFFFD', '\uFFFC');
+                    }
+                    var config = TomlMini.Parse(text);
                     var meta = TomlMini.GetTable(config, "meta");
                     var key = TomlMini.GetString(meta, "name");
-                    if (string.IsNullOrWhiteSpace(key)) continue;
+                    if (string.IsNullOrWhiteSpace(key) || (!readable && key!.Contains('\uFFFC'))) continue;
+                    string Field(string name)
+                    {
+                        var value = TomlMini.GetString(meta, name) ?? "";
+                        return !readable && value.Contains('\uFFFC') ? "" : value;
+                    }
                     projects[key!] = new Dictionary<string, object?>(StringComparer.Ordinal)
                     {
                         ["path"] = layout.Relative(folder),
@@ -160,9 +164,10 @@ public class WindClient
                         ["tomlCreated"] = CreatedMs(tomlPath),
                         ["tomlModified"] = PathUtil.MtimeMs(tomlPath),
                         ["shelved"] = role == "archive",
-                        ["version"] = meta != null && meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "",
-                        ["description"] = TomlMini.GetString(meta, "description") ?? "",
-                        ["tags"] = TomlMini.GetString(meta, "tags") ?? ""
+                        ["version"] = readable && meta != null && meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : Field("version"),
+                        ["description"] = Field("description"),
+                        ["terms"] = readable ? ProjectMeta.Terms(meta!) : null,
+                        ["tags"] = Field("tags")
                     };
                     skipPrefixes.Add(folder);
                 }
@@ -229,7 +234,8 @@ public class WindClient
         }
         catch { }
 
-        var meta = TomlMini.GetTable(config, "meta") ?? metadata ?? new Dictionary<string, object?>(StringComparer.Ordinal);
+        var sourceMeta = TomlMini.GetTable(config, "meta") ?? metadata;
+        var meta = sourceMeta ?? new Dictionary<string, object?>(StringComparer.Ordinal);
         var author = (row.TryGetValue("author", out var ra) ? ra?.ToString() : null)
                      ?? (meta.TryGetValue("author", out var ma) ? ma?.ToString() : null)
                      ?? "";
@@ -272,10 +278,11 @@ public class WindClient
             ["mine"] = false,
             ["author"] = author,
             ["version"] = version,
-            ["stage"] = StageOf(false, version, builtin),
+            ["stage"] = builtin ? "builtin" : "other",
             ["bytes"] = sizeBytes,
             ["builtin"] = builtin,
             ["description"] = description,
+            ["terms"] = sourceMeta != null ? ProjectMeta.Terms(sourceMeta) : null,
             ["tags"] = tagsList,
             ["bg"] = color,
             ["updated"] = modifiedMs,

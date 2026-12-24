@@ -17,9 +17,13 @@ and the incorporated [GNU GPL version 3](LICENSES/GPL-3.0.txt) for details.
 
 本授权适用于 WTM 自有的桌面程序、界面、后台、构建与打包脚本、测试和随附的自有图标及文档，包含原始 [v0.5.0 标签](https://github.com/luaotix/WindInput-Theme-Manager/tree/v0.5.0) 和此前分发的 0.5.0 中的相应内容。仅适用 LGPL 第 3 版。所附 GPL 第 3 版是 LGPL 第 3 版引用的基础条款。
 
-完整对应源码可免费下载，包括 [0.7.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.7.0/WTM-0.7.0-source.zip)、[0.6.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.6.0/WTM-0.6.0-source.zip) 和 [0.5.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.5.0/WTM-0.5.0-source.zip)。重新打包或分发时，请保留许可文本和相关声明，并按许可证要求向接收者提供对应源码。
+本版的[完整源码包](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.10.0/WTM-0.10.0-source.zip) 包含 WTM 0.10.0 和 WDM 0.1.3 词库组件的对应源码。解压后保留 `theme-manager/` 与 `dictionary-manager/` 两个同级目录，按 `theme-manager/docs/guide.md` 的「构建和开发」说明编译。重新打包或分发时，请保留许可文本和相关声明，并按许可证要求向接收者提供对应源码。
+
+历史版本源码包包括 [0.9.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.9.0/WTM-0.9.0-source.zip)、[0.8.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.8.0/WTM-0.8.0-source.zip)、[0.7.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.7.0/WTM-0.7.0-source.zip)、[0.6.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.6.0/WTM-0.6.0-source.zip) 和 [0.5.0](https://github.com/luaotix/WindInput-Theme-Manager/releases/download/v0.5.0/WTM-0.5.0-source.zip)。
 
 ## 第三方组件
+
+**[清风输入法词库管理器 WDM](https://github.com/luaotix/WindInput-Dictionary-Manager)**（Copyright © 2026 WindInput Dictionary Manager contributors）提供词库管理工作区 `Wdm.Workspace.dll` 和核心库 `Wdm.Core.dll`，二者及其在 WTM 中的使用适用 LGPL-3.0-only。组件和许可原文位于发行包的 `modules/WDM/` 目录，见其中的 `LICENSE` 和 `GPL-3.0.txt`。WDM 沿用的 WTM 界面与窗口代码由 WindInput Theme Manager contributors 享有版权。WDM 与 WTM 共享 WebView2、Tomlyn 和 .NET 支持库。
 
 C# 版 Windows 发行包随附下列第三方组件。各组件沿用各自的许可，原文与声明保存在 [LICENSES](LICENSES/) 目录。
 

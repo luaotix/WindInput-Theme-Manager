@@ -255,7 +255,7 @@ public static class Works
         List<Dictionary<string, object?>> items,
         WindClient wind,
         string author,
-        Workspace layout)
+        Workspace layout, StageRules? stages = null)
     {
         var projects = Discover(layout);
         var result = new List<Dictionary<string, object?>>();
@@ -285,13 +285,11 @@ public static class Works
             var pr = kv.Value;
             var folder = layout.Resolve(pr["path"]!.ToString()!);
             var meta = pr.TryGetValue("meta", out var mo) ? mo as Dictionary<string, object?> : null;
-            meta ??= new(StringComparer.Ordinal);
             var row = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["name"] = key,
                 ["version"] = pr["version"],
-                ["builtin"] = false,
-                ["author"] = meta.TryGetValue("author", out var au) ? au?.ToString() ?? "" : ""
+                ["builtin"] = false
             };
             var work = WindClient.Describe(row, Path.GetDirectoryName(folder) ?? folder, wind.Pinyin, wind.EngineStamp, folder, meta);
             if (pr.TryGetValue("shelved", out var sh) && sh is true
@@ -305,7 +303,7 @@ public static class Works
             result.Add(work);
         }
 
-        Identify(result, author);
+        Identify(result, author, stages);
         return result;
     }
 
@@ -320,14 +318,15 @@ public static class Works
         return string.Equals(actual, wanted, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static void Identify(List<Dictionary<string, object?>> items, string author)
+    public static void Identify(List<Dictionary<string, object?>> items, string author, StageRules? stages = null)
     {
         foreach (var work in items)
         {
             bool builtin = Json.GetBool(work, "builtin") == true;
             bool mine = IsMine(work, author);
             work["mine"] = mine;
-            work["stage"] = WindClient.StageOf(mine, work.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "", builtin);
+            work["stage"] = builtin ? "builtin" : !mine ? "other"
+                : stages?.Match(Json.GetString(work, "version") ?? "") ?? "mine";
         }
     }
 

@@ -1,60 +1,38 @@
-# 默认忽略个人资料、本地工具、测试和构建产物。
-# 仅允许指定目录中的公开源码、资源与文档。
-*
-!/LICENSE
-!/NOTICE.md
-!/README.md
-!/build.ps1
-!/LICENSES/
-!/LICENSES/GPL-3.0.txt
-!/LICENSES/*-LICENSE.txt
-!/LICENSES/*-NOTICE.txt
-!/LICENSES/Microsoft-MIT.txt
-!/LICENSES/Microsoft-*THIRD-PARTY-NOTICES.TXT
-
-!/src/
-!/src/Wtm.Core.csproj
-!/src/Core/
-!/src/Core/*.cs
-!/src/Sqlite/
-!/src/Sqlite/*.cs
-!/src/Desktop/
-!/src/Desktop/Wtm.Desktop.csproj
-!/src/Desktop/*.cs
+# 本机资料、工具与输出
+/local/
+/Profile/
+/checks/
+/dist/
+/previews/
+/sdk/
+/tools/
+/tests/
 /src/Desktop/UiTestHost.cs
+AGENTS.md
+Directory.Build.targets
 
-!/desktop/
-!/desktop/*.js
-!/desktop/*.css
-!/desktop/index.html
-!/desktop/palettes.json
-!/desktop/brand.png
-!/desktop/app.ico
+# 构建和编辑器
+bin/
+obj/
+.vs/
+.vscode/
+*.dll
+*.exe
+*.pdb
+*.user
+*.log
 
-!/packaging/
-!/packaging/pack.ps1
-!/packaging/使用说明.txt
-!/packaging/agent-guide.md
-
-!/docs/
-!/docs/guide.md
-!/docs/路线规划.md
-!/docs/gallery.png
-!/docs/stage.png
-!/docs/wordmark.svg
-!/docs/releases/
-!/docs/releases/[0-9]*.[0-9]*.[0-9]*.md
-
-# 源码目录中的本地副本、草稿与自动生成文件
-.*
-!/.gitignore
-!/.gitattributes
+# 私有配置、数据库和临时副本
+.env*
 *.local.*
 *.private.*
 *.draft.*
-*.bak.*
+*.bak*
 *.backup.*
-*.tmp.*
-*.g.cs
-*.g.i.cs
-*.generated.cs
+*.tmp*
+*.db*
+*.sqlite*
+*.zip
+*.wtheme
+*.pfx
+*.key

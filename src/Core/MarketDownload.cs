@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -96,9 +95,9 @@ internal sealed class MarketDownload
         if (locked.Length!=size || !PathUtil.ToHex(PathUtil.Sha256Stream(locked)).Equals(sha,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("下载文件不完整或 SHA-256 校验失败，未安装。");
         if (single) ThemeActions.BuildProject(temp,package);
-        using var zip = ZipFile.OpenRead(package);
-        if (zip.Entries.Count>200 || zip.Entries.Sum(x=>x.Length)>64L*MiB)
-            throw new InvalidDataException("主题包超出清风支持的大小或文件数量。");
+        // Hold the verified file open through installation, including locally wrapped TOML.
+        using var generated = single ? File.OpenRead(package) : null;
+        ThemeActions.VerifyZipIntegrity(generated ?? locked, 200, 64L*MiB);
         if (ThemeActions.PackageMeta(package) != (entry.Name,entry.Version))
             throw new InvalidDataException("主题包内的名称或版本与市场不符，未安装。");
         return install(package);

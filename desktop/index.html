@@ -19,6 +19,9 @@
   </div>
   <div id="split" role="separator" aria-label="侧栏宽度" title="拖动调整宽度，双击恢复自动宽度，按回车切换图标栏" aria-orientation="vertical" tabindex="0"></div>
 </aside>
+<section id="dictionaryPage" aria-label="词库管理" role="main" hidden>
+  <span role="status">正在加载词库……</span>
+</section>
 <section id="phrasePage" aria-label="主题短语" hidden></section>
 <section class="options" id="settingsPane" role="main" aria-label="设置" hidden></section>
 <template id="aboutLandscape">
@@ -93,7 +96,7 @@
       <button class="icon" data-travel="-1" title="后退（Alt+←）" aria-label="后退" data-icon="left" disabled></button>
       <button class="icon" data-travel="1" title="前进（Alt+→）" aria-label="前进" data-icon="right" disabled></button>
     </div>
-    <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签或描述" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
+    <label class="search"><span data-icon="search"></span><input id="query" autocomplete="off" placeholder="搜索名称、拼音、标签、描述或协议" maxlength="100" aria-label="搜索主题"><kbd id="searchKey" hidden></kbd><button id="clear" title="清空搜索" hidden data-icon="close"></button></label>
     <button id="refresh" class="secondary" title="重新读取主题列表并重绘当前主题" aria-label="刷新"><span data-icon="refresh"></span><b>刷新</b></button>
     <div class="topActions" role="group" aria-label="主题工具">
       <button id="editor" title="在浏览器中打开清风官方编辑器"><span data-icon="work"></span>官方编辑器</button>
@@ -120,13 +123,8 @@
     <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
     <div class="space"></div>
     <button class="icon" id="random" title="从筛选结果中随机查看一款" data-icon="shuffle"></button>
-    <select id="stage" aria-label="定稿状态" title="按个人作品安装版号筛选">
-      <option value="all">全部状态</option>
-      <option value="release">已定稿</option>
-      <option value="first">仅 1.0.0</option>
-      <option value="draft">未定稿</option>
-      <option value="other">内置与其他</option>
-    </select>
+    <select id="stage" aria-label="作品阶段" title="按个人作品版本筛选" hidden><option value="all">全部状态</option></select>
+    <select id="licenseFilter" aria-label="按主题协议筛选"><option value="all">全部协议</option></select>
     <select id="sort" aria-label="主题排序">
       <option value="custom" hidden disabled>自定义</option>
       <option value="updated" selected>最近更新</option>
@@ -205,7 +203,7 @@
       <div hidden id="examples" aria-label="三种编码显示方式">
         <figure><figcaption>候选上方</figcaption><div class="detail preview"><img alt="编码在候选上方"></div></figure>
         <figure><figcaption>候选同行</figcaption><div class="detail preview"><img alt="编码与候选同行"></div></figure>
-        <figure><figcaption>应用内<span title="编码在当前应用的输入位置显示，候选窗内不显示编码。">shi 显示在输入框中</span></figcaption><div class="detail preview"><img alt="应用内编码时的候选窗"></div></figure>
+        <figure><figcaption title="编码在当前应用的输入位置显示，候选窗内不显示编码。">应用内<span>shi 显示在输入框中</span></figcaption><div class="detail preview"><img alt="应用内编码时的候选窗"></div></figure>
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
       <details id="auxWindows" hidden>
@@ -216,14 +214,31 @@
       </div>
       <section id="copySection">
         <div id="copyHeading" class="sectionHead"><strong>作品介绍</strong>
-          <button id="metaEdit" title="编辑工程的描述和标签">编辑</button>
+          <button id="metaEdit" title="编辑工程的描述、标签和协议">编辑</button>
         </div>
-        <div id="metaRead"><div class="tags" id="paneTags"></div><p id="description"></p></div>
+        <div id="metaRead"><div class="tags" id="paneTags"></div><p id="description"></p>
+          <div id="licenseRead">
+            <div class="licenseHead"><span>协议</span><strong id="licenseName"></strong>
+              <button id="licenseLink" class="icon" data-icon="external" aria-label="打开协议链接" hidden></button>
+              <button id="licenseEdit" class="icon" data-icon="edit" title="编辑主题协议" aria-label="编辑主题协议" hidden></button>
+            </div>
+            <div id="licenseNote"></div>
+            <div id="licenseDifference" hidden></div>
+          </div>
+        </div>
         <div id="metaEditor" hidden>
-          <label>描述<textarea id="metaDescription" rows="4" placeholder="填写主题描述"></textarea></label>
+          <label>描述 <small id="descriptionCount" aria-live="polite"></small><textarea id="metaDescription" rows="2" placeholder="填写主题描述" aria-describedby="descriptionCount"></textarea></label>
           <label>标签 <small id="tagCount"></small><input id="metaTags" placeholder="用逗号分隔，最多 5 个"></label>
+          <label>主题协议<select id="metaLicense"></select></label>
+          <label hidden>协议标识<input id="licenseId" placeholder="填写自定义协议名称或标识"></label>
+          <label hidden>协议说明<textarea id="licenseText" rows="3" placeholder="可选，填写具体说明"></textarea></label>
+          <label hidden>协议链接<input id="licenseUrl" type="url" placeholder="可选，https://…"></label>
+          <div id="metaPackage" hidden>
+            <label><input id="metaSync" type="checkbox" aria-describedby="metaPackageHint">同步到同版成品包</label>
+            <small id="metaPackageHint" hidden></small>
+          </div>
           <div id="metaWarning" role="alert" hidden></div>
-          <div class="metaActions"><small>仅修改工程</small><div class="space"></div><button id="metaCancel">取消</button><button class="primary" id="metaSave">保存</button></div>
+          <div class="metaActions"><small id="metaScope">仅修改工程</small><div class="space"></div><button id="metaCancel">取消</button><button class="primary" id="metaSave">保存</button></div>
         </div>
         <button id="readIntro" class="recordEntry" hidden><span data-icon="book"></span>阅读作品说明<span data-icon="right"></span></button>
       </section>
@@ -268,7 +283,7 @@
       <section id="configPane" aria-label="主题配置" hidden>
         <div class="cfgBar">
           <div class="tabs" id="cfgTabs" role="group" aria-label="编辑方式">
-            <button data-cfg-tab="source">原文</button><button data-cfg-tab="fonts">字体</button><button data-cfg-tab="intro">描述与标签</button>
+            <button data-cfg-tab="source">原文</button><button data-cfg-tab="fonts">字体</button>
           </div>
           <span id="cfgMode"></span>
           <button class="icon" id="cfgWrap" title="自动换行" aria-label="自动换行" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h18M3 11h14a4 4 0 1 1 0 8h-6m3-3-3 3 3 3M3 17h4"/></svg></button>

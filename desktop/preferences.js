@@ -33,6 +33,7 @@ function paintColumns(){
   const right=Math.min(paneWidth||automatic,paneLimit(width));
   pane.style.setProperty('--pane-width',right+'px');
   rangeValue(paneSplit,right,minPane,paneLimit(width));
+  if(dictionaryActive)bridge.postMessage({op:'dictionaryLayout',args:dictionaryBounds()});
 }
 function saveSide(){
   send('sidebar',sidebar).catch(e=>{
@@ -92,7 +93,7 @@ window.addEventListener('resize',()=>{if(sidebar)paintColumns();});
 const shortcutLabels={
   search:'搜索主题',refresh:'刷新主题库',useTheme:'使用主题',favorite:'收藏或取消收藏',
   group:'管理主题所属分组',preview:'放大预览',random:'随机查看一款',room:'打开试打室',allPhotos:'打开图片库',
-  togglePane:'展开或收起详情栏',toggleTags:'展开或收起标签栏',rename:'重命名当前分组',settings:'打开或关闭设置'
+  togglePane:'展开或收起详情栏',toggleTags:'展开或收起标签栏',clearTags:'清除标签筛选',rename:'重命名当前分组',settings:'打开或关闭设置'
 };
 function shortcutCombo(e){
   if(e.metaKey||e.getModifierState?.('AltGraph'))return '';
@@ -135,7 +136,9 @@ function runShortcut(e){
     }
     case 'random':
     case 'togglePane':
+    case 'clearTags':
     case 'toggleTags':{
+      if(id==='clearTags'&&!tags.size)break;
       const button=$('#'+id);
       if(button&&!button.hidden&&!reading.active&&$('#groupPhrasePane').hidden&&!$('#groupRemoval'))button.click();
       break;
@@ -180,7 +183,13 @@ function syncShortcutHints(){
 }
 function setupShortcutEditor(s,keys){
   const hint=$('#keyHint'),list=$('#keyList');
-  const help='点击右侧按键，再按下新快捷键。按 Esc 取消录入，按 Delete 清除绑定。';
+  const help='点击键位后按下新快捷键。Esc 取消录入，Delete 清除绑定。';
+  function feedback(message,other){
+    list.querySelector('.keyConflict')?.classList.remove('keyConflict');
+    if(other)list.querySelector('[data-action="'+other+'"]').closest('.keyRow').classList.add('keyConflict');
+    hint.classList.toggle('conflict',!!message);
+    hint.textContent=message||help;
+  }
   function paint(button){
     const id=button.dataset.action,value=keys[id];
     button.nextElementSibling.disabled=value===s.shortcutDefaults[id];
@@ -193,23 +202,19 @@ function setupShortcutEditor(s,keys){
       kbd.textContent=key;
       button.append(kbd);
     }
-    hint.textContent=help;
-    hint.classList.remove('conflict');
-  }
-  function warn(message){
-    hint.classList.add('conflict');
-    hint.textContent=message;
+    feedback();
   }
   function assign(button,combo,reset=false){
     const id=button.dataset.action;
     const other=combo&&Object.keys(keys).find(k=>k!==id&&keys[k]===combo);
-    if(other)return warn(combo+' 已用于「'+shortcutLabels[other]+'」，'+
-      (reset?'请先修改或清除该项，再恢复默认。':'请换一个快捷键。'));
+    if(other)return feedback(combo+' 已用于「'+shortcutLabels[other]+'」，'+
+      (reset?'请先修改或清除该项，再恢复默认。':'请换一个快捷键。'),other);
     keys[id]=combo;
     paint(button);
   }
-  for(const [id,label] of Object.entries(shortcutLabels)){
-    if(!(id in keys))continue;
+  function addBinding(group,id){
+    if(!(id in keys))return;
+    const label=shortcutLabels[id];
     const row=document.createElement('div'),button=document.createElement('button');
     const actions=document.createElement('div'),reset=document.createElement('button');
     row.className='keyRow';
@@ -223,12 +228,13 @@ function setupShortcutEditor(s,keys){
     reset.onclick=()=>assign(button,s.shortcutDefaults[id],true);
     actions.append(button,reset);
     row.append(label,actions);
-    list.append(row);
+    group.append(row);
     paint(button);
     button.onclick=()=>{
+      feedback();
       button.focus({preventScroll:true});
       button.classList.add('listening');
-      button.textContent='请按下快捷键……';
+      button.textContent='请按键……';
     };
     button.onblur=()=>paint(button);
     button.onkeydown=e=>{
@@ -238,10 +244,22 @@ function setupShortcutEditor(s,keys){
       if(e.key==='Escape'){paint(button);return;}
       const clear=['Delete','Backspace'].includes(e.key)&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey;
       const combo=shortcutCombo(e);
-      if(!clear&&!combo)return warn('请选择字母、数字、逗号、句号或 F1–F12，可搭配 Ctrl、Alt、Shift。');
-      if(s.reservedKeys.includes(combo))return warn(combo+' 已用于常用操作，请换一个快捷键。');
+      if(!clear&&!combo)return feedback('请选择字母、数字、逗号、句号或 F1–F12，可搭配 Ctrl、Alt、Shift。');
+      if(s.reservedKeys.includes(combo))return feedback(combo+' 已用于常用操作，请换一个快捷键。');
       assign(button,combo);
     };
+  }
+  for(const [title,symbol,ids] of [
+    ['搜索与筛选','search',['search','refresh','toggleTags','clearTags']],
+    ['使用与整理','folder',['useTheme','favorite','group','rename']],
+    ['浏览与预览','panel',['preview','random','togglePane']],
+    ['页面切换','grid',['room','allPhotos','settings']]
+  ]){
+    const group=document.createElement('div');
+    group.className='keyGroup';
+    group.innerHTML='<h4>'+icon(symbol)+title+'</h4>';
+    for(const id of ids)addBinding(group,id);
+    list.append(group);
   }
   $('#keyReset').onclick=()=>{
     Object.assign(keys,s.shortcutDefaults);
@@ -281,7 +299,7 @@ function themeChoice(id,name){
 }
 function syncSettingsActions(){
   // 查看关于时仍可拖动侧栏入口，出现草稿就要能直接保存或取消。
-  $('#settingsPane .actions').hidden=!$('#aboutPrefs').hidden&&!settingsPane.hasDraft();
+  $('#settingsPane > .actions').hidden=!!$('#dictionaryPrefs:not([hidden])')||!$('#aboutPrefs').hidden&&!settingsPane.hasDraft();
 }
 function leaveSettings(){
   if(settingsPane.hidden)return;
@@ -368,6 +386,94 @@ function styleText(node,f,available=data?.settings?.uiAxes,renderName=null){
   const type=UiType.apply(node,UiType.resolve(f,available,renderName));
   if(node===document.documentElement)syncCaption(type);
 }
+function bindPathPicker(field,button,op,fallback=''){
+  field.dataset.pathPicker=op;
+  field.onmouseenter=()=>{field.title=field.value||fallback||'';};
+  // 资源管理器的「复制文件地址」会给完整路径加上双引号。
+  field.oninput=()=>{
+    const match=field.value.match(/^\s*"([^"]+)"\s*$/);
+    if(match)field.value=match[1];
+  };
+  button.onclick=()=>run(async()=>{
+    const path=await send(op,{current:field.value.trim()||fallback});
+    if(path)field.value=path;
+  });
+}
+function setupStageRules(saved){
+  const list=$('#stageRows'), error=$('#stageError');
+  const rows=()=>[...list.children];
+  function sync(){
+    error.textContent='';
+    $('#stageHelp').hidden=!list.children.length;
+    for(const row of rows()){
+      row.querySelector('.moveUp').disabled=!row.previousElementSibling;
+      row.querySelector('.moveDown').disabled=!row.nextElementSibling;
+    }
+  }
+  function add(rule){
+    const row=document.createElement('div');
+    row.className='stageRule';
+    row.innerHTML='<input type="text" class="stageName" aria-label="阶段名称" maxlength="20" placeholder="阶段名称">'+
+      '<input type="text" class="stagePattern" aria-label="版本条件" placeholder="版本条件" spellcheck="false">'+
+      '<select aria-label="定稿归类"><option value="draft">未定稿</option><option value="final">已定稿</option></select>'+
+      '<select class="stageInk" aria-label="阶段颜色" title="自动时沿用定稿归类的颜色"></select>'+
+      '<div><button class="icon moveUp" title="上移">'+icon('up')+'</button>'+
+      '<button class="icon moveDown" title="下移">'+icon('down')+'</button>'+
+      '<button class="icon removeRule" title="移除阶段">'+icon('trash')+'</button></div>';
+    const name=row.querySelector('.stageName'), pattern=row.querySelector('.stagePattern');
+    name.value=rule?.name||'';
+    pattern.value=rule?.pattern||'';
+    const group=row.querySelector('select'), ink=row.querySelector('.stageInk');
+    group.value=rule?.final?'final':'draft';
+    for(const [id,label] of Object.entries(stageColors)){
+      const option=new Option(label,id);
+      if(id!=='auto')option.className='stageTint tint-'+id;
+      ink.add(option);
+    }
+    ink.value=rule?.color||'auto';
+    const preview=()=>{
+      ink.className='stageInk '+(ink.value==='auto'?group.value:'stageTint tint-'+ink.value);
+    };
+    ink.onchange=group.onchange=preview;
+    preview();
+    row.querySelector('.moveUp').onclick=()=>{list.insertBefore(row,row.previousElementSibling);sync();};
+    row.querySelector('.moveDown').onclick=()=>{row.nextElementSibling.after(row);sync();};
+    row.querySelector('.removeRule').onclick=()=>{row.remove();sync();};
+    const last=list.lastElementChild;
+    if(!rule&&last?.querySelector('.stagePattern').value.trim()==='*')last.before(row);
+    else list.append(row);
+    if(!rule)name.focus();
+  }
+  for(const rule of saved||[])add(rule);
+  sync();
+  $('#addStage').onclick=()=>{add();sync();};
+  list.oninput=()=>{error.textContent='';};
+  function read(){
+    return rows().map(row=>({name:row.querySelector('.stageName').value.trim(),
+      pattern:row.querySelector('.stagePattern').value.trim(),final:row.querySelector('select').value==='final',
+      color:row.querySelector('.stageInk').value}));
+  }
+  async function validate(tab){
+    const names=new Set(), patterns=new Set(), rules=read();
+    for(const [i,{name,pattern}] of rules.entries()){
+      const fail=async(field,message)=>{
+        if($('#workspacePrefs').hidden)await tab('workspace');
+        error.textContent='第 '+(i+1)+' 行'+message;
+        list.children[i].querySelector(field).focus();
+        error.scrollIntoView({block:'nearest'});
+        return false;
+      };
+      if(!name||names.has(name.toLowerCase()))return fail('.stageName','请填写不重复的阶段名称。');
+      if(!/^(?:\*|\d+(?:\.\d+)?\.\*|(?:>=?)?\d+\.\d+(?:\.\d+)?)$/.test(pattern)||
+         pattern.match(/\d+/g)?.some(n=>+n>2147483647))return fail('.stagePattern','请按示例填写版本条件。');
+      if(patterns.has(pattern))return fail('.stagePattern','版本条件重复。');
+      if(pattern==='*'&&i!==rules.length-1)return fail('.stagePattern','请将 * 移到最后。');
+      names.add(name.toLowerCase());patterns.add(pattern);
+    }
+    return true;
+  }
+  return {read,validate};
+}
 function setupDirectories(saved){
   const roles={originals:'原稿素材',drafts:'试作图片',projects:'主题工程',packages:'成品包',archive:'已停做'};
   if(!saved){
@@ -385,7 +491,6 @@ function setupDirectories(saved){
       (single?'<label><input type="checkbox">忽略</label>':'<button class="removeDir">移除</button>');
     const field=row.querySelector('input'),pick=row.querySelector('.secondary');
     field.value=value;
-    field.onmouseenter=()=>{field.title=field.value;};
     if(role==='projects')field.id='workspacePath';
     if(single){
       const ignore=row.querySelector('[type=checkbox]');
@@ -393,7 +498,7 @@ function setupDirectories(saved){
       ignore.onchange=()=>{field.disabled=pick.disabled=ignore.checked;};
       ignore.onchange();
     }else row.querySelector('.removeDir').onclick=()=>row.remove();
-    pick.onclick=()=>run(async()=>{const path=await send('pickWorkspace');if(path)field.value=path;});
+    bindPathPicker(field,pick,'pickWorkspace');
     $(single?'#workspaceRows':'#'+role+'Rows').append(row);
     return field;
   }
@@ -801,10 +906,12 @@ function showSettings(origin){
     <div class="settingsTabs" role="group" aria-label="设置分类">
       <button id="generalTab">常规</button><button id="themeTab">外观</button>
       <button id="workspaceTab">工作区</button><button id="keyTab">快捷键</button>
+      ${s.dictionaryEnabled?'<button id="dictionaryTab">词库</button>':''}
       <button id="storageTab">存储管理</button><button id="aboutTab">关于</button>
     </div>
   </div>
   <div id="prefScroll">
+    ${s.dictionaryEnabled?'<div id="dictionaryPrefs" hidden role="status">正在加载词库设置……</div>':''}
     <div id="generalPrefs">
       <h3>使用模式</h3>
       <div class="modeChoice">
@@ -856,13 +963,17 @@ function showSettings(origin){
           <label for="planNotices" title="关联短语执行失败时，5 分钟内同类问题只提示一次。执行记录照常保留。">${icon('shuffle')}<span>关联短语失败提示<small>关联短语执行失败时，5 分钟内同类问题只提示一次。执行记录照常保留。</small></span></label>
           <select id="planNotices"><option value="on">开启</option><option value="off" ${s.planNotices===false?'selected':''}>关闭</option></select>
         </div>
+        <div class="settingRow noticeSetting">
+          <label for="dictionaryEnabled">${icon('book')}<span>词库管理<small>开启并保存后，主菜单显示词库管理，设置中增加「词库」页。</small></span></label>
+          <select id="dictionaryEnabled"><option value="off">关闭</option><option value="on" ${s.dictionaryEnabled?'selected':''}>开启</option></select>
+        </div>
         <div class="settingRow" ${s.mainDefaults?'':'hidden'}>
           <div class="settingName" title="拖动左栏菜单即可排序，两个模式共用顺序。">${icon('list')}<span>左侧主菜单顺序<small>拖动左栏菜单即可排序，两个模式共用顺序。</small></span></div>
           <button id="resetMainNav">${icon('undo')}恢复默认</button>
         </div>
       </section>
       <section>
-        <h3>程序与文件</h3>
+        <div class="prefLabel"><h3>程序与文件</h3><small>可直接拖入 .exe 文件</small></div>
         <div class="settingRow pathSetting">
           <label for="opener">${icon('folder')}文件管理器</label>
           <div class="pathRow"><input id="opener" type="text" placeholder="系统默认" spellcheck="false" value="${esc(s.opener)}"><button id="resetManager" aria-label="恢复系统默认文件管理器" title="恢复系统默认">${icon('undo')}</button><button class="secondary" id="pickManager">选择程序</button></div>
@@ -879,9 +990,18 @@ function showSettings(origin){
         <div class="settingRow pathSetting"><label for="authorName">${icon('work')}作者名</label>
           <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
         </div>
+        <section id="stagePrefs">
+          <div class="prefLabel"><h3>作品阶段</h3><button id="addStage">＋ 添加阶段</button></div>
+          <small>只标记自己的作品，按顺序匹配第一条规则。删除全部规则即可关闭。</small>
+          <div id="stageHelp">
+            <small>版本条件可填 2.0.0、2.1.*（版本段）、&gt;2.0（高于）、&gt;=2.0（不低于）或 *（其余版本）。</small>
+            <div class="stageRule stageHead"><span>阶段名称</span><span>版本条件</span><span>归类</span><span>颜色</span></div>
+          </div>
+          <div id="stageRows"></div><small id="stageError" role="alert"></small>
+        </section>
         <section id="folderPrefs">
           <div class="prefLabel"><h3>工作目录</h3><button id="detectDirs">${icon('folder')}从目录识别……</button></div>
-          <small>所有目录均可留空。勾选「忽略」会保留路径，暂停收录。</small>
+          <small>可直接拖入文件夹，也可留空。勾选「忽略」会保留路径，暂停收录。</small>
           <div id="workspaceRows"></div>
           <details id="moreDirs"><summary>附加图片与排除目录</summary>
             <p>附加目录仅用于图片库。排除目录及其子目录中的图片不会收录。</p>
@@ -924,10 +1044,10 @@ function showSettings(origin){
       </div>
     </div>
     <div id="keyPrefs" hidden>
-      <div class="prefLabel"><h3>主题库快捷键</h3><button id="keyReset">全部恢复默认</button></div>
+      <div class="prefLabel"><h3>主题库快捷键</h3><button id="keyReset">${icon('undo')}全部恢复默认</button></div>
       <p id="keyHint" role="status"></p>
       <div id="keyList"></div>
-      <p>快捷键仅在 WTM 内生效。「使用主题」会直接切换到右侧详情中的主题。输入文字时，单个字母和数字仍用于打字。</p>
+      <p>快捷键仅在 WTM 内生效。「使用主题」会直接切换到右侧详情中的主题。</p>
     </div>
     <div id="storagePrefs" hidden>
       <div id="personalData">
@@ -984,6 +1104,7 @@ function showSettings(origin){
           <div lang="en">{{WTM_EN}} · {{WTM_SHORT}}</div>
         </div>
         <p>为清风输入法打造的主题画廊与管理工具。</p>
+        ${s.dictionaryEnabled?'<p>词库管理使用 WDM 的词库工作区。</p>':''}
       </div>
       <div class="aboutBody">
         <div class="releaseRow">
@@ -1042,10 +1163,10 @@ function showSettings(origin){
     if(fromPhrases)openThemePhrases(fromPhrases);
   };
   back.focus({preventScroll:true});
-  const pick=(op,field)=>run(async()=>{const path=await send(op);if(path)field.value=path;});
   const readDirectories=setupDirectories(s.directories);
-  $('#pickApp').onclick=()=>pick('pickProgram',exe);
-  $('#pickManager').onclick=()=>pick('pickManager',opener);
+  const stages=setupStageRules(s.stageRules);
+  bindPathPicker(exe,$('#pickApp'),'pickProgram',s.detected);
+  bindPathPicker(opener,$('#pickManager'),'pickManager');
   $('#resetManager').onclick=()=>{opener.value='';};
   setupShortcutEditor(s,shortcuts);
   const choices=$('#themeChoices');
@@ -1054,21 +1175,26 @@ function showSettings(origin){
     radio.onchange=()=>applyUiTheme(radio.value);
   }
   const pages=['general','theme','workspace','key','storage','about'];
+  if(s.dictionaryEnabled)pages.push('dictionary');
   const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100},s.previewLimitMB??500);
   const launch=setupLaunchPhrase();
   // Compare only editable values. Opening a tab can populate font options and
   // storage statistics asynchronously without changing any saved preference.
   const invalidFontField=()=>!$('#fontsReady').hidden&&$('#fontPrefs input[type=number]:invalid');
   const settingsValues=()=>JSON.stringify([
-    enabled,$('#defaultCount').value,$('#searchLimit').value,$('#planNotices').value,
+    enabled,$('#defaultCount').value,$('#searchLimit').value,$('#planNotices').value,$('#dictionaryEnabled').value,
     $('#authorName').value,exe.value,opener.value,choices.querySelector(':checked')?.value,
-    s.directories?readDirectories():null,prefs,shortcuts,draftMainOrder||s.mainOrder,
+    s.directories?readDirectories():null,stages.read(),prefs,shortcuts,draftMainOrder||s.mainOrder,
     !!invalidFontField()
   ]);
   const initialValues=settingsValues();
   settingsPane.hasDraft=()=>launch.dirty()||storage.readPolicy()!==null||storage.readCache()!==null||settingsValues()!==initialValues;
   let loadingFonts=false;
   async function tab(name){
+    if(name==='dictionary'){
+      await openDictionary(true);
+      if(!dictionaryOptions)return;
+    }
     for(const id of pages){
       $('#'+id+'Prefs').hidden=id!==name;
       const button=$('#'+id+'Tab');
@@ -1121,6 +1247,7 @@ function showSettings(origin){
     }
     const uiTheme=choices.querySelector(':checked').value;
     if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
+    if(enabled&&!await stages.validate(tab))return;
     const directories=enabled?readDirectories():null;
     const leaving=leavingProjects(enabled,directories);
     if(leaving.labels.length){
@@ -1135,15 +1262,16 @@ function showSettings(origin){
       const next=await send('settings',{creator:enabled,quantity:+$('#defaultCount').value,author:$('#authorName').value,
         ...(s.maxSearchLimit?{searchLimit:+$('#searchLimit').value}:{}),
         planNotices:$('#planNotices').value==='on',
+        dictionaryEnabled:$('#dictionaryEnabled').value==='on',
         ...(activityPolicy?{activityPolicy}:{}),...(cachePolicy||{}),
-        ...(enabled?{directories}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
+        ...(enabled?{directories,stageRules:stages.read()}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
       leaving.discard();
       photoIndexCache=null;clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
       $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();
       images.clear();loading.clear();sceneCache.clear();contrast=false;lastDefault=null;
       const modeChanged=creator!==next.settings.creator;
       if(modeChanged){
-        tags.clear();q.value='';stage.value='all';scope='all';paneOpen=true;
+        tags.clear();q.value='';stage.value='all';licenseScope='all';scope='all';paneOpen=true;
         $('#paneBody').scrollTop=0;
       }
       leaveSettings();setState(next,modeChanged);lastScan=Date.now();

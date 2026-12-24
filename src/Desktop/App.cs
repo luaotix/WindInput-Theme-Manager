@@ -31,7 +31,7 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.9.0";
+    public const string Release = "0.10.0";
 #if WTM_PREVIEW
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
@@ -204,6 +204,7 @@ sealed partial class MainWindow : Form
         web.DefaultBackgroundColor = BackColor;
         Controls.Add(web);
         InitializeTitleBar();
+        InitializeDictionary();
 
         Shown += OnOpen;
         FormClosing += OnClose;
@@ -586,6 +587,16 @@ sealed partial class MainWindow : Form
                         }
 
                         var data = _manager.Request(op, args, binaryGallery:true);
+                        if (op is "savePhraseEdit" or "deleteThemePhrase" or "importPhrase" or "changeLaunchPhrase"
+                            or "linkPlan" or "deletePlan" or "repairPlanPaths")
+                            RunUi(() => _dictionary?.NotifyPhrasesChanged());
+                        if (op == "openDictionary" && data is string profilePath)
+                        {
+                            var install = Path.GetDirectoryName(_manager.Wind.ProgramPath);
+                            var user = Path.GetDirectoryName(_manager.Wind.UserThemesDir.TrimEnd('\\'));
+                            RunUi(() => OpenDictionary(id, profilePath, install, user));
+                            continue;
+                        }
                         if (op == "preview" && data is byte[] png)
                         {
                             RunUi(() => PostThumbnail(id,png));
@@ -634,6 +645,8 @@ sealed partial class MainWindow : Form
                     catch (Exception ex)
                     {
                         reply["error"] = Manager.FriendlyError(ex);
+                        if (ex is ProjectConflictException) reply["code"] = "projectConflict";
+                        else if (ex is PackageSyncException) reply["code"] = "packageSync";
                     }
 
                     if (shutdown != null)
@@ -672,10 +685,20 @@ sealed partial class MainWindow : Form
 
     private async void OnClose(object? sender, FormClosingEventArgs e)
     {
+        // 系统结束会话时不能先取消再异步 Close，否则 Windows 会收到关机否决。
+        // 后台退出时 Manager.Dispose 仍会恢复试打。正在写入的词库须等写入结束。
+        if (_dictionary?.Saving == true) { e.Cancel = true; return; }
+        if (e.CloseReason != CloseReason.UserClosing) return;
         if (allowClose || _worker == null || !_worker.IsAlive) return;
         e.Cancel = true;
         if (_shutdown != null || checkingDraft) return;
-        if (ready && e.CloseReason == CloseReason.UserClosing)
+        if (_dictionaryVisible && _dictionary != null)
+        {
+            checkingDraft = true;
+            try { if (!await _dictionary.CanClose()) return; }
+            finally { checkingDraft = false; }
+        }
+        if (ready)
         {
             checkingDraft = true;
             try
@@ -836,7 +859,7 @@ sealed partial class MainWindow : Form
 
     private async void CheckFiles(object? sender, EventArgs e)
     {
-        if (closing || _reloading || _shutdown != null || !ready) return;
+        if (closing || _reloading || _shutdown != null || !ready || _dictionaryVisible) return;
         _reloading = true;
         try
         {
@@ -937,6 +960,40 @@ sealed partial class MainWindow : Form
         catch (Exception ex) { ReportError("无法打开主题库。\n" + ex.Message); }
     }
 
+    private async Task PickPathAsync(int id, string op, Dictionary<string, object?> args)
+    {
+        try
+        {
+            // 先退出 WebView2 消息回调。检查已断开的磁盘等耗时操作不占用界面线程。
+            await Task.Yield();
+            if (closing || IsDisposed || _shutdown != null) return;
+            if (op is "pickPackages" or "addImages")
+            {
+                bool images = op == "addImages";
+                using var dialog = new OpenFileDialog
+                {
+                    Title = images ? "保存图片至主题工程的预览目录" : "导入清风主题包（可多选）",
+                    Filter = images ? "图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif" : "清风主题包|*.wtheme",
+                    CheckFileExists = true, Multiselect = true, RestoreDirectory = true
+                };
+                var files = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileNames : null;
+                if (closing || IsDisposed || _shutdown != null) return;
+                if (!images || files == null) PostJson(new { id, data = files });
+                else
+                {
+                    args["files"] = files;
+                    Enqueue(id, op, args);
+                }
+                return;
+            }
+            var current = Json.GetString(args, "current");
+            var folder = await Task.Run(() => PathPicker.InitialDirectory(current));
+            if (closing || IsDisposed || _shutdown != null) return;
+            PostJson(new { id, data = PathPicker.Show(Handle, op, folder) });
+        }
+        catch (Exception ex) { PostJson(new { id, error = ex.Message }); }
+    }
+
     private void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (closing || _shutdown != null) return;
@@ -963,16 +1020,28 @@ sealed partial class MainWindow : Form
                 return;
             }
             if (op == "ready") { ready = true; Reveal(); return; }
+            if (op == "dictionaryLayout") { LayoutDictionary(args); return; }
+            if (op == "showDictionary") { ShowDictionary(id,args); return; }
+            if (op == "hideDictionary") { HideDictionary(id); return; }
+            if (op == "releaseDictionary") { if (!_dictionaryVisible) ReleaseDictionary(); return; }
             if (op == "closeEditor") { _ = ShutdownWindow(); return; }
-            if (op == "droppedPackages")
+            if (op is "droppedPackages" or "droppedPath")
             {
                 try
                 {
                     var paths = new List<string>();
                     foreach (object item in e.AdditionalObjects)
                     {
-                        if (item is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path) && Path.IsPathRooted(file.Path))
+                        if (item is CoreWebView2File file && PathUtil.IsAbsolute(file.Path))
                             paths.Add(file.Path);
+                    }
+                    if (op == "droppedPath")
+                    {
+                        var target = Json.GetString(args, "target");
+                        if (paths.Count != 1 || target is not ("pickProgram" or "pickManager" or "pickWorkspace"))
+                            throw new ArgumentException("请拖入一个本机文件夹或程序，也可以点击选择按钮。");
+                        PostJson(new { id, data = PathPicker.Validate(target, paths[0]) });
+                        return;
                     }
                     if (paths.Count == 0) throw new InvalidOperationException("未取得文件路径，请用「导入主题」选择本机主题包。");
                     PostJson(new { id, data = paths });
@@ -980,20 +1049,9 @@ sealed partial class MainWindow : Form
                 catch (Exception ex) { PostJson(new { id, error = ex.Message }); }
                 return;
             }
-            if (op is "pickPackages" or "pickBackup")
+            if (op is "pickWorkspace" or "pickBackup" or "pickProgram" or "pickManager" or "pickPackages" or "addImages")
             {
-                object? choice = null;
-                if (op == "pickPackages")
-                {
-                    using var dialog = new OpenFileDialog { Title = "导入清风主题包（可多选）", Filter = "清风主题包|*.wtheme", CheckFileExists = true, Multiselect = true };
-                    if (dialog.ShowDialog(this) == DialogResult.OK) choice = dialog.FileNames;
-                }
-                else
-                {
-                    using var dialog = new FolderBrowserDialog { Description = "选择主题备份目录，每款保存为独立的 .wtheme 文件", ShowNewFolderButton = true };
-                    if (dialog.ShowDialog(this) == DialogResult.OK) choice = dialog.SelectedPath;
-                }
-                PostJson(new { id, data = choice });
+                _ = PickPathAsync(id, op, args);
                 return;
             }
             if (op is "editor" or "market")
@@ -1006,39 +1064,6 @@ sealed partial class MainWindow : Form
                 }
                 catch (Exception ex) { PostJson(new { id, error = ex.Message }); }
                 return;
-            }
-            if (op is "pickWorkspace" or "pickProgram" or "pickManager")
-            {
-                string? chosen = null;
-                if (op == "pickWorkspace")
-                {
-                    using var dialog = new FolderBrowserDialog { Description = "选择工作区目录", ShowNewFolderButton = false };
-                    if (dialog.ShowDialog(this) == DialogResult.OK) chosen = dialog.SelectedPath;
-                }
-                else
-                {
-                    bool isManager = op == "pickManager";
-                    using var dialog = new OpenFileDialog
-                    {
-                        Title = isManager ? "选择文件管理器" : "选择清风输入法",
-                        Filter = isManager ? "应用程序|*.exe" : "清风输入法|wind_input.exe",
-                        CheckFileExists = true
-                    };
-                    if (dialog.ShowDialog(this) == DialogResult.OK) chosen = dialog.FileName;
-                }
-                PostJson(new { id, data = chosen });
-                return;
-            }
-            if (op == "addImages")
-            {
-                using var dialog = new OpenFileDialog
-                {
-                    Title = "保存图片至主题工程的预览目录",
-                    Filter = "图片|*.png;*.webp;*.jpg;*.jpeg;*.gif;*.avif",
-                    CheckFileExists = true,
-                    Multiselect = true
-                };
-                args["files"] = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileNames : [];
             }
             if (op is "roomOpen" or "roomRetry") _roomWindow = true;
             if (op is "roomExit" or "refresh") _roomWindow = false;

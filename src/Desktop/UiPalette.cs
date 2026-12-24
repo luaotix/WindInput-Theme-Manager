@@ -19,7 +19,7 @@ internal sealed class UiPalette
     private UiPalette(string name, Dictionary<string,string> values)
     {
         colors = values;
-        foreach (var role in new[]{"sky-edge","sky-soft","sky-mid","sky-glow","popup","ink","muted"})
+        foreach (var role in new[]{"sky-edge","sky-soft","sky-mid","sky-glow","popup","ink","muted","accent"})
             if (!values.TryGetValue(role, out var color) || color?.Length != 7)
                 throw new InvalidDataException($"配色 {name} 的 {role} 需要不透明色。");
         if (!values.TryGetValue("scheme", out var scheme) || (scheme != "light" && scheme != "dark"))

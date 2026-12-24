@@ -249,10 +249,11 @@ public sealed partial class ThemePlans
         return result;
     }
 
-    private void PreviewRoutes(Row result,Row plan,DateTime at,int count)
+    private void PreviewRoutes(Row result,Row plan,DateTimeOffset instant,int count)
     {
         if(result.ContainsKey("broken"))return;
-        var route=new Routing(this,plan,_installed,PlanCurrent??"",at,new DateTimeOffset(at).ToUnixTimeMilliseconds(),true);
+        var at=instant.DateTime;
+        var route=new Routing(this,plan,_installed,PlanCurrent??"",at,instant.ToUnixTimeMilliseconds(),true);
         var keys=route.Keys();
         result["keys"]=keys;
         bool available=route.Evaluate();

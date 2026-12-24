@@ -34,6 +34,14 @@ public static class PathUtil
 
     public static string FullPath(string path) => Path.GetFullPath(path);
 
+    // Explorer's Copy as path encloses the full path in a single pair of quotes.
+    public static string InputPath(string? value)
+    {
+        var path = value?.Trim() ?? "";
+        return path.Length >= 2 && path[0] == '"' && path[path.Length - 1] == '"'
+            ? path.Substring(1, path.Length - 2) : path;
+    }
+
     public static bool IsAbsolute(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;

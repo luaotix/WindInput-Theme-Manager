@@ -13,6 +13,22 @@
 #batchBar [data-batch=remove],#themeActions [data-single=remove]{color:var(--error)}
 #batchBar [data-batch=remove]:hover,#themeActions [data-single=remove]:hover{background:var(--error-soft)}
 #themeActions{flex-wrap:nowrap;gap:2px}
+#paneActions:has(#reinstallPanel)>:not(#reinstallPanel){display:none}
+#reinstallPanel{width:100%;min-width:0;font-size:var(--type-control);color:var(--text);line-height:1.6}
+#reinstallPanel [role=status]{max-height:24vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-line;user-select:text}
+#reinstallPanel.error [role=status]{color:var(--error)}
+#reinstallPanel .row{justify-content:flex-end;margin-top:7px}
+@container pane (max-width:395px){
+  #pane #paneActions:has([data-single=reinstall]){gap:3px;padding-inline:7px}
+  #pane #paneActions:has([data-single=reinstall]) [data-do=group] span{display:none}
+  #pane #paneActions:has([data-single=reinstall]) [data-do=group]{padding:0;width:27px;border:none;background:transparent}
+  #pane #paneActions:has([data-single=reinstall]) #themeActions button{padding-inline:3px}
+}
+@container pane (max-width:320px){
+  #pane #paneActions:has([data-single=reinstall]){flex-wrap:wrap}
+  #pane #paneActions:has([data-single=reinstall]) .icon{width:24px}
+  #pane #paneActions:has([data-single=reinstall]) #useTheme{padding-inline:5px}
+}
 #paneActions #themeActions button{padding-inline:6px}
 @container(max-width:306px){
   #paneActions #themeActions button{padding-inline:3px}

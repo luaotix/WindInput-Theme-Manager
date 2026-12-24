@@ -4,17 +4,57 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using Tomlyn.Parsing;
+using Tomlyn.Syntax;
 
 namespace Wtm.Core;
 
+public sealed class ProjectConflictException(string message) : InvalidOperationException(message);
+
 /// <summary>
-/// Port of project_meta.py. Edits only description and tags inside [meta] while
+/// Edits description, tags and licensing in place while
 /// preserving comments, ordering, BOM, and line endings, backed up by SHA-256 revision.
 /// </summary>
 public static class ProjectMeta
 {
     private static readonly Regex TagSplit = new(@"[,，、]", RegexOptions.Compiled);
-    private static readonly Regex MetaHeader = new(@"^[ \t]*\[meta\][ \t]*(?:#.*)?$", RegexOptions.Compiled);
+
+    internal static readonly string[] LicenseKeys = ["license", "license_text", "license_url"];
+
+    internal static Dictionary<string, object?> Terms(Dictionary<string, object?> meta)
+    {
+        var terms = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var key in LicenseKeys)
+            if (meta.TryGetValue(key, out var value)) terms[key] = value;
+        return terms;
+    }
+
+    internal static Dictionary<string, object?>? RequestedTerms(Dictionary<string, object?> args)
+    {
+        if (!args.TryGetValue("terms", out var value)) return null;
+        return Json.AsDict(value) ?? throw new ArgumentException("协议格式无效。");
+    }
+
+    internal static void ValidateTerms(Dictionary<string, object?> terms)
+    {
+        if (terms.Any(kv => !LicenseKeys.Contains(kv.Key) || kv.Value is not string))
+            throw new ArgumentException("协议字段请使用文本。");
+        if (Json.GetString(terms, "license_url") is { Length: > 0 } url) LicenseUri(url);
+    }
+
+    internal static Uri LicenseUri(string? url)
+    {
+        // .NET Framework 的 IsWellFormedOriginalString 会拒绝中文路径。
+        // 与 validLicenseLink 一致，在解析器替换空白、反斜杠或转义符之前检查原文。
+        if (string.IsNullOrEmpty(url) ||
+            !Regex.IsMatch(url, @"\Ahttps?://[^/?#@%]+(?:[/?#]|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
+            Regex.IsMatch(url, @"[\s\p{Cc}\uFEFF\\""<>^|{}\x60]|%(?![0-9a-fA-F]{2})") ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            uri.UserInfo.Length != 0 || string.IsNullOrEmpty(uri.Host))
+            throw new ArgumentException("协议链接请使用完整的 HTTP 或 HTTPS 网址。");
+        return uri;
+    }
 
     public static bool IsSource(Dictionary<string, object?> item)
     {
@@ -43,17 +83,24 @@ public static class ProjectMeta
         return path;
     }
 
-    public static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(Workspace layout, Dictionary<string, object?> item)
+    public static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(
+        Workspace layout, Dictionary<string, object?> item) => Read(layout, item, null);
+
+    private static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(
+        Workspace layout, Dictionary<string, object?> item, string? expectedRevision)
     {
         var path = SourceFile(layout, item);
         var raw = File.ReadAllBytes(path);
+        var revision = PathUtil.Sha256Hex(raw);
+        if (expectedRevision != null && revision != expectedRevision)
+            throw new ProjectConflictException("工程已在外部更改，未覆盖。请先复制要保留的文字，再取消并重新编辑。");
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
         var project = (Dictionary<string, object?>)item["project"]!;
         var name = TomlMini.GetString(meta, "name");
         var version = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
         if (name != item["id"]?.ToString() || version != project["version"]?.ToString())
-            throw new InvalidOperationException("工程身份或版号已变化，请刷新。");
+            throw new ProjectConflictException("工程身份或版号已变化，请刷新。");
 
         var desc = meta.TryGetValue("description", out var dv) ? dv : "";
         var tags = meta.TryGetValue("tags", out var tv) ? tv : "";
@@ -63,10 +110,26 @@ public static class ProjectMeta
         var info = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["description"] = descStr,
+            ["terms"] = Terms(meta),
             ["tags"] = tagsStr,
-            ["revision"] = PathUtil.Sha256Hex(raw)
+            ["revision"] = revision
         };
         return (path, raw, info);
+    }
+
+    internal static string? DescriptionWarning(string description)
+    {
+        const int min = 10, max = 200;
+        // Textareas expose CRLF as one newline. Count code points without changing the source.
+        description = description.Replace("\r\n", "\n");
+        int count = 0;
+        for (int i = 0; i < description.Length; i++)
+        {
+            if (char.IsSurrogatePair(description, i)) i++;
+            count++;
+        }
+        if (count < min) return $"描述至少 {min} 字，还差 {min - count} 字。";
+        return count > max ? $"描述最多 {max} 字，已超出 {count - max} 字。" : null;
     }
 
     internal static string NormalizeTags(string tags)
@@ -79,76 +142,89 @@ public static class ProjectMeta
         return string.Join(",", labels);
     }
 
-    public static byte[] Rewrite(byte[] raw, string description, string tags)
+    public static byte[] Rewrite(byte[] raw, string description, string tags,
+        Dictionary<string, object?>? terms = null) =>
+        RewriteFields(raw, "meta", terms, description, tags);
+
+    internal static byte[] RewriteFields(byte[] raw, string section, Dictionary<string, object?>? terms,
+        string? description = null, string? tags = null)
     {
-        var normalized = NormalizeTags(tags);
         var text = PathUtil.DecodeUtf8Strict(raw);
         var expected = TomlMini.Parse(text);
-        var meta = TomlMini.GetTable(expected, "meta") ?? throw new InvalidDataException("缺少 [meta]");
-
-        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        var meta = TomlMini.GetTable(expected, section) ?? throw new InvalidDataException($"缺少 [{section}]");
+        var changed = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (description != null && description != (TomlMini.GetString(meta, "description") ?? ""))
+            changed["description"] = description;
+        if (tags != null)
         {
-            ["description"] = description,
-            ["tags"] = normalized
-        };
-        var changed = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var kv in values)
+            var normalized = NormalizeTags(tags);
+            var old = TomlMini.GetString(meta, "tags") ?? "";
+            if (tags != old && normalized != old) changed["tags"] = normalized;
+        }
+        if (terms != null)
         {
-            var old = meta.TryGetValue(kv.Key, out var ov) ? ov?.ToString() ?? "" : "";
-            if (old != kv.Value && !(kv.Key == "tags" && tags == old))
-                changed[kv.Key] = kv.Value;
+            ValidateTerms(terms);
+            foreach (var key in LicenseKeys)
+            {
+                if (meta.TryGetValue(key, out var prior) && prior is not string)
+                    throw new InvalidOperationException($"{section}.{key} 请使用字符串。");
+                var value = TomlMini.GetString(terms, key);
+                if (string.IsNullOrEmpty(value)) value = null;
+                if (value != TomlMini.GetString(meta, key)) changed[key] = value;
+            }
         }
         if (changed.Count == 0) return raw;
 
-        var lines = SplitLinesKeepEnds(text);
-        int header = -1;
-        for (int i = 0; i < lines.Count; i++)
-        {
-            var trimmed = lines[i].TrimEnd('\r', '\n');
-            if (MetaHeader.IsMatch(trimmed)) { header = i; break; }
-        }
-        if (header < 0) throw new InvalidOperationException("没有可直接编辑的 [meta] 段。");
-        int end = lines.Count;
-        for (int i = header + 1; i < lines.Count; i++)
-        {
-            if (lines[i].TrimStart().StartsWith("[", StringComparison.Ordinal)) { end = i; break; }
-        }
+        var tree = SyntaxParser.Parse(text, section + ".toml", true);
+        var table = tree.Tables.FirstOrDefault(t => t.Kind == SyntaxKind.Table && TomlMini.SimpleKey(t.Name) == section)
+            ?? throw new InvalidOperationException($"没有可直接编辑的 [{section}] 段。");
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        var insert = new List<string>();
+        var insert = new StringBuilder();
+        var edits = new List<(int Offset, int Length, string Value)>();
         foreach (var kv in changed)
         {
+            if (kv.Value == null)
+            {
+                var field = table.Items.FirstOrDefault(p => TomlMini.SimpleKey(p.Key) == kv.Key);
+                if (field?.Value is not StringValueSyntax old)
+                    throw new InvalidOperationException($"无法移除 {section}.{kv.Key}。");
+                // Keep an inline comment as its own line. Remove a bare assignment including its newline.
+                var start = field.Key!.Span.Offset;
+                var end = old.Span.Offset + old.Span.Length;
+                var nextLine = text.IndexOf('\n', end);
+                var tail = nextLine < 0 ? text.Length : nextLine + 1;
+                if (string.IsNullOrWhiteSpace(text.Substring(end, tail - end)))
+                {
+                    start = text.LastIndexOf('\n', start) + 1;
+                    end = tail;
+                }
+                edits.Add((start, end - start, ""));
+                meta.Remove(kv.Key);
+                continue;
+            }
             var literal = TomlMini.FormatString(kv.Value);
             if (!meta.ContainsKey(kv.Key))
-            {
-                insert.Add($"{kv.Key} = {literal}{newline}");
-            }
+                insert.Append(kv.Key).Append(" = ").Append(literal).Append(newline);
             else
             {
-                var pattern = new Regex($@"^([ \t]*{Regex.Escape(kv.Key)}[ \t]*=[ \t]*)(?:""(?:\\.|[^""\\])*""|'[^']*')([ \t]*(?:#[^\r\n]*)?)(\r?\n)?$");
-                bool replaced = false;
-                for (int i = header + 1; i < end; i++)
-                {
-                    var m = pattern.Match(lines[i]);
-                    if (m.Success)
-                    {
-                        lines[i] = m.Groups[1].Value + literal + m.Groups[2].Value + m.Groups[3].Value;
-                        replaced = true;
-                        break;
-                    }
-                }
-                if (!replaced)
-                    throw new InvalidOperationException("当前字段不是标准单行字符串，已保留原文件。");
+                var pair = table.Items.FirstOrDefault(p => TomlMini.SimpleKey(p.Key) == kv.Key);
+                if (pair?.Value is not StringValueSyntax value)
+                    throw new InvalidOperationException($"{section}.{kv.Key} 请使用字符串，已保留原文件。");
+                edits.Add((value.Span.Offset, value.Span.Length, literal));
             }
             meta[kv.Key] = kv.Value;
         }
 
-        if (insert.Count > 0)
+        var buffer = new StringBuilder(text);
+        foreach (var (offset, length, value) in edits.OrderByDescending(e => e.Offset))
+            buffer.Remove(offset, length).Insert(offset, value);
+        if (insert.Length > 0)
         {
-            if (!lines[header].EndsWith("\n", StringComparison.Ordinal)) lines[header] += newline;
-            lines.InsertRange(header + 1, insert);
+            var end = text.IndexOf('\n', table.CloseBracket!.Span.End.Offset + 1);
+            if (end < 0) buffer.Append(newline).Append(insert);
+            else buffer.Insert(end + 1, insert.ToString());
         }
-
-        var updated = string.Concat(lines);
+        var updated = buffer.ToString();
         if (!TomlMini.DeepEquals(TomlMini.Parse(updated), expected))
             throw new InvalidOperationException("校验发现其他配置会发生变化，已取消保存。");
 
@@ -172,24 +248,28 @@ public static class ProjectMeta
         Dictionary<string, object?> item,
         string revision,
         string description,
-        string tags)
+        string tags,
+        string? packageStamp = null, WindClient? wind = null, Dictionary<string, object?>? terms = null)
     {
-        var (path, raw, current) = Read(layout, item);
-        if (current["revision"]?.ToString() != revision)
-            throw new InvalidOperationException("工程已在外部更改，未覆盖。请先复制要保留的文字，再重新读取。");
+        var (path, raw, current) = Read(layout, item, revision ?? "");
 
-        var updated = Rewrite(raw, description, tags);
-        if (PathUtil.BytesEqual(updated, raw))
+        if (DescriptionWarning(description) is string warning) throw new ArgumentException(warning);
+        var updated = Rewrite(raw, description, tags, terms);
+        Dictionary<string, object?> SaveProject()
         {
-            current["changed"] = false;
-            return current;
+            if (PathUtil.BytesEqual(updated, raw))
+            {
+                current["changed"] = false;
+                return current;
+            }
+            var backup = Commit(profile, layout, item, path, raw, updated);
+            var info = Read(layout, item).Info;
+            info["changed"] = true;
+            info["backup"] = backup;
+            return info;
         }
-
-        var backup = Commit(profile, layout, item, path, raw, updated);
-        var info = Read(layout, item).Info;
-        info["changed"] = true;
-        info["backup"] = backup;
-        return info;
+        return packageStamp == null ? SaveProject() : PackageMetadata.Save(profile, layout,
+            wind ?? throw new ArgumentNullException(nameof(wind)), item, packageStamp, updated, SaveProject);
     }
 
     // Both editors use the same revision history and replace only the verified source.
@@ -219,7 +299,7 @@ public static class ProjectMeta
             File.WriteAllBytes(temp, updated);
             if (!PathUtil.BytesEqual(File.ReadAllBytes(temp), updated)
                 || SourceFile(layout, item) != path || !PathUtil.BytesEqual(File.ReadAllBytes(path), raw))
-                throw new InvalidOperationException("文件已变化，未覆盖。请重新读取。");
+                throw new ProjectConflictException("工程文件已变化，未覆盖。请重新读取。");
             File.Replace(temp, path, destinationBackupFileName: null);
         }
         finally
@@ -228,23 +308,8 @@ public static class ProjectMeta
         }
 
         if (SourceFile(layout, item) != path || !PathUtil.BytesEqual(updated, File.ReadAllBytes(path)))
-            throw new InvalidOperationException("保存后文件又发生变化，请刷新核对。");
+            throw new ProjectConflictException("保存后工程文件又发生变化，请刷新核对。");
         return PathUtil.RelativePath(profile, backup);
     }
 
-    private static List<string> SplitLinesKeepEnds(string text)
-    {
-        var list = new List<string>();
-        int start = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            if (text[i] == '\n')
-            {
-                list.Add(text.Substring(start, i - start + 1));
-                start = i + 1;
-            }
-        }
-        if (start < text.Length) list.Add(text.Substring(start));
-        return list;
-    }
 }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using Tomlyn;
 using Tomlyn.Model;
+using Tomlyn.Syntax;
 
 namespace Wtm.Core;
 
@@ -14,6 +15,17 @@ namespace Wtm.Core;
 /// </summary>
 public static class TomlMini
 {
+    // A quoted single key can contain escapes or literal dots. A dotted path is a different key.
+    internal static string? SimpleKey(KeySyntax? key) =>
+        key?.DotKeys is { ChildrenCount: > 0 } ? null : KeyPart(key?.Key);
+
+    internal static string? KeyPart(BareKeyOrStringValueSyntax? part) => part switch
+    {
+        BareKeySyntax bare => bare.Key?.Text,
+        StringValueSyntax quoted => quoted.Value,
+        _ => null
+    };
+
     public static Dictionary<string, object?> Parse(string text)
     {
         var clean = text.StartsWith("\uFEFF", StringComparison.Ordinal) ? text.Substring(1) : text;

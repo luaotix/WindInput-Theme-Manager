@@ -28,7 +28,7 @@ function changeView(name){
 function nameRow(t){
   return '<label class="nameRow" title="'+esc(t.id)+'"><input type="checkbox" data-key="'+esc(t.id)+'" '+
     (picks.has(t.id)?'checked':'')+'><span class="truncate themeText">'+esc(titleOf(t))+'</span>'+
-    (hasUpgrade(t)?'<span class="hasUpgrade" title="可更新至 '+esc(marketFor(t).version)+'">↑ 可更新</span>':'')+'</label>';
+    (creator?licenseMark(t):'')+(hasUpgrade(t)?'<span class="hasUpgrade" title="可更新至 '+esc(marketFor(t).version)+'">↑ 可更新</span>':'')+'</label>';
 }
 function updateBatch(rows=matching()){
   const n=rows.filter(t=>picks.has(t.id)).length;
@@ -118,6 +118,79 @@ $('#batchGroup').onclick=()=>{
   update();
   (name.hidden?target:name).focus();
 };
+function closeReinstall(){
+  const box=$('#reinstallPanel');
+  if(!box)return;
+  const token=box.dataset.token;
+  box.remove();
+  if(token)send('cancelThemes',{tokens:[token]}).catch(()=>{});
+}
+function reinstallPanel(message,error=false){
+  const box=document.createElement('section');
+  box.id='reinstallPanel';
+  box.innerHTML='<div role="status"></div><div class="row"><button class="secondary" id="cancelReinstall">关闭</button></div>';
+  box.firstChild.textContent=message;
+  box.classList.toggle('error',error);
+  $('#paneActions').append(box);
+  $('#cancelReinstall').onclick=()=>{
+    closeReinstall();
+    $('[data-single=reinstall]')?.focus();
+  };
+  return box;
+}
+function prepareReinstall(t){
+  return run(async()=>{
+    const current=()=>byId.get(selected)===t&&!pane.hidden&&!reading.active&&settingsPane.hidden;
+    const args={action:'reinstall',keys:[t.id]};
+    const project=creator&&t.project?.editable;
+    if(project&&(metaDrafts.has(draftKey(t.id))||themeConfig.hasDraft(t))){
+      reinstallPanel('请先保存或取消当前工程的编辑，再重装。');
+      return;
+    }
+    if(!project){
+      args.files=await send('pickPackages');
+      if(!args.files?.length||!current())return;
+      if(args.files.length!==1){reinstallPanel('请选择一个同名主题包。',true);return;}
+    }
+    const plan=await send('planThemes',args);
+    const entry=plan.entries[0];
+    if(!current()){
+      if(entry)await send('cancelThemes',{tokens:[entry.token]});
+      return;
+    }
+    if(!entry){reinstallPanel(plan.skipped[0]?.error||'没有可用的安装来源。',true);return;}
+    const version=v=>v?'v'+v:'未标版本';
+    const origin=project?'已保存的工程':entry.origin;
+    const box=reinstallPanel('确认重装「'+t.id+'」？\n'+origin+' · '+version(entry.previous)+' → '+version(entry.version)+
+      '\n先备份并卸载安装版，再安装新内容。');
+    box.dataset.token=entry.token;
+    box.firstChild.title='原版备份目录\n'+plan.folder;
+    const cancel=$('#cancelReinstall');
+    cancel.textContent='取消';cancel.focus();
+    const confirm=document.createElement('button');
+    confirm.id='confirmReinstall';confirm.className='primary';confirm.textContent='确认重装';
+    cancel.after(confirm);
+    confirm.onclick=()=>run(async()=>{
+      if(!current()||!box.isConnected)return;
+      if(project&&(metaDrafts.has(draftKey(t.id))||themeConfig.hasDraft(t))){
+        closeReinstall();reinstallPanel('请先保存或取消当前工程的编辑，再重装。');return;
+      }
+      delete box.dataset.token;
+      cancel.disabled=confirm.disabled=true;
+      box.firstChild.textContent='正在重装「'+t.id+'」……';
+      let result,error=false;
+      try{result=await send('runTheme',{token:entry.token,overwrite:true});}
+      catch(err){error=true;result=err.message;}
+      for(const cache of [images,loading])for(const key of cache.keys())if(JSON.parse(key)[0]===t.id)cache.delete(key);
+      for(const key of sceneCache.keys())if(JSON.parse(key)[1]===t.id)sceneCache.delete(key);
+      if(selected===t.id)clearPaneFrames();
+      try{await scan();}catch(err){error=true;result+='\n刷新失败。'+err.message;}
+      if(selected===t.id&&!pane.hidden&&!reading.active&&settingsPane.hidden){
+        closeReinstall();reinstallPanel(result,error);
+      }else toast(result,error);
+    });
+  });
+}
 function showThemeActions(t){
   const box=document.createElement('div');
   box.id='themeActions';
@@ -126,13 +199,17 @@ function showThemeActions(t){
     const btn=document.createElement('button');
     btn.textContent=label;btn.dataset.single=action;
     btn.disabled=disabled||!data.current;btn.title=!data.current?'请先连接清风':tip;
-    btn.onclick=()=>prepareThemes(action,[t.id]);
+    btn.onclick=()=>action==='reinstall'?prepareReinstall(t):prepareThemes(action,[t.id]);
     box.append(btn);
   };
   if(t.installed===false)add('install','安装到清风');
   else{
     add('backup','备份',false,'选择文件夹，导出 .wtheme 主题包');
-    if(!t.builtin)add('remove','卸载',!removable(t),t.id===data.current?'请先换用其他主题':'卸载前自动备份');
+    if(!t.builtin){
+      add('reinstall','重装',!removable(t),t.id===data.current?'请先换用其他主题':
+        creator&&t.project?.editable?'从已保存的工程重新安装':'选择同名主题包重新安装');
+      add('remove','卸载',!removable(t),t.id===data.current?'请先换用其他主题':'卸载前自动备份');
+    }
   }
 }
 for(const btn of $$('[data-batch]'))btn.onclick=()=>prepareThemes(btn.dataset.batch,[...picks]);
@@ -145,13 +222,27 @@ window.addEventListener('dragstart',e=>{
   hideDrop();
 },true);
 const fileDrag=e=>e.dataTransfer?.types.includes('Files');
-const canDrop=()=>albumView.hidden&&!draggingPhoto&&!groupDrag&&!navDrag&&settingsPane.hidden&&room.hidden&&!roomPending&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!!data.current;
-function hideDrop(){dropHint.hidden=true;}
+const canDrop=()=>albumView.hidden&&settingsPane.hidden&&phrasePage.hidden&&$('#groupPhrasePane').hidden&&room.hidden&&
+  !roomPending&&!reading.active&&metaEditor.hidden&&!draggingPhoto&&!groupDrag&&!navDrag&&!$('#groupDraft')&&
+  !$('#groupRemoval')&&!$('#exitGuard')&&(!busy||!!refreshing)&&!modal.open&&!big.open&&!!data.current;
+let pathDropField=null;
+function pathTarget(e){
+  if(settingsPane.hidden||settingsPane.inert||$('#exitGuard')||busy||modal.open||big.open)return null;
+  return e.target.closest?.('input[data-path-picker]:enabled')||null;
+}
+function highlightPath(field){
+  if(field===pathDropField)return;
+  pathDropField?.classList.remove('pathDrop');
+  pathDropField=field;
+  field?.classList.add('pathDrop');
+}
+function hideDrop(){dropHint.hidden=true;highlightPath(null);}
 for(const type of ['dragenter','dragover'])window.addEventListener(type,e=>{
   if(!fileDrag(e))return;
   e.preventDefault();
+  highlightPath(pathTarget(e));
   dropHint.hidden=!canDrop();
-  e.dataTransfer.dropEffect=dropHint.hidden?'none':'copy';
+  e.dataTransfer.dropEffect=pathDropField||!dropHint.hidden?'copy':'none';
 });
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)hideDrop();});
 window.addEventListener('blur',hideDrop);
@@ -160,8 +251,21 @@ window.addEventListener('drop',async e=>{
   hideDrop();
   if(!fileDrag(e))return;
   e.preventDefault();
-  if(!canDrop())return;
   const files=Array.from(e.dataTransfer.files);
+  const field=pathTarget(e);
+  if(field){
+    if(files.length!==1)return toast('每次只能拖入一个文件夹或程序。',true);
+    if(!bridge.postMessageWithAdditionalObjects)return toast('当前系统无法接收拖放，请点击选择按钮。',true);
+    const before=field.value;
+    return run(async()=>{
+      const path=await send('droppedPath',{target:field.dataset.pathPicker},null,files);
+      if(!field.isConnected||field.disabled||field.value!==before)return;
+      field.value=path;
+      field.focus({preventScroll:true});
+      field.setSelectionRange(path.length,path.length);
+    });
+  }
+  if(!canDrop())return;
   if(!files.some(f=>/\.wtheme$/i.test(f.name)))return toast('请拖入 .wtheme 主题包。',true);
   if(!bridge.postMessageWithAdditionalObjects)return toast('当前系统无法接收拖入的文件，请点击「导入主题」。',true);
   // 拖动文件切回 WTM 时，窗口激活可能已触发自动刷新。

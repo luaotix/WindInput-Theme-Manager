@@ -153,7 +153,8 @@ public static class Typography
                     int hi = ReadI32BE(ab, pos + 12);
                     ushort flags = ReadU16BE(ab, pos + 16);
                     ushort labelId = ReadU16BE(ab, pos + 18);
-                    if ((flags & 1) != 0 || lo > def || def > hi || lo == hi || !AxisTagRegex.IsMatch(tagBytes))
+                    if ((flags & 1) != 0 || lo > def || def > hi || lo == hi || !AxisTagRegex.IsMatch(tagBytes)
+                        || axes.Any(axis => axis.tag == tagBytes))
                         continue;
                     var axisName = names.TryGetValue(labelId, out var nm) ? nm.Value : tagBytes;
                     axes.Add(new AxisInfo

@@ -59,7 +59,7 @@ public static class ThemeConfig
         if (editable && Json.GetString(args, "revision") is string pending)
         {
             if (pending != revision) throw Changed();
-            text = Plain(ProjectMeta.Rewrite(raw, Json.GetString(args, "description") ?? "", Json.GetString(args, "tags") ?? ""));
+            text = Plain(ProjectMeta.Rewrite(raw, Json.GetString(args, "description") ?? "", Json.GetString(args, "tags") ?? "", ProjectMeta.RequestedTerms(args)));
         }
         return new()
         {
@@ -70,8 +70,8 @@ public static class ThemeConfig
         };
     }
 
-    private static InvalidOperationException Changed() =>
-        new("工程文件或路径已变化，未覆盖。请先复制要保留的内容，再重新读取。");
+    private static ProjectConflictException Changed() =>
+        new("工程文件或路径已变化，未覆盖。请先复制要保留的内容，再重新读取 TOML。");
 
     public static Dictionary<string, object?> Save(string profile, Workspace layout, WindClient wind,
         Dictionary<string, object?> item, Dictionary<string, object?> args)
@@ -91,7 +91,9 @@ public static class ThemeConfig
             (TomlMini.GetString(prior, "version") ?? "") != (Json.GetString(project, "version") ?? "")) throw Changed();
         var updated = ProjectMeta.Encode(raw, RestoreLines(before, text));
         if (updated.Length > MaxBytes) throw new InvalidDataException("配置超过 4 MiB。");
-        if (PathUtil.BytesEqual(updated, raw)) return new() { ["changed"] = false };
+        var stamp = Json.GetString(args, "packageStamp");
+        var changed = !PathUtil.BytesEqual(updated, raw);
+        if (!changed && stamp == null) return new() { ["changed"] = false };
 
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(updated));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("请保留 [meta] 段。");
@@ -101,17 +103,31 @@ public static class ThemeConfig
         if (version != TomlMini.GetString(prior, "version") &&
             (!Regex.IsMatch(version ?? "", @"\A[0-9]+\.[0-9]+\.[0-9]+\z") || !Version.TryParse(version, out _)))
             throw new InvalidDataException("新版号请使用三段数字，例如 1.0.1。");
-        foreach (var field in new[] { "description", "tags" })
+        meta.TryGetValue("description", out var description);
+        if (DescriptionProblem(description) is string warning)
+            throw new InvalidDataException(warning);
+        if (meta.TryGetValue("tags", out var tags) &&
+            !(prior != null && prior.TryGetValue("tags", out var old) && TomlMini.DeepEquals(tags, old)))
         {
-            if (!meta.TryGetValue(field, out var value)) continue;
-            if (prior != null && prior.TryGetValue(field, out var old) && TomlMini.DeepEquals(value, old)) continue;
-            if (value is not string s) throw new InvalidDataException($"meta.{field} 请使用字符串。");
-            if (field == "tags") ProjectMeta.NormalizeTags(s);
+            if (tags is not string s) throw new InvalidDataException("meta.tags 请使用字符串。");
+            ProjectMeta.NormalizeTags(s);
         }
-        var backup = ProjectMeta.Commit(profile, layout, item, path, raw, updated);
-        return new() { ["changed"] = true, ["backup"] = backup, ["revision"] = PathUtil.Sha256Hex(updated),
-            ["created"] = WindClient.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path) };
+        // 原文与作品介绍共用草稿。保留未改动的旧字段，向成品包同步时再校验完整协议。
+        var terms = ProjectMeta.Terms(meta);
+        if (prior == null || !TomlMini.DeepEquals(terms, ProjectMeta.Terms(prior)))
+            ProjectMeta.ValidateTerms(terms);
+        Dictionary<string, object?> SaveProject()
+        {
+            if (!changed) return new() { ["changed"] = false };
+            var backup = ProjectMeta.Commit(profile, layout, item, path, raw, updated);
+            return new() { ["changed"] = true, ["backup"] = backup, ["revision"] = PathUtil.Sha256Hex(updated),
+                ["created"] = WindClient.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path) };
+        }
+        return stamp == null ? SaveProject() : PackageMetadata.Save(profile, layout, wind, item, stamp, updated, SaveProject);
     }
+
+    private static string? DescriptionProblem(object? value) => value is null or string
+        ? ProjectMeta.DescriptionWarning((string?)value ?? "") : "meta.description 请使用字符串。";
 
     private static string RestoreLines(string before, string text)
     {
@@ -145,6 +161,8 @@ public static class ThemeConfig
             return new { error = diagnostic.Message, row = diagnostic.Span.Start.Line + 1, column = diagnostic.Span.Start.Column + 1 };
         var marks = new List<object[]>();
         var tables = new List<object>();
+        object? description = null;
+        bool metadataNeedsSource = false;
         void Mark(SourceSpan span, string kind)
         {
             int start = span.Start.Offset, length = span.Length;
@@ -181,21 +199,35 @@ public static class ThemeConfig
             int end = table.CloseBracket!.Span.End.Offset + 1;
             bool array = table.Kind == SyntaxKind.TableArray;
             marks.Add([start.Offset, end - start.Offset, array ? "array" : "table"]);
-            var name = table.Name!.ToString().Trim();
+            var name = TomlMini.SimpleKey(table.Name) ?? table.Name!.ToString().Trim();
+            // A child table occupies the same key as a plain field. Never offer to insert it again.
+            if (TomlMini.KeyPart(table.Name?.Key) == "meta" &&
+                TomlMini.KeyPart(table.Name?.DotKeys?.FirstOrDefault()?.Key) is "description" or "tags" or "license" or "license_text" or "license_url")
+                metadataNeedsSource = true;
             var fields = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var pair in table.Items)
             {
-                var key = pair.Key!.ToString().Trim();
-                if (key is not ("description" or "tags" or "font_family" or "font_size" or "font_weight")) continue;
+                var key = TomlMini.SimpleKey(pair.Key);
+                if (name == "meta" && key == null && TomlMini.KeyPart(pair.Key?.Key) is "description" or "tags" or "license" or "license_text" or "license_url")
+                    metadataNeedsSource = true;
+                if (key is not ("description" or "tags" or "license" or "license_text" or "license_url" or "font_family" or "font_size" or "font_weight")) continue;
                 var value = pair.Value!;
                 var span = value.Span;
-                fields[key] = new { start = span.Offset, length = span.Length,
+                if (!array && name == "meta" && key == "description" && value is StringValueSyntax desc)
+                    description = desc.Value;
+                fields[key] = new { keyStart = pair.Key!.Span.Offset, start = span.Offset, length = span.Length,
                     value = value is StringValueSyntax literal ? literal.Value : text.Substring(span.Offset, span.Length),
                     kind = value.Kind.ToString() };
             }
             var add = text.IndexOf('\n', end);
             tables.Add(new { name, array, row = start.Line + 1, add = add < 0 ? text.Length : add, fields });
         }
-        return new { marks, tables };
+        // Dotted paths, inline tables and non-string values need semantic lookup.
+        if (description == null)
+        {
+            try { TomlMini.GetTable(TomlMini.Parse(text), "meta")?.TryGetValue("description", out description); }
+            catch (InvalidDataException ex) { return new { error = ex.Message }; }
+        }
+        return new { marks, tables, metadataNeedsSource, descriptionWarning = DescriptionProblem(description) };
     }
 }

@@ -33,6 +33,8 @@ public sealed partial class GroupPhrase
     {
         if (string.IsNullOrWhiteSpace(name) || (name.Length > 64 && name != prior))
             throw new ArgumentException("请输入 1 至 64 个字的短语名称。");
+        if (name != prior && name.Any(char.IsControl))
+            throw new ArgumentException("短语名称不能包含控制字符。");
     }
 
     public bool LinkPlan(string id,string code,string revision,string? name=null) => SwitchGate.Enter(()=>

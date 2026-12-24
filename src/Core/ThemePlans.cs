@@ -112,16 +112,25 @@ public sealed partial class ThemePlans
     internal Dictionary<string,string> AvailableSources() =>
         SourceNames.Where(pair=>pair.Key!="mine" || _lib.Creator).ToDictionary(pair=>pair.Key,pair=>pair.Value);
 
+    private static HashSet<string> RestrictedPlans(List<Row> plans, Dictionary<string,string> available)
+    {
+        bool Restricted(Row source) => !available.ContainsKey(S(source,"scope"));
+        var ids=plans.Where(p=>IsContainer(p)?Destinations(p).OfType<Row>().Any(Restricted):Restricted(p))
+            .Select(p=>S(p,"id")).ToHashSet(StringComparer.Ordinal);
+        if(ids.Count==0)return ids;
+        // Up to two reference edges. Parents can sort ahead of their children.
+        for(int level=0;level<2;level++)
+            foreach(var parent in plans.Where(IsContainer))
+                if(References(parent).Any(ids.Contains))ids.Add(S(parent,"id"));
+        return ids;
+    }
+
     private void CheckSourceChanges(Row plan, Row? prior, List<Row> existing)
     {
         var available=AvailableSources();
         if(available.Count==SourceNames.Count) return;
         // 允许原有条件调序、改名或移除，不能通过新增条件、备用目标或引用扩大受限来源。
-        var restricted=existing.Where(p=>!IsContainer(p) && !available.ContainsKey(S(p,"scope")))
-            .Select(p=>S(p,"id")).ToHashSet(StringComparer.Ordinal);
-        foreach(var parent in existing.Where(IsContainer))
-            if(References(parent).Any(restricted.Contains)||Destinations(parent).OfType<Row>().Any(x=>!available.ContainsKey(S(x,"scope"))))
-                restricted.Add(S(parent,"id"));
+        var restricted=RestrictedPlans(existing,available);
         IEnumerable<string> RestrictedChoices(Row entry)
         {
             IEnumerable<object?> choices=IsContainer(entry)?Destinations(entry):new object[]{entry};
@@ -212,8 +221,7 @@ public sealed partial class ThemePlans
     {
         var now=DateTime.Now;
         var views=All().Select(p=>IsContainer(p)?DescribeConditions(p,now):Describe(p,_installed)).ToList();
-        var allowed=AvailableSources();
-        var unavailable=views.Where(v=>!IsContainer(v)&&!allowed.ContainsKey(S(v,"scope"))).Select(v=>S(v,"id")).ToHashSet();
+        var unavailable=RestrictedPlans(views,AvailableSources());
         foreach(var view in views)
         {
             string id=S(view,"id");
@@ -224,7 +232,7 @@ public sealed partial class ThemePlans
             if(IsContainer(view))
             {
                 view["depth"]=References(view).Any(x=>views.Any(v=>S(v,"id")==x&&IsContainer(v)))?3:2;
-                view["restricted"]=Destinations(view).OfType<Row>().Any(t=>!allowed.ContainsKey(S(t,"scope")))||References(view).Any(unavailable.Contains);
+                view["restricted"]=unavailable.Contains(id);
             }
         }
         return views;
@@ -252,6 +260,12 @@ public sealed partial class ThemePlans
         if (sample.Length!=0 && !DateTime.TryParseExact(sample,"yyyy-MM-ddTHH:mm",
             System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out at))
             throw new ArgumentException("请填写完整的试算日期和时间。");
+        DateTimeOffset instant;
+        try { instant = new DateTimeOffset(at); }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new ArgumentException("试算时间超出本地时区可表示的范围，请调整日期或时间。");
+        }
         var result=IsContainer(plan)?DescribeConditions(plan,at):Describe(plan,_installed);
         if(IsConditional(plan)) result["coverage"]=Coverage(plan,at,DateTime.Now);
         if(IsContainer(plan)&&IsPlanId(S(plan,"id")))
@@ -259,13 +273,13 @@ public sealed partial class ThemePlans
             try{CheckIncoming(plan,All().ToList());}
             catch(InvalidOperationException ex){result["broken"]=ex.Message;}
         }
-        if(result.ContainsKey("routing")&&!input.ContainsKey("drawCount"))PreviewRoutes(result,plan,at,-1);
+        if(result.ContainsKey("routing")&&!input.ContainsKey("drawCount"))PreviewRoutes(result,plan,instant,-1);
         if(input.ContainsKey("drawCount") && !result.ContainsKey("error"))
         {
             var count=Json.GetLong(input,"drawCount");
             if(count is not (-1 or 0 or 10 or 100)) throw new ArgumentException("请选择有效的试算次数。");
-            if(result.ContainsKey("routing")) PreviewRoutes(result,plan,at,(int)count.Value);
-            else if(!IsMix(plan)) PreviewDraw(result,plan,at,(int)count.Value);
+            if(result.ContainsKey("routing")) PreviewRoutes(result,plan,instant,(int)count.Value);
+            else if(!IsMix(plan)) PreviewDraw(result,plan,instant,(int)count.Value);
         }
         return result;
     }

@@ -55,7 +55,14 @@ public sealed class MarketCatalog
     public static MarketCatalog Fetch()
     {
         var timer = Stopwatch.StartNew();
-        return Read(page =>
+        try { return Read(FetchPage); }
+        catch (WebException ex)
+        {
+            ex.Response?.Dispose();
+            throw;
+        }
+
+        string FetchPage(int page)
         {
             const int maxBytes = 2 * 1024 * 1024;
             int Remaining() => timer.ElapsedMilliseconds >= 45000 ? throw new TimeoutException()
@@ -79,7 +86,7 @@ public sealed class MarketCatalog
                 body.Write(buffer,0,n);
             }
             return new UTF8Encoding(false,true).GetString(body.ToArray());
-        });
+        }
     }
 
     internal static MarketCatalog Read(Func<int,string> getPage)

@@ -58,6 +58,8 @@
   .previewHead{gap:3px}
   .previewHead button,#redraw{padding-inline:5px}
   #previewTitle{font-size:min(var(--type-control),7cqw)}
+  #currentPreview:has(#examples.vertical:not([hidden])) .previewHead button{font-size:min(var(--type-meta),6cqw)}
+  #currentPreview:has(#examples.vertical:not([hidden])) #previewTitle{font-size:min(var(--type-control),6.4cqw)}
 }
 #currentPreview,#copySection,#pictureBlock,#engineering{padding-top:12px;border-top:1px solid var(--line)}
 #nativeImage{border-radius:var(--radius-control);height:clamp(100px,33cqw,26vh)}
@@ -147,7 +149,7 @@
   #folderColumn .imageHead strong{font-size:.88rem}
 }
 @container pane (max-width:350px){.sectionHead{gap:4px}.sectionHead strong{font-size:var(--type-meta)}}
-@media(max-height:680px){#currentPreview,#worksPanel{padding-top:6px}#examples:not([hidden]) .detail{height:clamp(36px,calc((100vh - 438px)/3),70px)}#examples.vertical:not([hidden]) .detail{height:clamp(58px,calc((100vh - 420px)/2),118px)}}
+@media(max-height:680px){#currentPreview,#worksPanel{padding-top:6px}#examples:not(.vertical):not([hidden]) .detail{height:clamp(36px,calc((100vh - 438px)/3),70px)}}
 
 .travel{display:flex;align-items:center;gap:1px;flex:none}
 .travel .icon{width:30px;height:32px;color:var(--accent)}
@@ -155,15 +157,34 @@
 .travel .icon:disabled{opacity:.34}
 #copySection{padding-bottom:13px}
 #copyHeading{margin-bottom:6px}
-#metaEditor{display:grid;gap:10px}
+#licenseRead{margin-top:8px;font-size:var(--type-control);line-height:1.6;color:var(--text);overflow-wrap:anywhere;user-select:text}
+.licenseHead{display:flex;align-items:center;gap:6px}
+.licenseHead>span,#licenseNote,#licenseDifference{color:var(--muted);font-size:var(--type-meta)}
+.licenseHead>span{flex:none}
+#licenseName{font-weight:var(--weight-emphasis)}
+#licenseNote{white-space:pre-wrap}
+.licenseHead .icon{flex:none;width:1.9em;height:1.9em;color:var(--accent)}
+#licenseEdit{margin-left:auto}
+#metaEditor{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#metaLicense{display:block;width:100%;margin-top:5px;text-overflow:ellipsis}
+#metaEditor #licenseText{min-height:4em}
 #metaEditor label{display:block;color:var(--text);font-size:.93rem}
 #metaEditor small{color:var(--muted)}
-#metaEditor :is(input,textarea){display:block;margin-top:5px;width:100%;background:var(--field);color:var(--ink);font:inherit;border-radius:var(--radius-control);line-height:1.65;padding:7px 10px;border:1px solid var(--line);user-select:text;resize:vertical}
-#metaEditor :is(input,textarea):focus{outline:none;border-color:var(--focus)}
+#metaEditor :is(#metaTags,#licenseId,#licenseUrl,textarea){display:block;margin-top:5px;width:100%;background:var(--field);color:var(--ink);font:inherit;border-radius:var(--radius-control);line-height:1.65;padding:7px 10px;border:1px solid var(--line);user-select:text;resize:vertical}
+#metaEditor :is(#metaTags,#licenseId,#licenseUrl,textarea):focus{outline:none;border-color:var(--focus)}
+#metaPackage label{display:flex;align-items:center;gap:7px;cursor:pointer}
+#metaSync{margin:0;width:1em;height:1em}
+#metaPackage:has(:disabled) label{color:var(--muted);cursor:default}
+#metaPackageHint{display:block;overflow-wrap:anywhere;white-space:pre-line;line-height:1.5;margin-top:4px}
 #metaEditor textarea{min-height:5.6em}
-#metaWarning{color:var(--error);font-size:.87rem}
+#metaEditor #metaDescription{field-sizing:content;min-height:calc(3.3em + 16px);overflow:hidden;resize:none;overflow-wrap:anywhere}
+#metaEditor #descriptionCount{font-variant-numeric:tabular-nums}
+#metaEditor #descriptionCount:has(+textarea[aria-invalid=true]){color:var(--error)}
+#metaEditor #metaDescription[aria-invalid=true]{border-color:var(--error)}
+#metaWarning,#metaPackageHint.error{color:var(--error);font-size:.87rem}
 .metaActions{display:flex;align-items:center;gap:8px}
-.metaActions button{padding:5px 12px;font-size:.93rem}
+.metaActions small{min-width:0;overflow-wrap:anywhere}
+.metaActions button{flex:none;padding:5px 12px;font-size:.93rem}
 #description{white-space:pre-wrap}
 #description:empty{margin:0}
 .albumHeader,.imageHead,.imageTools,#imageSearch{display:flex;align-items:center;min-width:0;gap:10px}

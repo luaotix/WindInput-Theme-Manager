@@ -12,8 +12,7 @@ function createThemeConfig(){
   const available=t=>!!t&&(canEdit(t)||t.installed!==false);
   const idOf=t=>draftKey(t.id);
   const hasDraft=t=>canEdit(t)&&drafts.has(idOf(t));
-  const open=(tab='source')=>reading.open('theme.toml',tab);
-  $('#openConfig').onclick=$('#projectConfig').onclick=()=>open();
+  $('#openConfig').onclick=$('#projectConfig').onclick=()=>reading.open('theme.toml');
 
   function details(t){
     const editable=canEdit(t),dirty=hasDraft(t);
@@ -48,8 +47,10 @@ function createThemeConfig(){
     status.classList.toggle('pending',changed);
     reset.hidden=save.hidden=!d.editable;
     reset.disabled=!changed||!!d.saving;
-    save.disabled=!changed||!!d.saving||!!d.problem||!!(d.parsed===d.text&&d.analysis.error);
+    const warning=d.editable&&d.parsed===d.text&&d.analysis.descriptionWarning;
+    save.disabled=!changed||!!d.saving||!!d.problem||!!warning||!!(d.parsed===d.text&&d.analysis.error);
     if(d.problem)message(d.problem,true);
+    else if(warning)message(warning,true);
     else if(d.analysis.error&&d.parsed===d.text){
       const a=d.analysis;
       message((a.row?'第 '+a.row+' 行，第 '+a.column+' 列　':'')+a.error,true);
@@ -79,8 +80,8 @@ function createThemeConfig(){
     input.value=query.value='';
   }
   async function mount(next){
-    const ticket=++epoch,t=byId.get(next.key),id=idOf(t),inline=draftKey(t.id);
-    const meta=canEdit(t)&&metaDrafts.get(inline);
+    const ticket=++epoch,t=byId.get(next.key),id=idOf(t);
+    const meta=canEdit(t)&&metaDrafts.get(id);
     const origin=canEdit(t)?'工程':t.builtin?'内置':'已安装';
     $('#readKind').textContent=titleOf(t)+' · '+origin+' TOML';
     $('#readKind').title=(canEdit(t)?t.project.path+'/':'')+'theme.toml';
@@ -91,16 +92,19 @@ function createThemeConfig(){
     try{
       const cached=canEdit(t)&&drafts.get(id);
       const source=cached||await send('readThemeConfig',{key:t.id,...(meta?{
-        revision:meta.revision,description:meta.description,tags:meta.tags}:{})});
+        revision:meta.revision,description:meta.description,tags:meta.tags,...termsPayload(meta)}:{})});
       if(ticket!==epoch||!byId.has(next.key))return;
       if(source.editable!==canEdit(t))throw Error('工程状态已变化，请刷新主题库。');
       if(meta){
-        if(metaDrafts.get(inline)!==meta||meta.saving)throw Error('文案已变化，请重新打开。');
-        metaDrafts.delete(inline);showMetadata(t);
+        if(metaDrafts.get(id)!==meta||meta.saving)throw Error('文案已变化，请重新打开。');
+        if(cached)cached.text=withMetadata(cached,meta);
+        metaDrafts.delete(id);showMetadata(t);
       }
       const d=current=cached||{...source,key:t.id,id,parsed:source.text};
       const pos={...d.position,...next};
-      d.tab='source';
+      // Invalid form values and newly merged metadata need the source view first.
+      const resumeFonts=d.editable&&pos.tab==='fonts'&&!d.problem&&!meta;
+      d.tab='source';d.problem='';
       $('#cfgMode').textContent=d.editable?'':'只读';
       $('#cfgTabs').hidden=!d.editable;
       $('#cfgCopy').disabled=$('#cfgWrap').disabled=false;
@@ -112,7 +116,7 @@ function createThemeConfig(){
       input.setSelectionRange(pos.cursor||0,pos.end||0);
       track(d);renderOutline();find(false,pos.hit);resize();
       input.scrollTop=pos.top||0;input.scrollLeft=pos.left||0;syncScroll();
-      if(d.editable&&pos.tab&&pos.tab!=='source'&&!d.problem)await switchTab(pos.tab);
+      if(resumeFonts)await switchTab('fonts');
       else if(d.parsed!==d.text)later(d);
       if(current===d){
         form.scrollTop=pos.formTop||0;
@@ -232,10 +236,9 @@ function createThemeConfig(){
     if(!current)return;
     const term=query.value;
     if(term){
-      const literal=term.replace(/[.*+?^$()|[\]\\]/g,'\\$&');
+      const literal=term.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
       const regex=new RegExp(literal,foldCase?'giu':'gu');
-      let hit;
-      while((hit=regex.exec(current.text)))matches.push(hit.index);
+      for(const hit of current.text.matchAll(regex))matches.push(hit.index);
       if(matches.length)index=Math.max(0,Math.min(at??0,matches.length-1));
     }
     paint();if(reveal)showHit();
@@ -325,52 +328,112 @@ function createThemeConfig(){
   const roles={text:'候选正文',preedit_bar:'编码',index:'序号',comment:'注释',footer_bar:'页码',mode_label:'模式标签'};
   const roleWords={...roles,vertical:'竖排',horizontal:'横排',selected:'选中',hover:'悬停',comment_above:'上方注释',item:'候选项'};
   const roleName=name=>name.split('.').map(k=>Object.hasOwn(roleWords,k)?roleWords[k]:k).join(' · ');
-  const fieldLabel={font_family:'字体',font_weight:'字重',font_size:'字号',description:'描述',tags:'标签'};
+  const fieldLabel={font_family:'字体',font_weight:'字重',font_size:'字号'};
   const numeric=k=>k==='font_size'||k==='font_weight';
   function quoted(value){
     return JSON.stringify(value).replace(/\u007f/g,'\\u007F');
   }
+  function patchFields(base,changes){
+    const replace=[],add=new Map();
+    for(const {group,k,literal} of changes){
+      const info=group.fields[k];
+      if(info&&literal===null){
+        let from=info.keyStart,to=info.start+info.length;
+        const lineEnd=base.indexOf('\n',to),tail=lineEnd<0?base.length:lineEnd+1;
+        if(!base.slice(to,tail).trim()){from=base.lastIndexOf('\n',from)+1;to=tail;}
+        replace.push([from,to-from,'']);
+      }else if(info)replace.push([info.start,info.length,literal]);
+      else{
+        if(!add.has(group))add.set(group,[]);
+        add.get(group).push(k+' = '+literal);
+      }
+    }
+    let tail='';
+    for(const [g,values] of add){
+      if(g.add!==undefined)replace.push([g.add,0,'\n'+values.join('\n')]);
+      else tail+='\n['+g.name+']\n'+values.join('\n')+'\n';
+    }
+    let text=base;
+    for(const [at,len,value] of replace.sort((a,b)=>b[0]-a[0]))text=text.slice(0,at)+value+text.slice(at+len);
+    return text+tail;
+  }
+
+  // Keep the TOML snapshot intact until the user saves or returns to the editor.
+  async function readMetadata(t){
+    const d=drafts.get(idOf(t));
+    if(!d)return send('projectMeta',{key:t.id});
+    const text=d.text;
+    const analysis=d.parsed===text?d.analysis:await send('inspectThemeConfig',{text});
+    if(d.problem||analysis.error)throw Error('请先在 TOML 中修正草稿错误。');
+    const group=analysis.tables.find(g=>g.name==='meta'&&!g.array);
+    if(!group||analysis.metadataNeedsSource||['description','tags',...licenseFields].some(k=>group.fields[k]&&group.fields[k].kind!=='String'))
+      throw Error('请先在 TOML 中检查 [meta] 段的描述、标签和协议。');
+    const packageTarget=await send('packageTarget',{key:t.id});
+    const terms=Object.fromEntries(licenseFields.filter(k=>group.fields[k]).map(k=>[k,group.fields[k].value]));
+    return {config:d,base:text,group,packageTarget,terms,description:group.fields.description?.value??'',tags:group.fields.tags?.value??''};
+  }
+  function withMetadata(d,meta){
+    if(d!==meta.config||d.text!==meta.base)throw Error('TOML 草稿已变化，请取消后重新编辑。');
+    const changes=[];
+    if(meta.description!==meta.originalDescription)
+      changes.push({group:meta.group,k:'description',literal:quoted(meta.description)});
+    if(meta.tags!==meta.originalTags){
+      const tags=meta.tags.split(/[,，、]/).map(v=>v.trim()).filter(Boolean);
+      if(tags.length>5||tags.length!==new Set(tags).size)throw Error('最多 5 个标签，不能重复。');
+      changes.push({group:meta.group,k:'tags',literal:quoted(tags.join(','))});
+    }
+    if(termsPayload(meta).terms){
+      for(const k of licenseFields){
+        const value=meta.terms[k];
+        if(value?value!==meta.originalTerms[k]:meta.group.fields[k])
+          changes.push({group:meta.group,k,literal:value?quoted(value):null});
+      }
+    }
+    return patchFields(d.text,changes);
+  }
+  async function saveMetadata(key,meta){
+    const d=meta.config,packageStamp=meta.sync?meta.packageTarget.stamp:undefined;
+    if(!d)return send('saveProjectMeta',{key,revision:meta.revision,description:meta.description,tags:meta.tags,...termsPayload(meta),packageStamp});
+    const text=withMetadata(drafts.get(d.id),meta);
+    const result=await send('saveThemeConfig',{key,source:d.source,revision:d.revision,text,packageStamp});
+    drafts.delete(d.id);
+    return result;
+  }
+
   function setForm(d){
-    const intro=d.tab==='intro',tables=d.analysis.tables;
+    const tables=d.analysis.tables;
     const simple=name=>tables.find(t=>t.name===name&&!t.array)||{name,fields:{}};
-    const groups=intro?[simple('meta')]:[simple('behavior'),...Object.keys(roles).map(simple),
+    const groups=[simple('behavior'),...Object.keys(roles).map(simple),
       ...tables.filter(t=>!(Object.hasOwn(roles,t.name)||t.name==='behavior')&&
         Object.keys(t.fields).some(k=>k.startsWith('font_')))];
     const controls=[];
-    function field(group,k,caption='',placeholder='继承',multiline=false){
+    function field(group,k,caption,placeholder='继承'){
       const info=group.fields[k],num=numeric(k),title=caption+fieldLabel[k];
       const value=String(info?.value??'');
       const disabled=info&&(num?info.kind!=='Integer':info.kind!=='String');
       const id='cfgField'+controls.length;
-      controls.push({group,k,info,id,value});
+      controls.push({group,k,id,value});
       const attr=' id="'+id+'" aria-label="'+esc(title)+'" data-field="'+k+'" placeholder="'+esc(placeholder)+'"'+
         (disabled?' disabled title="特殊写法，请在原文中编辑"':'');
-      if(multiline)return '<textarea rows="6"'+attr+'>'+esc(value)+'</textarea>';
-      return '<input type="text" autocomplete="off" '+(num?'inputmode="numeric" ':k==='font_family'?'list="cfgFamilies" ':'')+attr+' value="'+esc(value)+'">';
+      return '<input type="text" autocomplete="off" '+(num?'inputmode="numeric" ':'list="cfgFamilies" ')+attr+' value="'+esc(value)+'">';
     }
-    let html='';
-    if(intro){
-      html='<div class="cfgIntro"><label>描述'+field(groups[0],'description','','填写主题描述',true)+'</label>'+
-        '<label>标签'+field(groups[0],'tags','','用逗号或顿号分隔，最多 5 个')+'</label><small id="cfgTagCount"></small></div>';
-    }else{
-      html='<div class="cfgCommon"><label>基础字号'+field(groups[0],'font_size','基础','默认')+'</label>'+
-        '<div><label for="cfgFamily">统一字体</label><div><input id="cfgFamily" list="cfgFamilies" autocomplete="off" placeholder="选择或输入字族"><button id="cfgAll" class="secondary" disabled>应用到各部件</button></div></div></div>'+
-        '<p>统一字体只改变字族，保留各部件的字重和字号。字号填相对基础字号的偏移量，例如 −4 表示小 4 号。</p>'+
-        '<datalist id="cfgFamilies"></datalist><div class="cfgRoles"><div class="cfgHead"><span>部件</span><span>字体</span><span>字重</span><span>字号</span></div>';
-      for(const g of groups.slice(1)){
-        const label=roleName(g.name);
-        html+='<div class="cfgRole"><button '+(g.row?'data-line="'+g.row+'" title="'+esc(g.name)+' · 查看第 '+g.row+' 行"':'disabled')+'>'+esc(label)+'</button>'+
-          field(g,'font_family',label)+field(g,'font_weight',label)+field(g,'font_size',label)+'</div>';
-      }
-      html+='</div><div id="cfgSample">春风又绿江南岸　Aa 123</div><small id="cfgSampleName"></small>';
+    let html='<div class="cfgCommon"><label>基础字号'+field(groups[0],'font_size','基础','默认')+'</label>'+
+      '<div><label for="cfgFamily">统一字体</label><div><input id="cfgFamily" list="cfgFamilies" autocomplete="off" placeholder="选择或输入字族"><button id="cfgAll" class="secondary" disabled>应用到各部件</button></div></div></div>'+
+      '<p>统一字体只改变字族，保留各部件的字重和字号。字号填相对基础字号的偏移量，例如 −4 表示小 4 号。</p>'+
+      '<datalist id="cfgFamilies"></datalist><div class="cfgRoles"><div class="cfgHead"><span>部件</span><span>字体</span><span>字重</span><span>字号</span></div>';
+    for(const g of groups.slice(1)){
+      const label=roleName(g.name);
+      html+='<div class="cfgRole"><button id="cfgRole'+controls.length+'" '+(g.row?'data-line="'+g.row+'" title="'+esc(g.name)+' · 查看第 '+g.row+' 行"':'disabled')+'>'+esc(label)+'</button>'+
+        field(g,'font_family',label)+field(g,'font_weight',label)+field(g,'font_size',label)+'</div>';
     }
+    html+='</div><div id="cfgSample">春风又绿江南岸　Aa 123</div><small id="cfgSampleName"></small>';
     form.innerHTML=html;form.scrollTop=0;
     const base=d.text;
     function patch(){
       confirm.hidden=true;
-      const replace=[],add=new Map();
+      const changes=[];
       let problem='';
-      for(const {group,k,info,id,value} of controls){
+      for(const {group,k,id,value} of controls){
         const el=$('#'+id),num=numeric(k);
         if(el.disabled)continue;
         let next=el.value;
@@ -382,30 +445,11 @@ function createThemeConfig(){
             problem=k==='font_weight'?'字重请填写 1 至 1000 的整数。':group.name==='behavior'?'基础字号请填写正整数。':'部件字号请填写整数，可使用负值。';
           }
         }
-        if(k==='tags'){
-          const labels=next.split(/[,，、]/).map(v=>v.trim()).filter(Boolean);
-          if(labels.length>5||labels.length!==new Set(labels).size)problem='最多 5 个标签，不能重复。';
-          next=labels.join(',');
-        }
         if(k==='font_family'&&!next.trim())problem='请填写字族名称，或在原文中删除该项。';
-        const literal=num?next:quoted(next);
-        if(info)replace.push([info.start,info.length,literal]);
-        else{
-          if(!add.has(group))add.set(group,[]);
-          add.get(group).push(k+' = '+literal);
-        }
+        changes.push({group,k,literal:num?next:quoted(next)});
       }
-      let tail='';
-      for(const [g,values] of add){
-        if(g.add!==undefined)replace.push([g.add,0,'\n'+values.join('\n')]);
-        else tail+='\n['+g.name+']\n'+values.join('\n')+'\n';
-      }
-      let text=base;
-      for(const [at,len,value] of replace.sort((a,b)=>b[0]-a[0]))text=text.slice(0,at)+value+text.slice(at+len);
-      d.text=text+tail;d.problem=problem;
-      track(d);
-      if(intro)$('#cfgTagCount').textContent=$('[data-field=tags]').value.split(/[,，、]/).filter(x=>x.trim()).length+' / 5 个标签';
-      else sample();
+      d.text=patchFields(base,changes);d.problem=problem;
+      track(d);sample();
     }
     function sample(el=document.activeElement){
       const row=el?.closest('.cfgRole')||form.querySelector('.cfgRole');
@@ -425,11 +469,7 @@ function createThemeConfig(){
       const el=$('#'+c.id);
       el.value=c.value;
       el.oninput=patch;
-      if(!intro)el.onfocus=()=>sample(el);
-    }
-    if(intro){
-      $('#cfgTagCount').textContent=$('[data-field=tags]').value.split(/[,，、]/).filter(x=>x.trim()).length+' / 5 个标签';
-      return;
+      el.onfocus=()=>sample(el);
     }
     sample();
     for(const b of form.querySelectorAll('[data-line]'))b.onclick=async()=>{
@@ -506,13 +546,27 @@ function createThemeConfig(){
   save.onclick=()=>run(async()=>{
     const d=current;
     if(!d||!dirty(d)||d.saving||d.problem)return;
-    const previous=document.activeElement;
+    let previous=document.activeElement;
     confirm.hidden=true;d.saving=true;page.inert=true;controls();
     try{
-      if(!await inspect(d)||current!==d)return;
+      if(!await inspect(d)||current!==d||d.analysis.descriptionWarning)return;
       const result=await send('saveThemeConfig',{key:d.key,source:d.source,revision:d.revision,text:d.text});
       drafts.delete(d.id);
       d.original=d.text;d.conflict='';d.failedText=null;
+      if(current===d&&d.tab==='fonts'){
+        // Rebase field spans and section links on the saved text, including newly inserted rows.
+        const top=form.scrollTop,family=$('#cfgFamily').value;
+        const field=form.contains(previous)&&previous.id;
+        const selection=field&&previous instanceof HTMLInputElement?
+          [previous.selectionStart,previous.selectionEnd,previous.selectionDirection]:null;
+        setForm(d);
+        $('#cfgFamily').value=family;$('#cfgAll').disabled=!family.trim();
+        if(field){
+          previous=document.getElementById(field);
+          if(selection)previous?.setSelectionRange(...selection);
+        }
+        form.scrollTop=top;
+      }
       if(result.changed){
         d.revision=result.revision;d.modified=result.modified;d.created=result.created;
         controls();
@@ -568,6 +622,6 @@ function createThemeConfig(){
     }
     return page.contains(e.target)||e.key==='ArrowLeft'||e.key==='ArrowRight';
   }
-  return {available,open,hasDraft,details,mount,unmount,position,key,resize,
+  return {available,hasDraft,readMetadata,saveMetadata,details,mount,unmount,position,key,resize,
     get draftCount(){return drafts.size;},get draftKeys(){return drafts.keys();},discardDraft:id=>drafts.delete(id)};
 }

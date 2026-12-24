@@ -54,7 +54,7 @@ public static class WtmData
     {
         if (!string.IsNullOrEmpty(overrideDir))
         {
-            if (!Path.IsPathRooted(overrideDir))
+            if (!PathUtil.IsAbsolute(overrideDir))
                 throw new ArgumentException("WTM_DATA_DIR 必须是绝对路径。");
             return (Path.GetFullPath(overrideDir), false);
         }
@@ -80,7 +80,7 @@ public static class WtmData
             var raw = ReadUtf8NoBom(locator);
             var parsed = Json.AsDict(Json.Deserialize(raw));
             directory = Json.GetString(parsed, "directory");
-            if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathRooted(directory))
+            if (!PathUtil.IsAbsolute(directory))
                 throw new InvalidDataException();
         }
         catch (Exception ex) when (ex is InvalidDataException || ex is ArgumentException || ex is InvalidOperationException || ex is IOException)
@@ -88,7 +88,7 @@ public static class WtmData
             throw new InvalidOperationException($"WTM 数据目录配置无效，请检查 {locator}", ex);
         }
 
-        var full = Path.GetFullPath(directory);
+        var full = Path.GetFullPath(directory!);
         if (!File.Exists(Path.Combine(full, DatabaseFile)))
             throw new InvalidOperationException($"找不到 WTM 数据库，请检查磁盘和目录 {full}。已停止创建空库。");
         return (full, true);

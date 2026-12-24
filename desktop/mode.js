@@ -30,7 +30,7 @@ function syncMode(s){
   initSidebar(s.sidebar,s.paneWidth);
   if(settingsPane.hidden)applyUiTheme(s.uiTheme);
   styleText(document.documentElement,s.font,s.uiAxes,s.uiRenderName);
-  $('#stage').hidden=!creator;
+  syncStageFilter(s);
   $('#worksPanel').hidden=!creator||!hasLocal(s);
   if(!creator){
     stage.value='all';
@@ -97,7 +97,7 @@ function renderStage(){
   $('#stageTitle').textContent=$('#stageTitle').title=titleOf(t);
   $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',windowNames[stageWindow]].filter(Boolean).join('  ·  ');
   $('#stageDesc').textContent=t.description;
-  $('#stageTags').innerHTML=t.tags.map(tag=>'<span>'+esc(tag)+'</span>').join('');
+  $('#stageTags').innerHTML=t.tags.map(themeTag).join('');
   $('#stageInfo').hidden=!t.description&&!t.tags.length;$('#stageInfo').scrollTop=0;
   $('#stageLike').classList.toggle('liked',fav(t));
   $('#stageLike').title=fav(t)?'取消收藏':'收藏';
@@ -162,6 +162,9 @@ $('#nativeImage').onclick=openStage;
 $('#nativeImage').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openStage();}};
 big.onkeydown=e=>{
   if(e.target.tagName==='SELECT')return;
+  if(!e.isComposing&&e.keyCode!==229&&!e.defaultPrevented&&shortcutAction(e)==='clearTags'){
+    runShortcut(e);return;
+  }
   if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat){e.preventDefault();$('#stageFocus').click();return;}
   if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();stepTheme(e.key==='ArrowLeft'?-1:1);}
 };
@@ -178,7 +181,7 @@ big.onclick=e=>{if(e.target===big)big.close();};
 function previewState(){
   if(!room.hidden||roomPending||metaDrafts.size||themeConfig.draftCount||reading.active||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return null;
   if(!initialized||busy||modal.open||big.open||!settingsPane.hidden||!albumView.hidden||navDrag||groupDrag||$('#groupDraft'))return null;
-  return {selected,scope,paneOpen,layout,style,sort:sort.value,stage:stage.value,quantity:quantity.value,
+  return {selected,scope,paneOpen,layout,style,sort:sort.value,stage:stage.value,licenseScope,quantity:quantity.value,
           tags:[...tags],q:q.value,scroll:$('#scroll').scrollTop,right:$('#paneBody').scrollTop};
 }
 function restoreView(){
@@ -187,7 +190,7 @@ function restoreView(){
   if(byId.has(old.selected))selected=old.selected;
   scope=old.scope;paneOpen=old.paneOpen;q.value=old.q;tags=new Set(old.tags);
   validateScope();
-  sort.value=old.sort;stage.value=old.stage;quantity.value=old.quantity;
+  sort.value=old.sort;stage.value=old.stage;licenseScope=old.licenseScope||'all';quantity.value=old.quantity;
   layout=old.layout;style=old.style;
   $$('.tabs button[data-layout],.tabs button[data-style]').forEach(b=>b.classList.toggle('selected',b.dataset.layout===layout||b.dataset.style===style));
   renderNav();render();showPane();
