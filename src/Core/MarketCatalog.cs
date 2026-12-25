@@ -16,6 +16,8 @@ public sealed class MarketCatalog
     internal sealed record Entry(string Id, string Name, string Version, string Notes, long Published, long Bytes);
     private readonly List<Entry> _entries;
     private readonly Dictionary<string,Entry> _byName = new(StringComparer.Ordinal);
+    // A listing counts even if its version cannot be used for an update.
+    private readonly HashSet<string> _listedNames = new(StringComparer.Ordinal);
     private readonly long _checkedAt;
 
     private MarketCatalog(List<Entry> entries, long checkedAt)
@@ -23,9 +25,12 @@ public sealed class MarketCatalog
         _entries = entries;
         _checkedAt = checkedAt;
         foreach (var entry in entries)
+        {
+            _listedNames.Add(entry.Name);
             if (Parts(entry.Version) != null &&
                 (!_byName.TryGetValue(entry.Name, out var old) || Newer(entry.Version, old.Version)))
                 _byName[entry.Name] = entry;
+        }
     }
 
     private static string[]? Parts(string version)
@@ -152,24 +157,32 @@ public sealed class MarketCatalog
         return new MarketCatalog(entries,stamp);
     }
 
+    private static string FullName(Row item) =>
+        Json.GetString(item,"marketName") ?? Json.GetString(item,"label") ?? "";
+
     internal Entry? Find(Row item)
     {
         if (Json.GetBool(item,"installed") != true || Json.GetBool(item,"builtin") == true) return null;
-        var name = Json.GetString(item,"marketName") ?? Json.GetString(item,"label") ?? "";
-        return _byName.TryGetValue(name,out var entry) ? entry : null;
+        return _byName.TryGetValue(FullName(item),out var entry) ? entry : null;
     }
 
-    internal Row Match(IEnumerable<Row> items)
+    internal Row Match(IEnumerable<Row> items, Version? unpublishedFrom = null)
     {
         var matches = new Row(StringComparer.Ordinal);
+        var unpublished = new Row(StringComparer.Ordinal);
         foreach (var item in items)
         {
+            if (_checkedAt > 0 && unpublishedFrom != null && Json.GetBool(item,"mine") == true
+                && Json.GetBool(item,"builtin") != true && !string.IsNullOrWhiteSpace(FullName(item))
+                && !_listedNames.Contains(FullName(item))
+                && StageRules.Numeric(Json.GetString(item,"version") ?? "") is { } version && version >= unpublishedFrom)
+                unpublished[(string)item["id"]!] = true;
             if (Find(item) is not { } entry) continue;
             matches[(string)item["id"]!] = new Row {
                 ["version"]=entry.Version, ["notes"]=entry.Notes, ["published"]=entry.Published, ["bytes"]=entry.Bytes,
                 ["newer"]=Newer(entry.Version,Json.GetString(item,"version") ?? "")
             };
         }
-        return new Row { ["checkedAt"]=_checkedAt, ["matches"]=matches };
+        return new Row { ["checkedAt"]=_checkedAt, ["matches"]=matches, ["unpublished"]=unpublished };
     }
 }

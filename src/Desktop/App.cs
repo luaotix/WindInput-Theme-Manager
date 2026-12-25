@@ -31,7 +31,7 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.10.0";
+    public const string Release = "0.11.0";
 #if WTM_PREVIEW
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
@@ -800,14 +800,14 @@ sealed partial class MainWindow : Form
         return sb.ToString();
     }
 
-    private string StyleStamp() => Stamp(UiPalette.FileName, "design.css", "style.css", "works.css", "reader.css", "config.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css");
+    private string StyleStamp() => Stamp(UiPalette.FileName, "design.css", "style.css", "works.css", "reader.css", "config.css", "mode.css", "batch.css", "navigation.css", "group.css", "room.css", "cartridge.css");
     private string PageStamp() => Stamp("index.html", "typography.js", "app.js", "works.js", "markdown-it.min.js", "reader.js", "config.js", "mode.js", "preferences.js", "batch.js", "navigation.js", "group.js", "phrases.js", "plans.js", "plan-insights.js", "room.js", "brand.png");
     private string Styles()
     {
         var palettes = UiPalette.Read();
         var css = string.Concat(palettes.Values.Select(p => p.Css)) +
             ReadAsset("design.css") + ReadAsset("style.css") + ReadAsset("works.css") + ReadAsset("reader.css") + ReadAsset("config.css") + ReadAsset("mode.css") +
-            ReadAsset("batch.css") + ReadAsset("navigation.css") + ReadAsset("group.css") + ReadAsset("room.css");
+            ReadAsset("batch.css") + ReadAsset("navigation.css") + ReadAsset("group.css") + ReadAsset("room.css") + ReadAsset("cartridge.css");
         _palettes = palettes;
         if (_windowTheme != null) SetWindowTheme(_windowTheme);
         return css;

@@ -1,6 +1,13 @@
 // 仅在 WTM 的词库工作区运行。保留词库自己的草稿、校验和保存逻辑。
-({options,font})=>{
+({options,font,colors})=>{
   if(!settingsData.font || (options && loading && !$('compatibility').open))return false;
+  let palette=document.getElementById('wtmPalette');
+  if(!palette){
+    palette=document.createElement('style');
+    palette.id='wtmPalette';
+    document.head.append(palette);
+  }
+  palette.textContent=':root[data-ui-theme]{'+colors+'}';
   if(!window.wtmSettings){
     const style=document.createElement('style');
     style.textContent=`

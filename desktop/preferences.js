@@ -293,6 +293,17 @@ function themeChoice(id,name){
       <rect x="210" y="71" width="90" height="43" rx="2" fill="var(--inset)"/>
       <path stroke="var(--edge-accent)" stroke-linecap="round" stroke-width="12" d="M120 93h44 M233 93h44"/>
       <path stroke="var(--text)" stroke-linecap="round" stroke-width="5" d="M103 126h43 M216 126h35"/>
+      ${id==='cartridge'?`<g>
+        <rect x="249" y="13" width="57" height="17" rx="2" fill="#ff796b"/>
+        <rect x="8" y="39" width="62" height="18" rx="5" fill="var(--focus)"/>
+        <path d="M19 48h31" stroke="var(--on-accent)" stroke-width="5" stroke-linecap="round"/>
+        <rect x="12" y="64" width="11" height="11" rx="3" fill="#f5b52b"/>
+        <rect x="12" y="82" width="11" height="11" rx="3" fill="#22b298"/>
+        <rect x="12" y="100" width="11" height="11" rx="3" fill="#ff685b"/>
+        <path fill="#97dacb" d="M90 72v-8l6-6h91l7 6v8z"/>
+        <path fill="var(--focus)" d="M203 72v-8l6-6h91l7 6v8z"/>
+        <rect x="204" y="67" width="102" height="73" rx="6" stroke="var(--focus)" stroke-width="4" fill="none"/>
+      </g>`:''}
     </svg>
     <span><input type="radio" name="uiTheme" value="${id}">${name}</span>
   </label>`;
@@ -530,8 +541,16 @@ function setupDirectories(saved){
     return dirs;
   };
 }
+function showDictionaryVersion(){
+  const label=$('#dictionaryVersion');
+  if(!label||!dictionaryVersions)return;
+  const {workspace,core}=dictionaryVersions;
+  label.textContent=workspace===core?'词库管理 · WDM '+workspace:
+    'WDM 工作区 '+workspace+' · 核心库 '+core+'（版本不一致）';
+}
 function setupAbout(){
   const check=$('#checkUpdate'),status=$('#updateStatus'),details=$('#updateDetails');
+  showDictionaryVersion();
   $('#wtmInfo').prepend($('#aboutLandscape').content.cloneNode(true));
   for(const button of $$('#aboutPrefs [data-site]')){
     button.onclick=e=>{
@@ -558,7 +577,7 @@ function setupAbout(){
     finally{check.disabled=false;}
   };
 }
-function setupStorage(initial,initialLimit){
+function setupStorage(initial,initialLimit,defaultLimit){
   const box=$('#storagePrefs'),list=$('#storageList'),total=$('#storageTotal'),status=$('#storageStatus');
   const refresh=$('#storageRefresh'),root=$('#storageRoot');
   const dataDir=$('#dataDir'),openData=$('#openDataDir'),dataError=$('#dataDirError');
@@ -618,7 +637,7 @@ function setupStorage(initial,initialLimit){
     const valid=cacheLimit.validity.valid,mb=cacheLimit.valueAsNumber;
     const excess=valid&&mb<initialLimit&&cacheBytes!==null&&cacheBytes>mb*1024**2;
     cacheHelp.classList.toggle('error',!valid);
-    cacheHelp.textContent=valid?'默认 500 MB。超出上限时，优先清理最久未查看的预览。':
+    cacheHelp.textContent=valid?`默认 ${defaultLimit} MB。超出上限时，优先清理最久未查看的预览。`:
       cacheLimit.validity.rangeOverflow?'上限过大，请调低数值。':'请填写大于零的整数。';
     consent.hidden=!excess;
     accept.checked=false;
@@ -990,6 +1009,14 @@ function showSettings(origin){
         <div class="settingRow pathSetting"><label for="authorName">${icon('work')}作者名</label>
           <div class="pathRow"><input type="text" id="authorName" autocomplete="off" placeholder="填写主题中的作者名" maxlength="128" value="${esc(s.author)}"></div>
         </div>
+        <div class="settingRow" id="unpublishedPrefs">
+          <div><label class="pendingLabel" for="unpublishedFrom">待发布标记</label>
+            <small>用暖色预览底和名称旁的短条标出达到起始版本、上次检查时市场中没有同名主题的个人作品。</small>
+            <small>在「主题更新」中检查更新可刷新市场目录。留空关闭标记。</small>
+            <small id="unpublishedError" role="alert" hidden></small>
+          </div>
+          <label>起始版本<input id="unpublishedFrom" type="text" autocomplete="off" spellcheck="false" placeholder="关闭" maxlength="32"></label>
+        </div>
         <section id="stagePrefs">
           <div class="prefLabel"><h3>作品阶段</h3><button id="addStage">＋ 添加阶段</button></div>
           <small>只标记自己的作品，按顺序匹配第一条规则。删除全部规则即可关闭。</small>
@@ -1022,6 +1049,7 @@ function showSettings(origin){
         ${themeChoice('nord','Nord 浅色')}
         ${themeChoice('nord-dark','Nord 深色')}
         ${themeChoice('green','青绿')}
+        ${themeChoice('cartridge','彩色机匣')}
       </div>
       <div id="fontPrefs">
         <p id="fontLoading">正在读取已安装字体……</p>
@@ -1104,7 +1132,7 @@ function showSettings(origin){
           <div lang="en">{{WTM_EN}} · {{WTM_SHORT}}</div>
         </div>
         <p>为清风输入法打造的主题画廊与管理工具。</p>
-        ${s.dictionaryEnabled?'<p>词库管理使用 WDM 的词库工作区。</p>':''}
+        ${s.dictionaryEnabled?'<p id="dictionaryVersion">词库管理 · WDM 尚未就绪</p>':''}
       </div>
       <div class="aboutBody">
         <div class="releaseRow">
@@ -1165,6 +1193,9 @@ function showSettings(origin){
   back.focus({preventScroll:true});
   const readDirectories=setupDirectories(s.directories);
   const stages=setupStageRules(s.stageRules);
+  const minimum=$('#unpublishedFrom'), minimumError=$('#unpublishedError');
+  minimum.value=s.unpublishedFrom??'1.0.0';
+  minimum.oninput=()=>{minimumError.hidden=true;minimum.removeAttribute('aria-invalid');};
   bindPathPicker(exe,$('#pickApp'),'pickProgram',s.detected);
   bindPathPicker(opener,$('#pickManager'),'pickManager');
   $('#resetManager').onclick=()=>{opener.value='';};
@@ -1176,7 +1207,7 @@ function showSettings(origin){
   }
   const pages=['general','theme','workspace','key','storage','about'];
   if(s.dictionaryEnabled)pages.push('dictionary');
-  const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100},s.previewLimitMB??500);
+  const storage=setupStorage(s.activityPolicy||{mode:'count',limit:100},s.previewLimitMB??s.previewDefaultLimitMB,s.previewDefaultLimitMB);
   const launch=setupLaunchPhrase();
   // Compare only editable values. Opening a tab can populate font options and
   // storage statistics asynchronously without changing any saved preference.
@@ -1184,7 +1215,7 @@ function showSettings(origin){
   const settingsValues=()=>JSON.stringify([
     enabled,$('#defaultCount').value,$('#searchLimit').value,$('#planNotices').value,$('#dictionaryEnabled').value,
     $('#authorName').value,exe.value,opener.value,choices.querySelector(':checked')?.value,
-    s.directories?readDirectories():null,stages.read(),prefs,shortcuts,draftMainOrder||s.mainOrder,
+    s.directories?readDirectories():null,stages.read(),minimum.value.trim(),prefs,shortcuts,draftMainOrder||s.mainOrder,
     !!invalidFontField()
   ]);
   const initialValues=settingsValues();
@@ -1247,6 +1278,13 @@ function showSettings(origin){
     }
     const uiTheme=choices.querySelector(':checked').value;
     if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
+    const unpublishedFrom=minimum.value.trim();
+    if(enabled&&unpublishedFrom&&(!/^\d+\.\d+(?:\.\d+)?$/.test(unpublishedFrom)||
+        unpublishedFrom.split('.').some(n=>+n>2147483647))){
+      await tab('workspace');
+      minimumError.textContent='请填写 1.0.0 这样的版本号，或留空关闭。';
+      minimumError.hidden=false;minimum.setAttribute('aria-invalid','true');minimum.focus();return;
+    }
     if(enabled&&!await stages.validate(tab))return;
     const directories=enabled?readDirectories():null;
     const leaving=leavingProjects(enabled,directories);
@@ -1264,7 +1302,7 @@ function showSettings(origin){
         planNotices:$('#planNotices').value==='on',
         dictionaryEnabled:$('#dictionaryEnabled').value==='on',
         ...(activityPolicy?{activityPolicy}:{}),...(cachePolicy||{}),
-        ...(enabled?{directories,stageRules:stages.read()}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
+        ...(enabled?{directories,stageRules:stages.read(),unpublishedFrom}:{}),program:exe.value,opener:opener.value,font:prefs,shortcuts,uiTheme,...(draftMainOrder?{mainOrder:draftMainOrder}:{})});
       leaving.discard();
       photoIndexCache=null;clearPaneFrames();albumToken++;collection=null;overview=null;filteredPhotos=[];
       $('#links').replaceChildren();$('#strip').replaceChildren();$('#versions').replaceChildren();

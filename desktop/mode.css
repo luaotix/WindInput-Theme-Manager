@@ -203,6 +203,11 @@ aside:has(#settings[aria-expanded=true]) .navItem.selected:not(:hover){color:var
 .options :is(#resetMainNav,#resetManager) svg{width:16px;height:16px}
 .options #resetManager{padding-inline:5px}
 .options #resetMainNav{justify-content:flex-end}
+#unpublishedPrefs{flex-wrap:wrap}
+#unpublishedPrefs>div{flex:1 1 20rem}
+#unpublishedPrefs small{line-height:1.5}
+#unpublishedPrefs #unpublishedFrom{width:7rem;flex:none}
+#unpublishedError{color:var(--warn)}
 #stagePrefs{container-type:inline-size}
 #stagePrefs small{line-height:1.55}
 #stagePrefs #stageError{color:var(--warn)}

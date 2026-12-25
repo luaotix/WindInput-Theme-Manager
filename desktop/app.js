@@ -181,6 +181,8 @@ function syncStageFilter(settings){
   const current=stage.value, rules=settings.creator?settings.stageRules||[]:[];
   stageRules.clear();
   const options=[new Option('全部状态','all')];
+  if(settings.creator&&settings.unpublishedFrom&&data.market?.checkedAt)
+    options.push(new Option('待发布','unpublished'));
   for(const rule of rules)stageRules.set('rule:'+rule.pattern,rule);
   if(rules.length){
     if(rules.filter(r=>r.final).length>1)options.push(new Option('全部已定稿','release'));
@@ -194,11 +196,12 @@ function syncStageFilter(settings){
   }
   stage.replaceChildren(...options);
   stage.value=options.some(o=>o.value===current)?current:'all';
-  stage.hidden=!rules.length;
+  stage.hidden=options.length===1;
 }
 function matchesStage(t){
   switch(stage.value){
     case 'all':case '':return true;
+    case 'unpublished':return isUnpublished(t);
     case 'release':return isFinal(t);
     case 'draft':return stageRules.get(t.stage)?.final===false;
     case 'other':return !t.mine;
@@ -234,6 +237,40 @@ function hasPhotos(s){return s.hasPictures??!!s.workspace;}
 function hasShelf(items){return items.some(t=>t.project?.shelved);}
 const marketFor=t=>data.market?.matches?.[t.id];
 const hasUpgrade=t=>marketFor(t)?.newer===true;
+const isUnpublished=t=>creator&&data.market?.unpublished?.[t.id]===true;
+const unpublishedHint=()=>'待发布 · '+when(data.market.checkedAt)+' 检查时，市场中没有同名主题';
+let pendingReturn=null;
+function showingAllPending(){
+  return scope==='all'&&stage.value==='unpublished'&&!q.value&&!tags.size&&licenseScope==='all'&&
+    (view!=='names'||installFilter.value==='all');
+}
+const pendingCount=()=>creator&&data.market?.checkedAt?Object.keys(data.market.unpublished||{}).length:0;
+const canLeavePending=(count=pendingCount())=>showingAllPending()||!!pendingReturn&&!count;
+function syncPendingShortcut(){
+  if(scope!=='all'||stage.value!=='unpublished')pendingReturn=null;
+  const count=pendingCount(),active=canLeavePending(count),link=$('#pendingFilter'),badge=$('#pendingBadge');
+  const action=active?(pendingReturn?'返回原筛选':'查看全部主题'):'查看全部待发布作品';
+  link.hidden=!count&&!active;
+  link.textContent=active?action:count+' 款待发布';
+  link.title=action;
+  badge.setAttribute('aria-label','待发布，'+action);
+  badge.setAttribute('aria-pressed',String(active));
+  badge.title=badge.hidden?'':unpublishedHint()+' · '+action;
+}
+$('#pendingFilter').onclick=$('#pendingBadge').onclick=()=>run(async()=>{
+  if(canLeavePending()){
+    const previous=pendingReturn;
+    pendingReturn=null;
+    if(previous){
+      remember();
+      await restorePlace(previous);
+    }else choose('all');
+    return;
+  }
+  // 待发布列表内再次清除搜索、标签等条件时，仍返回最初进入前的位置。
+  pendingReturn??=place();
+  choose('all','unpublished');
+});
 function syncMarket(){
   const count=data.items.filter(hasUpgrade).length,checked=data.market?.checkedAt;
   const toggle=$('#marketToggle'),badge=toggle.querySelector('small'),filter=$('#marketFilter');
@@ -264,6 +301,7 @@ $('#marketCheck').onclick=async e=>{
   try{
     const market=await send('checkThemeUpdates');
     data.market=market;
+    syncStageFilter(data.settings);
     render(false,true);
     showMarketDetail(byId.get(selected));
   }catch(err){
@@ -273,6 +311,9 @@ $('#marketCheck').onclick=async e=>{
 };
 function showMarketDetail(t){
   const box=$('#marketDetail'),entry=t&&marketFor(t);
+  const pending=$('#pendingBadge');
+  pending.hidden=!t||!isUnpublished(t);
+  syncPendingShortcut();
   $('#marketRow').hidden=box.hidden=!entry;
   $('#marketUpdate').hidden=!entry?.newer;
   if(!entry){box.open=false;return;}
@@ -305,7 +346,8 @@ function setState(state,reset=false){
     initDetailSections(state.settings);
     initialized=true;q.focus({preventScroll:true});
   }
-  if(data.settings&&JSON.stringify(data.settings.stageRules)!==JSON.stringify(state.settings.stageRules)){
+  if(data.settings&&(JSON.stringify(data.settings.stageRules)!==JSON.stringify(state.settings.stageRules)||
+      data.settings.unpublishedFrom!==state.settings.unpublishedFrom)){
     stage.value='all';
     resetTravel();
   }
@@ -387,11 +429,12 @@ function renderNav(){
   syncGroupSort();
   $('#heading').title=activeGroup()?groupPath(activeGroup())+' · 右键管理分组':$('#heading').textContent;
 }
-function choose(key){
+function choose(key,stageFilter='all'){
   closeGroupPhrase();
   remember();
   reading.leave();
-  scope=key;licenseScope='all';tags.clear(); q.value='';stage.value='all';
+  scope=key;licenseScope='all';tags.clear(); q.value='';stage.value=stageFilter;
+  if(stageFilter==='unpublished')installFilter.value='all';
   renderNav();render(true);
 }
 // 标签数量取自左栏所选范围，搜索、状态和多选只进一步过滤结果。
@@ -497,12 +540,13 @@ function card(t){
   const recent=sort.value==='recent',date=recent?seen(t):t.updated;
   const extra=sort.value==='used'?used(t)+' 次':when(date,true);
   const dateHint=(recent?'最近使用 ':'更新于 ')+when(date);
+  const pending=isUnpublished(t), hint=pending?unpublishedHint():'';
   const newer=hasUpgrade(t);
   const mark=`<span class="version themeText ${newer?'hasUpgrade':stageClasses(t)}" title="${newer?'可更新至 '+esc(marketFor(t).version):esc(stageName(t))}">${esc(versionOf(t))}${newer?' ↑':''}</span>`;
 
-  return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}" aria-label="${esc(t.label)}">
+  return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}${pending?' unpublished':''}" aria-label="${esc(t.label)}${pending?' · 待发布':''}"${pending?' title="'+esc(hint)+'"':''}>
     <div class="preview waiting" style="--tint:${/^#[\da-f]{6}$/i.test(t.bg)?t.bg:'#ccd9e6'}"><img draggable="false" alt="">${t.installed===false?'<small class="onlyLocal">未安装</small>':''}${active?'<span class="using">'+icon('check')+'使用中</span>':''}</div>
-    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}"><strong class="truncate"><span class="themeText">${esc(t.title)}</span></strong>
+    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}${pending?'&#10;'+esc(hint):''}"><strong class="truncate${pending?' pendingLabel':''}"><span class="themeText">${esc(t.title)}</span></strong>
     <small><span class="truncate"><span class="themeText">${esc(origin)}</span></span>${mark}<time class="themeText">${esc(extra)}</time></small></div>
     <div class="detailTags">${listTags}</div>${licenseMark(t)}${star(t)}
     <button class="icon" data-do="group" title="加入或移出分组">${icon('group')}</button>
@@ -552,6 +596,7 @@ function updateTagFilters(){
   }
 }
 function render(reset=false,refreshTags=false){
+  syncPendingShortcut();
   const items=scopeItems();
   if(refreshTags||tagScope!==scope)buildTagFilters(items);
   if(refreshTags||licenseFilter.dataset.scope!==scope||licenseFilter.dataset.choice!==licenseScope)buildLicenseFilter(items);
@@ -606,7 +651,8 @@ function render(reset=false,refreshTags=false){
 let busyReadOnly=false,afterBusy=null;
 const dictionaryPage=$('#dictionaryPage');
 let dictionaryActive=false,dictionaryLeaving=false,dictionaryReady=false,dictionaryWarm=null,dictionaryEnabled=false,dictionaryProgram='';
-let dictionaryOptions=false;
+let dictionaryOptions=false,dictionaryMount=0;
+let dictionaryVersions=null;
 const dictionaryBounds=()=>({
   left:Math.round(aside.getBoundingClientRect().right*devicePixelRatio),
   top:dictionaryOptions?Math.round($('#prefScroll').getBoundingClientRect().top*devicePixelRatio):0
@@ -646,6 +692,7 @@ function markDictionary(){
   else button.removeAttribute('aria-current');
 }
 function displayDictionary(active,options=false){
+  dictionaryMount++;
   const leavingOptions=dictionaryOptions&&!active;
   dictionaryActive=active;
   dictionaryOptions=options;
@@ -658,6 +705,10 @@ function displayDictionary(active,options=false){
   markDictionary();
 }
 bridge.addEventListener('message',({data:message})=>{
+  if(message.dictionaryVersions){
+    dictionaryVersions=message.dictionaryVersions;
+    showDictionaryVersion();
+  }
   if(message.dictionaryGeneral&&dictionaryActive){
     leaveDictionary(()=>{
       if(settingsPane.hidden)$('#settings').click();
@@ -699,16 +750,18 @@ async function openDictionary(options=false){
   mountDictionary(options);
 }
 async function mountDictionary(options){
+  const mount=dictionaryMount;
   try{
     for(let attempt=0;attempt<2;attempt++){
       await prepareDictionary();
-      if(!dictionaryActive||dictionaryOptions!==options)return;
+      if(mount!==dictionaryMount)return;
       if(await send('showDictionary',{...dictionaryBounds(),options,font:data.settings.font}))return;
-      if(!dictionaryActive||dictionaryOptions!==options)return;
+      if(mount!==dictionaryMount)return;
       dictionaryWarm=null;
     }
     throw new Error('词库界面有变动，请重新进入。');
   }catch(err){
+    if(mount!==dictionaryMount)return;
     dictionaryWarm=null;
     if(dictionaryActive){displayDictionary(false);toast(err.message,true);}
   }
@@ -851,8 +904,10 @@ function showPane(){
   if(pane.hidden){clearPaneFrames();return;}
   $('#paneTitle').textContent=titleOf(t);
   showMarketDetail(t);
-  const badge=!creator?(t.builtin?'内置':'已安装'):t.project?.shelved?'已停做':esc(stageName(t));
-  $('#paneVersion').innerHTML=`<span class="statusTag ${stageClasses(t)}">${badge}</span> ${esc(versionOf(t))}`;
+  const badge=$('#stageBadge');
+  badge.className='statusTag '+stageClasses(t);
+  badge.textContent=!creator?(t.builtin?'内置':'已安装'):t.project?.shelved?'已停做':stageName(t);
+  $('#versionNumber').textContent=versionOf(t);
   $('#paneTags').innerHTML=t.tags.map(themeTag).join('');
   $('#description').textContent=t.description;
   showWorkSummary(t);

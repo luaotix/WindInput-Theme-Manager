@@ -13,13 +13,15 @@ internal sealed class UiPalette
     internal const string FileName = "palettes.json";
     private readonly Dictionary<string,string> colors;
     internal readonly string Css;
+    internal readonly string Variables;
+    internal bool IsDark => colors["scheme"] == "dark";
     internal readonly Color[] TitleStops;
     internal Color this[string role] => ColorTranslator.FromHtml(colors[role]);
 
     private UiPalette(string name, Dictionary<string,string> values)
     {
         colors = values;
-        foreach (var role in new[]{"sky-edge","sky-soft","sky-mid","sky-glow","popup","ink","muted","accent"})
+        foreach (var role in new[]{"sky-edge","sky-soft","sky-mid","sky-glow","paper","popup","ink","muted","accent"})
             if (!values.TryGetValue(role, out var color) || color?.Length != 7)
                 throw new InvalidDataException($"配色 {name} 的 {role} 需要不透明色。");
         if (!values.TryGetValue("scheme", out var scheme) || (scheme != "light" && scheme != "dark"))
@@ -32,8 +34,8 @@ internal sealed class UiPalette
         int Mix(int a, int b) => (a * 16 + b * 15 + 15) / 31;
         TitleStops = new[] { this["sky-edge"], this["sky-soft"], mid, glow,
             Color.FromArgb(Mix(glow.R,mid.R),Mix(glow.G,mid.G),Mix(glow.B,mid.B)) };
-        Css = (name == Manager.UiThemes[0] ? ":root," : "") + "[data-ui-theme=\"" + name + "\"]{" +
-            string.Concat(values.Select(p => "--" + p.Key + ":" + p.Value + ";")) + "}";
+        Variables = string.Concat(values.Select(p => "--" + p.Key + ":" + p.Value + ";"));
+        Css = (name == Manager.UiThemes[0] ? ":root," : "") + "[data-ui-theme=\"" + name + "\"]{" + Variables + "}";
     }
 
     internal static Dictionary<string,UiPalette> Read()

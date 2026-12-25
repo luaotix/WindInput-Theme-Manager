@@ -13,7 +13,7 @@ public sealed class PreviewCache : IDisposable
 {
     public const string DatabaseFile = "previews.sqlite3";
     public const string Prefix = "data:image/png;base64,";
-    public const int DefaultLimitMB = 500;
+    public const int DefaultLimitMB = 100;
     public const long MB = 1024L * 1024;
     const int Format = 1; // renderer revision
     const int ApplicationId = 0x57544D50; // WTMP

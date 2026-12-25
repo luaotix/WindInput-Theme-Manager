@@ -113,10 +113,10 @@
   </section>
   <section id="notice" hidden></section>
   <section id="marketPanel" aria-label="主题更新" hidden>
-    <div role="status"><strong id="marketSummary"></strong><span id="marketTime"></span><span id="marketError" hidden></span></div>
+    <div role="status"><strong id="marketSummary"></strong><button id="pendingFilter" hidden></button><span id="marketTime"></span><span id="marketError" hidden></span></div>
     <button id="marketFilter" hidden>查看可更新</button>
     <button id="marketUpdateAll" class="primary" hidden title="更新全部有新版的已安装主题，可在确认时取消勾选">全部更新</button>
-    <button id="marketCheck" class="secondary" title="联网查询清风主题市场，仅比较版本号">检查更新</button>
+    <button id="marketCheck" class="secondary" title="联网查询清风主题市场，核对主题名称和版本号">检查更新</button>
   </section>
   <div class="toolbar">
     <h1 id="heading">全部主题</h1><span id="count"></span>
@@ -157,7 +157,11 @@
       <div class="paneTitle"><h2 id="paneTitle"></h2><button id="hidePane" class="icon" data-icon="close" title="关闭预览"></button></div>
       <div class="paneMeta">
         <div class="paneVersions">
-          <div id="paneVersion"></div>
+          <div id="paneVersion">
+            <span id="stageBadge" class="statusTag"></span>
+            <button id="pendingBadge" class="statusTag" hidden>待发布</button>
+            <span id="versionNumber"></span>
+          </div>
           <button id="versionJump" hidden></button>
         </div>
         <div class="paneStats">

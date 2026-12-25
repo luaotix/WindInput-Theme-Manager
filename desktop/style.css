@@ -102,7 +102,8 @@ header .search,#refresh,.topActions button{min-height:max(40px,2.45rem);border-r
 #marketPanel span,#marketDetail div{display:block;color:var(--muted);font-size:var(--type-meta);margin-top:3px}
 #marketPanel #marketError{color:var(--danger)}
 #marketFilter,#marketDetail summary,#gallery .hasUpgrade{color:var(--accent-hover);font-weight:var(--weight-selected)}
-#marketToggle:hover,#marketFilter:hover{text-decoration:underline}
+#pendingFilter{margin-inline-start:.75em;color:var(--accent-hover);font-weight:var(--weight-selected);font-size:inherit}
+#marketToggle:hover,#marketFilter:hover,#pendingFilter:hover,#pendingBadge:hover{text-decoration:underline}
 #marketRow{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;margin:6px 0}
 #marketDetail{flex:1 1 12em;min-width:0;font-size:var(--type-control);overflow-wrap:anywhere}
 #marketUpdate{margin-left:auto;font-size:var(--type-meta);min-height:2em;padding:3px 10px}
@@ -147,7 +148,14 @@ select{padding:.25em .55em;color:var(--text);font-size:var(--type-control);borde
 article{cursor:pointer;overflow:hidden;border:1px solid color-mix(in srgb,var(--line) 85%,transparent);position:relative;border-radius:var(--radius-panel);background:var(--card);display:flex;flex-direction:column;transition:border-color .15s,box-shadow .15s;box-shadow:var(--shadow-card);min-width:0}
 #gallery:not(.list) article{padding:5px 5px 0}
 article:hover{border-color:var(--edge-accent);box-shadow:var(--shadow-hover)}
-.preview{position:relative;background:linear-gradient(155deg,color-mix(in srgb,var(--tint) 8%,var(--preview-start)),color-mix(in srgb,var(--tint) 18%,var(--preview-end)));display:flex;align-items:center;justify-content:center;overflow:hidden}
+.preview{
+  --preview-paper:linear-gradient(155deg,color-mix(in srgb,var(--tint) 8%,var(--preview-start)),color-mix(in srgb,var(--tint) 18%,var(--preview-end)));
+  position:relative;background:var(--preview-paper);display:flex;align-items:center;justify-content:center;overflow:hidden
+}
+/* Keep the state color behind the candidate image, over the theme's own preview background. */
+article.unpublished>.preview{
+  background-image:linear-gradient(var(--attention-wash),var(--attention-wash)),var(--preview-paper)
+}
 article .preview{height:clamp(116px,16cqw,176px);flex:none;border-radius:var(--radius-control)}
 .preview img{display:block;width:92%;height:83%;object-fit:contain;filter:drop-shadow(0 5px 6px #13221c17)}
 .preview img:not([src]){display:none}
@@ -272,10 +280,11 @@ article.focused{border-color:var(--focus)}
 .paneStats{margin-left:auto;font-size:var(--type-control);color:var(--muted);user-select:text}
 .paneStats b{color:var(--text);font-weight:var(--weight-emphasis)}
 #paneSize:before{content:"·";margin:0 .26em;color:var(--muted)}
-#paneVersion{min-width:0;display:flex;align-items:center;gap:7px;color:var(--text);font-size:var(--type-control);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.statusTag{background:var(--chip);color:var(--muted);font-size:var(--type-meta);border-radius:var(--radius-small);padding:2px 7px}
+#paneVersion{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;color:var(--text);font-size:var(--type-control);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.statusTag{max-width:100%;background:var(--chip);color:var(--muted);font-size:var(--type-meta);border-radius:var(--radius-small);padding:2px 7px}
 .statusTag.final{background:var(--pale);color:var(--accent)}
 .statusTag.draft{background:var(--warn-soft);color:var(--warn)}
+#pendingBadge{background:var(--attention-surface);color:var(--warn);cursor:pointer;user-select:none}
 .tint-green{--stage-ink:var(--success)}
 .tint-blue{--stage-ink:var(--mark-blue)}
 .tint-purple{--stage-ink:var(--mark-purple)}

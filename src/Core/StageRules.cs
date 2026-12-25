@@ -14,7 +14,7 @@ public sealed class StageRules
     public List<Row> Rows { get; } = new();
 
     // Exact matches keep the spelling of the version. For thresholds, 1.0 equals 1.0.0.
-    private static Version? Numeric(string text) =>
+    internal static Version? Numeric(string text) =>
         Number.IsMatch(text) && Version.TryParse(text, out var v)
             ? new Version(v.Major, v.Minor, Math.Max(0, v.Build)) : null;
 

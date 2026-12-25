@@ -24,7 +24,7 @@ public sealed class Manager : IDisposable
 
     public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "mine", "local", "shelf", "themePhrases", "themePlans", "openDictionary"];
     public static readonly string[] SearchScopes = ["themes", "photos", "room"];
-    public static readonly string[] UiThemes = ["nord", "nord-dark", "green"];
+    public static readonly string[] UiThemes = ["nord", "nord-dark", "green", "cartridge"];
 
     public static readonly Dictionary<string, string> ProjectLinks = new(StringComparer.Ordinal)
     {
@@ -371,7 +371,7 @@ public sealed class Manager : IDisposable
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var row in Db.Query("""
             SELECT key,value FROM prefs WHERE key IN (
-                'opener','uiTheme','workspace','stageRules','nav.authors','nav.series','searchLimit','searchHistory',
+                'opener','uiTheme','workspace','stageRules','unpublishedFrom','nav.authors','nav.series','searchLimit','searchHistory',
                 'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper',
                 'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
                 'phraseExpanded','program','quantity','dictionaryEnabled')
@@ -423,6 +423,7 @@ public sealed class Manager : IDisposable
             ["maxSearchLimit"] = MaxSearchLimit,
             ["activityPolicy"] = Plans.ActivityPolicy(),
             ["previewLimitMB"] = Previews.LimitMB,
+            ["previewDefaultLimitMB"] = PreviewCache.DefaultLimitMB,
             ["searchHistory"] = Json.AsDict(Pref("searchHistory")) ?? new(StringComparer.Ordinal),
             ["directories"] = directories,
             ["folderLabels"] = layout.DisplayLabels,
@@ -434,6 +435,7 @@ public sealed class Manager : IDisposable
             ["workspace"] = workspace,
             ["author"] = Author,
             ["stageRules"] = Pref("stageRules") ?? Array.Empty<object>(),
+            ["unpublishedFrom"] = Pref("unpublishedFrom") as string ?? DefaultUnpublishedFrom,
             ["font"] = Font,
             ["uiAxes"] = Typography.UiAxes(Font),
             ["uiRenderName"] = Typography.UiRenderName(Font),
@@ -478,6 +480,13 @@ public sealed class Manager : IDisposable
         if (author.Length > 128) throw new ArgumentException("制作者名字过长。");
 
         var stages = args.TryGetValue("stageRules", out var rawStages) ? new StageRules(rawStages) : null;
+        string? unpublishedFrom = null;
+        if (args.TryGetValue("unpublishedFrom", out var minimum))
+        {
+            unpublishedFrom = (minimum as string)?.Trim();
+            if (unpublishedFrom == null || (unpublishedFrom.Length > 0 && StageRules.Numeric(unpublishedFrom) == null))
+                throw new ArgumentException("待发布起始版本请填写 1.0.0 这样的版本号，或留空关闭。");
+        }
         string? uiTheme = null;
         if (args.TryGetValue("uiTheme", out var rawUi))
         {
@@ -547,6 +556,7 @@ public sealed class Manager : IDisposable
             if(previewLimit.HasValue)PutPref("previewLimitMB",previewLimit.Value);
             PutPref("creator", creator.Value);
             if (stages != null) PutPref("stageRules", stages.Rows);
+            if (unpublishedFrom != null) PutPref("unpublishedFrom", unpublishedFrom);
             PutPref("workspace", rawWs.Length > 0 ? project : "");
             if (layout != null) PutPref("workspaceDirs", layout.Options);
             else if (args.ContainsKey("workspace")) Db.Execute("DELETE FROM prefs WHERE key='workspaceDirs'");
@@ -706,14 +716,18 @@ public sealed class Manager : IDisposable
         return true;
     }
 
+    private const string DefaultUnpublishedFrom = "1.0.0";
     private MarketCatalog? _market;
     internal MarketCatalog Market => _market ??= MarketCatalog.Load(Db);
     public Dictionary<string, object?> SaveMarket(MarketCatalog catalog)
     {
         catalog.Save(Db);
         _market = catalog;
-        return catalog.Match(Items.Values);
+        return MatchMarket(GetPref("unpublishedFrom") as string ?? DefaultUnpublishedFrom);
     }
+
+    private Dictionary<string, object?> MatchMarket(string minimum) =>
+        Market.Match(Items.Values, Creator ? StageRules.Numeric(minimum) : null);
 
     public Dictionary<string, object?> Snapshot()
     {
@@ -739,11 +753,12 @@ public sealed class Manager : IDisposable
         foreach (var r in Db.Query("SELECT theme, seen, uses FROM recent"))
             recent[r[0]?.ToString() ?? ""] = new[] { Convert.ToInt64(r[1]), Convert.ToInt64(r[2]) };
 
+        var settings = Settings();
         var view = GetPref("namesOnly") is true ? "names" : (GetPref("view") as string ?? "compact");
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["settings"] = Settings(),
-            ["market"] = Market.Match(Items.Values),
+            ["settings"] = settings,
+            ["market"] = MatchMarket((string)settings["unpublishedFrom"]!),
             ["items"] = Items.Values.ToList(),
             ["current"] = Current,
             ["error"] = Error,

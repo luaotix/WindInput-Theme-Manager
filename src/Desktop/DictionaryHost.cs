@@ -32,7 +32,7 @@ sealed partial class MainWindow
     private IDictionarySession? _dictionary;
     private bool _dictionaryVisible;
     private int _dictionaryLeft, _dictionaryTop, _dictionaryGeneration, _dictionaryRequest;
-    private string? _dictionaryTheme;
+    private UiPalette DictionaryPalette => _palettes[_windowTheme ?? Manager.UiThemes[0]];
     private string _dictionaryStamp = "";
 
     private Assembly? ResolveDictionary(object? sender, ResolveEventArgs args)
@@ -92,7 +92,7 @@ sealed partial class MainWindow
     {
         if (closing || _shutdown != null) return;
         if (_roomWindow || checkingDraft) { PostJson(new { id,error="请先结束试打或完成当前操作。" }); return; }
-        if (_dictionary != null) { PostJson(new { id,data=true }); return; }
+        if (_dictionary != null) { PostJson(new { id,data=true,dictionaryVersions=_dictionary.Versions }); return; }
         int generation = ++_dictionaryGeneration;
         try
         {
@@ -113,9 +113,8 @@ sealed partial class MainWindow
             Controls.Add(session.View);
             PositionDictionary();
             _ = session.View.Handle;
-            _dictionaryTheme = _windowTheme ?? Manager.UiThemes[0];
-            await session.Open(_dictionaryTheme);
-            PostJson(new {id,data=session==_dictionary});
+            await session.Open();
+            PostJson(new {id,data=session==_dictionary,dictionaryVersions=session==_dictionary?session.Versions:null});
         }
         catch (Exception ex)
         {
@@ -145,35 +144,26 @@ sealed partial class MainWindow
             int request = ++_dictionaryRequest;
             var options = Json.GetBool(args,"options")==true;
             args.TryGetValue("font",out var font);
-            // InitializeAsync 完成后，WebView 可能还在接收第一批设置或读取方案。
-            var config = Json.Serialize(new {options,font});
+            // 预加载后宿主可能已换色。词库尚未就绪或暂时忙碌时保持隐藏，切页即取消。
+            bool Current() => request==_dictionaryRequest && session==_dictionary && !closing;
             for(int i=0;;i++)
             {
-                string result=await session.Configure(config);
-                if(request!=_dictionaryRequest || session!=_dictionary || closing)
-                {
-                    PostJson(new {id,data=false});
-                    return;
-                }
-                if(result=="true")break;
-                if(result!="false" || i>=300)throw new InvalidOperationException("无法加载词库面板，请刷新后重试。");
+                var palette=DictionaryPalette;
+                var result=await session.Configure(palette,options,font,Current);
+                if(!Current()) { PostJson(new {id,data=false}); return; }
+                if(result=="true" && palette==DictionaryPalette)break;
+                if((result!="true" && result!="false") || i>=300)
+                    throw new InvalidOperationException("无法加载词库面板，请稍后重试。");
                 await Task.Delay(50);
-                if(request!=_dictionaryRequest || session!=_dictionary) { PostJson(new {id,data=false}); return; }
+                if(!Current()) { PostJson(new {id,data=false}); return; }
             }
             _dictionaryVisible = true;
             session.View.BringToFront();
             session.View.Show();
             session.View.Focus();
-            if (_windowTheme!=null && _dictionaryTheme!=_windowTheme)
-                _ = SyncDictionaryTheme(session,_windowTheme);
             PostJson(new {id,data=true});
         }
         catch(Exception ex) { PostJson(new {id,error=ex.GetBaseException().Message}); }
-    }
-
-    private async Task SyncDictionaryTheme(IDictionarySession session,string theme)
-    {
-        if (await session.ApplyTheme(theme) && _dictionary==session) _dictionaryTheme=theme;
     }
 
     private async void HideDictionary(int id)
@@ -216,12 +206,12 @@ sealed partial class MainWindow
     {
         Control View { get; }
         bool Saving { get; }
-        Task Open(string theme);
-        Task<string> Configure(string config);
+        object Versions { get; }
+        Task Open();
+        Task<string> Configure(UiPalette palette, bool options, object? font, Func<bool> current);
         Task<bool> CanHide();
         Task<bool> CanClose();
         void NotifyPhrasesChanged();
-        Task<bool> ApplyTheme(string theme);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -239,6 +229,11 @@ sealed partial class MainWindow
         private readonly string panel;
         public Control View => workspace.View;
         public bool Saving => workspace.Saving;
+        // 预览入口可能复用相邻工程的构建，以本进程实际使用的程序集为准。
+        public object Versions => new {
+            workspace=typeof(DictionaryWorkspace).Assembly.GetName().Version.ToString(3),
+            core=typeof(Wdm.Core.ProfileFormat).Assembly.GetName().Version.ToString(3)
+        };
         public DictionarySession(MainWindow host, string home, string profile, string? install, string? user, string assets)
         {
             this.host = host;
@@ -247,6 +242,7 @@ sealed partial class MainWindow
             workspace = new DictionaryWorkspace(home,profile,assets) {
                 UseHostPaths = true, DefaultInstallation = install, DefaultUserDirectory = user
             };
+            workspace.WindowTheme += _ => workspace.View.DefaultBackgroundColor=host.DictionaryPalette["paper"];
             try
             {
                 var state = Json.AsDict(Json.Deserialize(Wdm.Core.PreferenceFile.Read(layout) ?? "{}"));
@@ -265,9 +261,11 @@ sealed partial class MainWindow
                 host.PostJson(new {dictionaryFailure=message});
             };
         }
-        public async Task Open(string theme)
+        // 词库沿用自己的明暗行为。界面色值始终来自宿主，不改写独立版偏好。
+        private static string BaseTheme(UiPalette palette) => palette.IsDark ? "nord-dark" : "nord";
+        public async Task Open()
         {
-            await workspace.InitializeAsync(theme);
+            await workspace.InitializeAsync(BaseTheme(host.DictionaryPalette));
             if(workspace.View.IsDisposed)return;
             workspace.View.CoreWebView2.WebMessageReceived+=(_,e)=>{
                 if(e.Source!="wdm-local://app/index.html" || host._dictionary!=this || !host._dictionaryVisible)return;
@@ -291,12 +289,19 @@ sealed partial class MainWindow
                 { System.Diagnostics.Trace.WriteLine(ex.Message); }
             };
         }
-        public Task<string> Configure(string args) => workspace.Ready
-            ? workspace.View.ExecuteScriptAsync("("+panel+")("+args+")") : Task.FromResult("false");
+        public async Task<string> Configure(UiPalette palette, bool options, object? font, Func<bool> current)
+        {
+            if(!workspace.Ready)return "false";
+            var theme=BaseTheme(palette);
+            if(workspace.UiTheme!=theme && !await workspace.TrySetUiThemeAsync(theme))return "false";
+            if(!current() || palette!=host.DictionaryPalette)return "false";
+            workspace.View.DefaultBackgroundColor=palette["paper"];
+            var args=Json.Serialize(new {options,font,colors=palette.Variables});
+            return await workspace.View.ExecuteScriptAsync("("+panel+")("+args+")");
+        }
         public Task<bool> CanHide() => workspace.CanHideAsync();
         public Task<bool> CanClose() => workspace.CanCloseAsync();
         public void NotifyPhrasesChanged() => workspace.NotifyPhrasesChanged();
-        public Task<bool> ApplyTheme(string theme) => workspace.TrySetUiThemeAsync(theme);
         public void Dispose() => workspace.Dispose();
     }
 }

@@ -26,8 +26,9 @@ function changeView(name){
   send('view',{value:view}).catch(err=>toast(err.message,true));
 }
 function nameRow(t){
-  return '<label class="nameRow" title="'+esc(t.id)+'"><input type="checkbox" data-key="'+esc(t.id)+'" '+
-    (picks.has(t.id)?'checked':'')+'><span class="truncate themeText">'+esc(titleOf(t))+'</span>'+
+  const pending=isUnpublished(t);
+  return '<label class="nameRow'+(pending?' unpublished':'')+'" title="'+esc(t.id)+(pending?'&#10;'+esc(unpublishedHint()):'')+'"><input type="checkbox" data-key="'+esc(t.id)+'" '+
+    (picks.has(t.id)?'checked':'')+'><span class="truncate themeText'+(pending?' pendingLabel':'')+'">'+esc(titleOf(t))+'</span>'+
     (creator?licenseMark(t):'')+(hasUpgrade(t)?'<span class="hasUpgrade" title="可更新至 '+esc(marketFor(t).version)+'">↑ 可更新</span>':'')+'</label>';
 }
 function updateBatch(rows=matching()){
