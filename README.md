@@ -72,6 +72,16 @@ WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，�
 
 先安装并启动[清风输入法](https://github.com/huanfeng/WindInput)，从 [GitHub Releases](https://github.com/luaotix/WindInput-Theme-Manager/releases/latest) 下载文件名以 `-windows-x64.zip` 结尾的压缩包。完整解压后，双击「清风输入法主题管理器.exe」。
 
+## 清风输入法辅助工具
+
+这是我为[清风输入法](https://github.com/huanfeng/WindInput)开发的一系列开源辅助工具，围绕日常使用中的不同需求制作，均可独立运行，按需选用。
+
+| 工具 | 主要功能 |
+|---|---|
+| **WTM · 清风输入法主题管理器**（当前项目） | 主题预览、试打、分组管理、自动轮换与主题制作 |
+| [WDM · 清风输入法词库管理器](https://github.com/luaotix/WindInput-Dictionary-Manager) | 词条搜索、词库整理、编码编辑与短语管理 |
+| [清风万象模型更新器](https://github.com/luaotix/WindInput-Wanxiang-Updater) | 模型下载、更新、加载验证与权重调节 |
+
 <p align="center">
   <a href="docs/guide.md#快速上手">快速上手</a>　·　<a href="docs/guide.md#个人数据与版本更新">备份与迁移</a>　·　<a href="docs/guide.md#构建和开发">构建与开发</a>　·　<a href="NOTICE.md">LGPL-3.0-only</a>
 </p>
