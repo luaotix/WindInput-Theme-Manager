@@ -40,16 +40,21 @@ public sealed class PreviewCache : IDisposable
         string? Family=null, long? Size=null, long? Weight=null, string[]? Parts=null);
     public sealed record Entry(string Key, int Generation, string Theme, string Version, string Origin, View View);
 
-    public Entry Key(Row item, string engine, string? source, View view)
+    public Entry Key(Row item, string engine, string? source, View view) =>
+        KeyFor(ThemeRows.Read(item), engine, source, view);
+
+    internal Entry KeyFor(ThemeItem item, string engine, string? source, View view)
     {
-        var id=Json.GetString(item,"id")!;
-        var version=Json.GetString(item,"version") ?? "";
-        var origin=Json.GetBool(item,"builtin")==true ? "builtin" :
-            Json.GetBool(item,"installed")==false ? "project" : "installed";
-        // Include the source in the lookup key without storing local paths.
-        var format=view.Scene is "toolbar" or "windows" or "mode_label" ? 2 : Format;
-        var key=PathUtil.Sha256Hex(Json.Serialize(new { Format=format, engine, source, id, version, origin, view }));
-        lock(gate) return new(key,generation,id,version,origin,view);
+        var id = item.Id;
+        var version = item.Version;
+        var origin = item.Builtin ? "builtin" : item.Installed == false ? "project" : "installed";
+        // Keep the persistent key format. Installed copies use version + invalidation at
+        // the write boundary. A working tree can change on disk without a WTM write.
+        var format = view.Scene is "toolbar" or "windows" or "mode_label" ? 2 : Format;
+        var stamp = Json.Serialize(new { Format = format, engine, source, id, version, origin, view });
+        if (origin == "project") stamp += "\n" + item.Revision;
+        var key = PathUtil.Sha256Hex(stamp);
+        lock (gate) return new(key, generation, id, version, origin, view);
     }
 
     public void Dispose()

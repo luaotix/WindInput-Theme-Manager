@@ -1,12 +1,25 @@
+import { $, albumView, esc, icon, modal, nav, phrasePage, settingsPane, toast } from './dom.js';
+import { overlayStack } from './overlays.js';
+import { send } from './host.js';
+import { busy, run, savePreference } from './tasks.js';
+import { activeGroup, authorKey, byId, data } from './library-state.js';
+import { dictionaryWorkspace } from './dictionary-workspace.js';
+import { editGroupIcon, moveGroupFolder } from './group.js';
+import {
+  groupButton, groupById, groupDepth, groupIcon, groupLimit, groupPath, parentSelector, possibleParents
+} from './group-model.js';
+import { sidebar } from './layout-columns.js';
+import { setState } from './library-refresh.js';
+import { reading } from './reader.js';
+import { shortcutAction } from './shortcut-keys.js';
+
+let navActions;
+export function bindNavigation({renderNav,render,groups,removeGroup,choose}){
+  navActions={renderNav,render,groups,removeGroup,choose};
+}
+
 const navSorts={most:'主题数量从多到少',least:'主题数量从少到多',recent:'最近更新优先',oldest:'最早更新优先',manual:'手动排序'};
-symbols.navSort='M3 5h11M3 11h8M3 17h5M18 4v16m-4-4 4 4 4-4';
-symbols.sortUp='M3 5h5M3 11h8M3 17h11M18 20V4m-4 4 4-4 4 4';
-symbols.sortRecent='M13 4a8 8 0 1 0 0 16M10 7v5l3 2M19 5v14m-3-3 3 3 3-3';
-symbols.sortOldest='M13 4a8 8 0 1 0 0 16M10 7v5l3 2M19 19V5m-3 3 3-3 3 3';
-symbols.sortManual='M7 4h1v1H7zM15 4h1v1h-1zM7 11h1v1H7zM15 11h1v1h-1zM7 18h1v1H7zM15 18h1v1h-1z';
-symbols.sortTick='M5 12l4.5 4.5L19 7';
 const navSortIcons={most:'navSort',least:'sortUp',recent:'sortRecent',oldest:'sortOldest',manual:'sortManual'};
-const authorKey=t=>'a:'+(t.author||'').trim().toLowerCase();
 function categoryItems(kind,items,prefs){
   const authors=kind==='authors', entries=new Map();
   for(const t of items){
@@ -30,7 +43,7 @@ function categoryItems(kind,items,prefs){
     return diff||b.count-a.count||a.name.localeCompare(b.name,'zh-CN',{numeric:true});
   });
 }
-function categorySection(kind,title,items,link){
+export function categorySection(kind,title,items,link){
   const prefs=data.settings.navigation[kind], rows=categoryItems(kind,items,prefs);
   if(!rows.length)return '';
   const label=kind==='authors'?'作者排序':'系列排序';
@@ -58,13 +71,13 @@ function categorySection(kind,title,items,link){
 function saveCategory(kind,change){
   const prefs=data.settings.navigation, previous=prefs[kind];
   const next=prefs[kind]={...previous,...change};
-  renderNav();
-  send('navigation',{section:kind,...next}).catch(err=>{
-    if(prefs[kind]===next){prefs[kind]=previous;renderNav();}
+  navActions.renderNav();
+  savePreference('navigation',{section:kind,...next}).catch(err=>{
+    if(prefs[kind]===next){prefs[kind]=previous;navActions.renderNav();}
     toast(err.message,true);
   });
 }
-function toggleCategory(kind){
+export function toggleCategory(kind){
   saveCategory(kind,{folded:!data.settings.navigation[kind].folded});
 }
 function placeSortMenu(menu){
@@ -84,7 +97,18 @@ nav.addEventListener('toggle',e=>{
   placeSortMenu(menu);
   menu.querySelector('[aria-checked=true]').focus({preventScroll:true});
 },true);
-nav.addEventListener('click',e=>{
+function menuBlocked(){
+  return busy||overlayStack.blocking||$('#groupDraft')||$('dialog[open]');
+}
+nav.addEventListener('click',async e=>{
+  const sortButton=e.target.closest('[data-sort-category]');
+  if(sortButton&&dictionaryWorkspace.active){
+    e.preventDefault();
+    const kind=sortButton.dataset.sortCategory;
+    if(!menuBlocked()&&await dictionaryWorkspace.leave()&&!menuBlocked())
+      nav.querySelector('[data-sort-category="'+kind+'"]')?.popoverTargetElement?.showPopover();
+    return;
+  }
   const item=e.target.closest('[data-nav-order]');
   if(!item)return;
   const kind=item.closest('[data-section]').dataset.section;
@@ -100,24 +124,33 @@ nav.addEventListener('keydown',e=>{
   const next={ArrowUp:(i+n-1)%n,ArrowDown:(i+1)%n,Home:0,End:n-1}[e.key];
   if(next!==undefined){e.preventDefault();items[next].focus();}
 });
-function closeSortMenu(){nav.querySelector('.navSortMenu:popover-open')?.hidePopover();}
+export function closeSortMenu(){nav.querySelector('.navSortMenu:popover-open')?.hidePopover();}
 nav.addEventListener('scroll',closeSortMenu);
 window.addEventListener('resize',closeSortMenu);
 
 // 设置页内的调整随保存生效，其他页面拖动后立即记住。
-let draftMainOrder=null;
+export let draftMainOrder=null;
 const navKey=row=>row.dataset.scope||row.id;
-function arrangeMainNav(){
+export function arrangeMainNav(){
   const list=$('#mainNav'),order=draftMainOrder||data.settings.mainOrder;
   if(!list||!order)return;
   const rows=new Map([...list.children].map(row=>[navKey(row),row]));
   for(const key of order)if(rows.has(key))list.append(rows.get(key));
 }
+export function previewMainOrder(order){
+  draftMainOrder=order;
+  arrangeMainNav();
+}
+export function clearMainOrderDraft(saved){
+  if(!draftMainOrder)return;
+  draftMainOrder=null;
+  if(!saved)arrangeMainNav();
+}
 function saveMainOrder(order){
   if(!settingsPane.hidden){draftMainOrder=order;syncSettingsActions();return;}
   const previous=data.settings.mainOrder;
   data.settings.mainOrder=order;
-  send('navigation',{section:'main',order}).catch(err=>{
+  savePreference('navigation',{section:'main',order}).catch(err=>{
     if(data.settings.mainOrder===order){data.settings.mainOrder=previous;arrangeMainNav();}
     toast(err.message,true);
   });
@@ -132,7 +165,7 @@ function saveRowOrder(list){
   if(!kind)return saveMainOrder(order);
   saveCategory(kind,{sort:'manual',order:order.concat(keys.slice(i))});
 }
-let navDrag=null;
+export let navDrag=null;
 function folderDrag(row){
   const group=groupById(+row.dataset.scope.slice(2));
   const parent=group.parent;
@@ -169,8 +202,8 @@ function saveFolderOrder(f){
   run(async()=>{
     const state=await send('orderGroups',{parent:f.parent,previous:f.previous,order});
     data.groups=state.groups;
-    renderNav();
-    if(activeGroup()?.id===f.parent&&$('.childLinks'))render();
+    navActions.renderNav();
+    if(activeGroup()?.id===f.parent&&$('.childLinks'))navActions.render();
     groupButton(gid)?.scrollIntoView({block:'nearest'});
   });
 }
@@ -181,7 +214,7 @@ function sortableRow(target){
 }
 nav.addEventListener('pointerdown',e=>{
   const row=sortableRow(e.target);
-  if(!row||e.button!==0||navDrag||e.pointerType==='touch')return;
+  if(!row||e.button!==0||navDrag||overlayStack.active||e.pointerType==='touch')return;
   navDrag={row,list:row.parentElement,next:row.nextElementSibling,id:e.pointerId,y:e.clientY,start:e.clientY};
   if(row.parentElement.matches('.groupNode'))navDrag.folder=folderDrag(row);
   if(e.isTrusted)row.setPointerCapture(e.pointerId);
@@ -259,8 +292,10 @@ nav.addEventListener('keydown',e=>{
 });
 
 const foldedGroups=new Set();
-const groupButton=gid=>nav.querySelector('[data-scope="g:'+gid+'"]');
-function groupNavigation(draft){
+export function restoreFoldedGroups(ids){
+  for(const id of ids||[])foldedGroups.add(id);
+}
+export function groupNavigation(draft){
   // 编辑时只临时显示输入框所在的路径，不改动手动收起的分组。
   const hidden=new Set(foldedGroups);
   if(draft){
@@ -284,7 +319,7 @@ function groupNavigation(draft){
       </button></div>`;
   }).join('');
 }
-function toggleBranch(gid){
+export function toggleBranch(gid){
   const draft=$('#groupDraft');
   if(draft){
     const owner=groupById(+(draft.dataset.gid||draft.dataset.parent));
@@ -295,22 +330,27 @@ function toggleBranch(gid){
   }
   const folded=!foldedGroups.has(gid);
   if(folded)foldedGroups.add(gid);else foldedGroups.delete(gid);
-  send('groupFolded',{gid,folded}).catch(e=>toast('未能保存分组折叠状态。'+e.message,true));
-  renderNav();
+  savePreference('groupFolded',{gid,folded}).catch(e=>toast('未能保存分组折叠状态。'+e.message,true));
+  navActions.renderNav();
   groupButton(gid)?.focus({preventScroll:true});
 }
-function renameGroup(group){
+export function renameGroup(group){
   if(!group)return toast('请先选择要重命名的分组。');
   startGroup(null,group);
 }
 const groupMenu=$('#groupMenu');
 let menuAnchor=null;
-function closeGroupMenu(){
+export function closeGroupMenu(){
   if(groupMenu.matches(':popover-open'))groupMenu.hidePopover();
 }
-function showGroupMenu(e,group,anchor,keyboard=false){
+async function showGroupMenu(e,group,anchor,keyboard=false){
   e.preventDefault();
-  if(!group||busy||$('#groupDraft')||modal.open)return;
+  if(!group||menuBlocked())return;
+  if(dictionaryWorkspace.active){
+    if(!await dictionaryWorkspace.leave()||menuBlocked())return;
+    group=groupById(group.id);
+    if(!group||!(anchor=groupButton(group.id)))return;
+  }
   closeSortMenu();closeGroupMenu();
   menuAnchor=anchor;
   const canNest=groupDepth(group)<groupLimit;
@@ -330,7 +370,7 @@ function showGroupMenu(e,group,anchor,keyboard=false){
       case 'rename':renameGroup(group);break;
       case 'icon':editGroupIcon(group);break;
       case 'move':moveGroupFolder(group);break;
-      case 'delete':removeGroup(group);break;
+      case 'delete':navActions.removeGroup(group);break;
     }
   };
   const rect=anchor.getBoundingClientRect();
@@ -378,7 +418,7 @@ nav.addEventListener('scroll',closeGroupMenu);
 window.addEventListener('resize',closeGroupMenu);
 window.addEventListener('blur',closeGroupMenu);
 
-function mountGroupDraft(draft){
+export function mountGroupDraft(draft){
   if(draft.dataset.parent){
     const parent=groupButton(draft.dataset.parent)?.closest('.groupNode');
     if(parent)parent.after(draft);
@@ -388,7 +428,7 @@ function mountGroupDraft(draft){
   const row=groupButton(draft.dataset.gid)?.closest('.groupNode');
   if(row){row.hidden=true;row.after(draft);}
 }
-function startGroup(theme=null,group=null,parent=null){
+export function startGroup(theme=null,group=null,parent=null){
   const host=theme?modal:nav;
   if(!theme&&sidebar.collapsed)$('#collapseNav').click();
   const current=host.querySelector('.groupDraft input');
@@ -409,14 +449,14 @@ function startGroup(theme=null,group=null,parent=null){
     draft.insertAdjacentHTML('afterbegin',parentSelector('pickerParent'));
     add.parentElement.before(draft);add.hidden=true;
   }
-  else if(reveal){nav.append(draft);renderNav();}
+  else if(reveal){nav.append(draft);navActions.renderNav();}
   else mountGroupDraft(draft);
   const input=draft.querySelector('input'), [save,cancel]=draft.querySelectorAll('button');
   if(parent)input.placeholder='子文件夹名称';
   if(group){input.value=group.name;input.setAttribute('aria-label','重命名分组');}
   function close(){
     draft.remove();add.hidden=false;
-    if(reveal)renderNav();
+    if(reveal)navActions.renderNav();
     if(group){
       const row=groupButton(group.id);
       if(row){row.closest('.groupNode').hidden=false;row.focus({preventScroll:true});}
@@ -437,11 +477,11 @@ function startGroup(theme=null,group=null,parent=null){
       const showPicker=theme&&modal.open&&draft.isConnected;
       close();
       setState(state);
-      if(showPicker)groups(theme);
+      if(showPicker)navActions.groups(theme);
       else if(!theme&&!group&&albumView.hidden&&settingsPane.hidden&&phrasePage.hidden&&
               $('#groupPhrasePane').hidden&&!reading.active){
         const created=state.groups.find(item=>item.name===name);
-        choose('g:'+created.id);
+        navActions.choose('g:'+created.id);
         groupButton(created.id)?.scrollIntoView({block:'nearest'});
       }
     }finally{
@@ -458,4 +498,9 @@ function startGroup(theme=null,group=null,parent=null){
   input.focus();
   if(group)input.select();
   draft.scrollIntoView({block:'nearest'});
+}
+
+export function syncSettingsActions(){
+  // 查看关于时仍可拖动侧栏入口，出现草稿就要能直接保存或取消。
+  $('#settingsPane > .actions').hidden=!!$('#dictionaryPrefs:not([hidden])')||!$('#aboutPrefs').hidden&&!settingsPane.hasDraft();
 }

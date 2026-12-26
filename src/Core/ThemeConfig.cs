@@ -15,10 +15,9 @@ public static class ThemeConfig
     private const int MaxBytes = 4 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    internal static string Source(Workspace layout, WindClient wind, Dictionary<string, object?> item)
+    internal static string Source(Workspace layout, WindClient wind, ThemeItem item)
     {
-        var pr = item.TryGetValue("project", out var project) ? Json.AsDict(project) : null;
-        if (Json.GetBool(pr, "editable") != true)
+        if (item.Project?.Editable != true)
             throw new InvalidOperationException("请在制作模式下选择可编辑的主题工程。");
         var path = ProjectMeta.SourceFile(layout, item);
         if (PathUtil.IsRelativeTo(path, wind.UserThemesDir) ||
@@ -40,16 +39,20 @@ public static class ThemeConfig
     private static string Plain(byte[] raw) => PathUtil.DecodeUtf8Strict(raw).Replace("\r\n", "\n");
 
     public static Dictionary<string, object?> Read(Workspace? layout, WindClient wind,
-        Dictionary<string, object?> item, Dictionary<string, object?> args)
+        Dictionary<string, object?> item, Dictionary<string, object?> args) =>
+        Read(layout, wind, ThemeRows.Read(item), args);
+
+    internal static Dictionary<string, object?> Read(Workspace? layout, WindClient wind,
+        ThemeItem item, Dictionary<string, object?> args)
     {
-        bool editable = layout != null && ProjectMeta.IsSource(item);
+        bool editable = layout != null && item.Project?.IsSource == true;
         string path;
         if (editable) path = Source(layout!, wind, item);
         else
         {
-            if (Json.GetBool(item, "installed") != true) throw new InvalidOperationException("这款主题没有可查看的配置文件。");
-            var root = Json.GetBool(item, "builtin") == true ? Path.Combine(wind.DataDir, "themes") : wind.UserThemesDir;
-            path = Path.Combine(WindClient.InstalledPath(root, Json.GetString(item, "id")!), "theme.toml");
+            if (item.Installed != true) throw new InvalidOperationException("这款主题没有可查看的配置文件。");
+            var root = item.Builtin ? Path.Combine(wind.DataDir, "themes") : wind.UserThemesDir;
+            path = Path.Combine(WindClient.InstalledPath(root, item.Id), "theme.toml");
         }
 
         var raw = ReadBytes(path);
@@ -65,7 +68,7 @@ public static class ThemeConfig
         {
             ["editable"] = editable, ["text"] = text, ["original"] = original,
             ["source"] = PathUtil.Sha256Hex(path), ["revision"] = revision,
-            ["created"] = WindClient.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path),
+            ["created"] = ThemeScanner.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path),
             ["analysis"] = Inspect(text)
         };
     }
@@ -74,7 +77,11 @@ public static class ThemeConfig
         new("工程文件或路径已变化，未覆盖。请先复制要保留的内容，再重新读取 TOML。");
 
     public static Dictionary<string, object?> Save(string profile, Workspace layout, WindClient wind,
-        Dictionary<string, object?> item, Dictionary<string, object?> args)
+        Dictionary<string, object?> item, Dictionary<string, object?> args) =>
+        Save(profile, layout, wind, ThemeRows.Read(item), args);
+
+    internal static Dictionary<string, object?> Save(string profile, Workspace layout, WindClient wind,
+        ThemeItem item, Dictionary<string, object?> args)
     {
         var path = Source(layout, wind, item);
         var raw = ReadBytes(path);
@@ -86,9 +93,8 @@ public static class ThemeConfig
         if (Utf8.GetByteCount(text) > MaxBytes) throw new InvalidDataException("配置超过 4 MiB。");
         var before = PathUtil.DecodeUtf8Strict(raw);
         var prior = TomlMini.GetTable(TomlMini.Parse(before), "meta");
-        var project = Json.AsDict(item["project"]);
-        if (TomlMini.GetString(prior, "name") != Json.GetString(item, "id") ||
-            (TomlMini.GetString(prior, "version") ?? "") != (Json.GetString(project, "version") ?? "")) throw Changed();
+        if (TomlMini.GetString(prior, "name") != item.Id ||
+            (TomlMini.GetString(prior, "version") ?? "") != item.Project!.Version) throw Changed();
         var updated = ProjectMeta.Encode(raw, RestoreLines(before, text));
         if (updated.Length > MaxBytes) throw new InvalidDataException("配置超过 4 MiB。");
         var stamp = Json.GetString(args, "packageStamp");
@@ -97,7 +103,7 @@ public static class ThemeConfig
 
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(updated));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("请保留 [meta] 段。");
-        if (TomlMini.GetString(meta, "name") != Json.GetString(item, "id"))
+        if (TomlMini.GetString(meta, "name") != item.Id)
             throw new InvalidDataException("请保留原来的 meta.name。工程更名还需要同步目录、素材和索引。");
         var version = TomlMini.GetString(meta, "version");
         if (version != TomlMini.GetString(prior, "version") &&
@@ -121,7 +127,7 @@ public static class ThemeConfig
             if (!changed) return new() { ["changed"] = false };
             var backup = ProjectMeta.Commit(profile, layout, item, path, raw, updated);
             return new() { ["changed"] = true, ["backup"] = backup, ["revision"] = PathUtil.Sha256Hex(updated),
-                ["created"] = WindClient.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path) };
+                ["created"] = ThemeScanner.CreatedMs(path), ["modified"] = PathUtil.MtimeMs(path) };
         }
         return stamp == null ? SaveProject() : PackageMetadata.Save(profile, layout, wind, item, stamp, updated, SaveProject);
     }

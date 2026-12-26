@@ -113,8 +113,8 @@ public static class PlanCli
             {
                 if(id==null&&Take()!="--link")throw Usage();
                 code=Take();
-                GroupPhrase.ValidateCode(code);
-                if(tail.Count!=0){title=Take();GroupPhrase.ValidateTitle(title);}
+                PhraseCommands.ValidateCode(code);
+                if(tail.Count!=0){title=Take();PhraseCommands.ValidateTitle(title);}
             }
             End();
             var draft=id==null?Draft():null;
@@ -166,14 +166,14 @@ public static class PlanCli
                 var key=Id();End();return lib.Plans.CliGet(key);
             case "links":
                 string? plan=tail.Count==0?null:Id();End();
-                return lib.Phrase.ListThemes(true).Where(x=>plan==null||Equals(x["planId"],plan))
+                return lib.Phrase.ReadPlanLinks().Items.Where(x=>plan==null||Equals(x["planId"],plan))
                     .Select(x=>new {id=x["planId"],code=x["code"],name=x["name"],enabled=x["enabled"],outdated=x["outdated"]}).ToArray();
             case "history":
                 var local=Id();
                 int limit=10;
                 if(tail.Count!=0&&(!int.TryParse(Take(),out limit)||limit is <1 or >100))throw Usage();
                 End();
-                return ((Row[])lib.Plans.ActivityPage(new(){["filter"]="local",["id"]=local})["items"]!).Take(limit).ToArray();
+                return ((Row[])lib.Plans.Activity.Page(new(){["filter"]="local",["id"]=local})["items"]!).Take(limit).ToArray();
             default:throw Usage();
         }
     }

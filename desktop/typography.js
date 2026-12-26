@@ -1,5 +1,5 @@
 // Portable UI type scale. No host, network or persistence dependencies.
-const UiType=(()=>{
+export const UiType=(()=>{
   const stack='"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif';
   const roles={body:400,link:450,control:500,emphasis:550,selected:600,name:620,heading:650,strong:700};
   const clamp=(n,min,max)=>Math.max(min,Math.min(n,max));

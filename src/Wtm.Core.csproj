@@ -20,6 +20,11 @@
 
   <ItemGroup>
     <Compile Remove="Desktop\**" />
+    <!-- Keep host-only operations out of the public API. These are the two Desktop assembly names. -->
+    <InternalsVisibleTo Include="清风输入法主题管理器" />
+    <InternalsVisibleTo Include="清风输入法主题管理器 Preview" />
+    <InternalsVisibleTo Include="Wtm.Tests" />
+    <InternalsVisibleTo Include="ManagerUITest" />
   </ItemGroup>
 
   <ItemGroup>

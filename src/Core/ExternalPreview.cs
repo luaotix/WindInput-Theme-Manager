@@ -39,9 +39,18 @@ public sealed class ExternalPreview : IDisposable
         string? source, string scene, Dictionary<string, object?> font,
         PreviewCache? cache=null, string engine="")
     {
+        // Existing callers use the dictionary projection. Desktop supplies its single indexed item.
+        if (item != null && (!item.ContainsKey("id") || Json.GetString(item, "revision") == null))
+            throw new InvalidOperationException("主题版本已变化，请刷新后重试。");
+        SubmitTheme(requestId, item == null ? null : ThemeRows.Read(item), args, reply, source, scene, font, cache, engine);
+    }
+
+    internal void SubmitTheme(int requestId, ThemeItem? item, Dictionary<string, object?> args, Action<object> reply,
+        string? source, string scene, Dictionary<string, object?> font, PreviewCache? cache, string engine)
+    {
         if (_stop.Task.IsCompleted) throw new ObjectDisposedException(nameof(ExternalPreview));
         var reqRev = Json.GetString(args, "revision");
-        if (item == null || item["revision"]?.ToString() != reqRev)
+        if (item == null || item.Revision != reqRev)
             throw new InvalidOperationException("主题版本已变化，请刷新后重试。");
 
         var layout = Json.GetString(args, "layout");
@@ -70,16 +79,16 @@ public sealed class ExternalPreview : IDisposable
             ["size"] = scene != "examples" && Json.GetLong(font,"points") is long size && size is >= 10 and <= 72 ? size : 28,
             ["family"] = scene == "examples" ? "" : Json.GetString(font,"candidate") ?? "",
             ["weight"] = scene == "examples" ? 0 : Json.GetLong(font,"weight") ?? 0,
-            ["key"] = item["id"],
+            ["key"] = item.Id,
             // A warm helper may still hold an older copy. Import once per uncached group.
             ["revision"] = Guid.NewGuid().ToString("N").Substring(0,24),
-            ["builtin"] = item.TryGetValue("builtin", out var b) && b is true,
+            ["builtin"] = item.Builtin,
             ["layout"] = layout,
             ["style"] = style
         };
 
         Volatile.Write(ref _latestRequest[channel], requestId);
-        var entry=cache?.Key(item,engine,source,new(scene,layout,style,Json.GetLong(job,"count"),
+        var entry = cache?.KeyFor(item, engine, source, new(scene, layout, style, Json.GetLong(job, "count"),
             Json.GetString(job,"family"),Json.GetLong(job,"size"),Json.GetLong(job,"weight"),scenes));
         if(entry!=null && Json.GetBool(args,"force")!=true && cache!.Read(entry,scenes.Length) is { } frames)
         {

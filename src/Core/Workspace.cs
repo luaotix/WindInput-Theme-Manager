@@ -6,7 +6,7 @@ using System.Linq;
 namespace Wtm.Core;
 
 /// <summary>
-/// Port of workspace.py. Tracks user-selected independent directories and verifies
+/// Tracks user-selected independent directories and verifies
 /// every read/write stays inside an enabled root without reparse redirection.
 /// </summary>
 public sealed class Workspace
@@ -22,7 +22,7 @@ public sealed class Workspace
 
     public Dictionary<string, string> Roots { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> DisplayLabels { get; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> FolderRoles { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, object?> Options { get; } = new(StringComparer.Ordinal);
     public List<string> Exclude { get; } = new();
 
@@ -59,9 +59,9 @@ public sealed class Workspace
             if (Roots.Values.Any(existing => string.Equals(existing, path, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException($"不能重复指定同一个目录：{path}");
             var name = PathUtil.FileName(path) ?? path;
-            while (Names.ContainsKey(name) || string.Equals(name, "@favorites", StringComparison.Ordinal))
+            while (FolderRoles.ContainsKey(name) || string.Equals(name, "@favorites", StringComparison.Ordinal))
                 name += " · " + label;
-            Names[name] = role;
+            FolderRoles[name] = role;
             DisplayLabels[name] = label;
             Roots[role] = path;
         }
@@ -220,7 +220,7 @@ public sealed class Workspace
     public string? Role(string relative)
     {
         var head = relative.Split('/')[0];
-        return Names.TryGetValue(head, out var role) ? role : null;
+        return FolderRoles.TryGetValue(head, out var role) ? role : null;
     }
 
     public string PreviewName => Options.TryGetValue("previewName", out var v) ? v as string ?? "" : "";
@@ -239,7 +239,7 @@ public sealed class Workspace
             .Where(kv => PathUtil.IsRelativeTo(full, kv.Value))
             .OrderByDescending(kv => PathUtil.SegmentCount(kv.Value))
             .First().Key;
-        var displayName = DisplayLabels.Keys.First(n => Names[n] == role);
+        var displayName = DisplayLabels.Keys.First(n => FolderRoles[n] == role);
         var sub = PathUtil.RelativePath(Roots[role], full);
         return sub == "." ? displayName : $"{displayName}/{sub}";
     }

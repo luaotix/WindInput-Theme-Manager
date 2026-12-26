@@ -97,7 +97,7 @@ public static class WtmData
     public static string Backup(SqliteDb db, string folder)
     {
         Directory.CreateDirectory(folder);
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff");
+        var stamp = BackupStorage.NewStamp();
         var path = Path.Combine(folder, $"library-{stamp}.sqlite3");
         using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         using (var copy = SqliteDb.Open(path, createIfMissing: true))

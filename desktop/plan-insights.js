@@ -1,10 +1,9 @@
+import { $$, esc, icon } from './dom.js';
+import { send } from './host.js';
+import { planTitle } from './plan-catalog.js';
+
 // Inline condition map and execution history. All decisions come from the core.
-let planCatalog=null;
-function planTitle(key){
-  const item=planCatalog?.get(key)||byId.get(key);
-  return item?.title?titleOf(item):key;
-}
-function coverageMap(host,probe,preview){
+export function coverageMap(host,probe,preview){
   host.innerHTML=`<summary>${icon('time')}<strong>条件覆盖图</strong><span></span>${icon('down')}</summary>
     <div class="coverBody">
       <div class="coverHead"><b></b><button class="icon" data-week="-1" aria-label="上一周">${icon('left')}</button>
@@ -22,14 +21,14 @@ function coverageMap(host,probe,preview){
     const date=new Date(checked.slice(0,10)+'T00:00:00Z');
     date.setUTCDate(date.getUTCDate()+7*Number(button.dataset.week));
     if(date.getUTCFullYear()<1||date.getUTCFullYear()>9999)return;
-    probe.value=date.toISOString().slice(0,10)+checked.slice(10);preview('live');
+    probe.value=date.toISOString().slice(0,10)+checked.slice(10);preview({refreshSnapshot:true});
   };
   plot.onmouseover=plot.onfocusin=e=>{if(e.target.dataset.hint) info.textContent=e.target.dataset.hint;};
   plot.onmouseleave=plot.onfocusout=()=>{info.textContent=rest;};
   plot.onclick=e=>{
     const block=e.target.closest('[data-at]');
     if(!block)return;
-    probe.value=block.dataset.at;preview('live');
+    probe.value=block.dataset.at;preview({refreshSnapshot:true});
   };
   function paint({coverage,checkedAt}){
     host.hidden=!coverage;
@@ -77,7 +76,7 @@ function coverageMap(host,probe,preview){
   }
   return paint;
 }
-function activityView(host,id){
+export function activityView(host,id){
   let filter=id?'local':'all',request=0,pages=[null],next=null;
   host.innerHTML=`<summary>${icon('history')}<strong>执行记录</strong><span></span>${icon('down')}</summary>
     <div class="logTools"><div>${id?'<button data-filter="local">当前方案</button>':''}<button data-filter="all">全部</button><button data-filter="failed">失败</button></div>

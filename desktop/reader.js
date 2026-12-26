@@ -1,17 +1,29 @@
+import { $, esc, icon, toast } from './dom.js';
+import { send } from './host.js';
+import { runRead } from './tasks.js';
+import { byId, creator, pane, paneOpen, selected, view } from './library-state.js';
+import { titleOf } from './theme-info.js';
+import { createThemeConfig } from './config.js';
+import { markdownit } from './markdown.js';
+import { navigationHistory } from './navigation-history.js';
+import { shortcutAction } from './shortcut-keys.js';
+
 // Markdown is content, never a navigation target. Only the local host resolves
 // workspace references. No original href or src goes into the live document.
-const reading=(()=>{
+let reading,themeConfig;
+export function initReader({refresh,scan,showMetadata,hasAlbumPhoto,showAlbum}){
   const page=$('#readingPane'),paper=$('#readPaper'),scroll=$('#readScroll');
   const back=$('#readBack'),width=$('#readWidth'),sections=$('#readSections'),contents=$('#readContents');
   const main=$('main'),library=$('#scroll'),body=$('#paneBody');
   let state=null,sequence=0,parser,headings=[],lastHeading=-1,scrollFrame=0;
+  themeConfig=createThemeConfig({open,snapshot,display,copy},{scan,showMetadata});
   function decode(value){try{return decodeURIComponent(value);}catch{return value;}}
   function slug(value){
     return value.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu,'').replace(/\s/g,'-');
   }
   function markdown(){
     if(parser)return parser;
-    const md=window.markdownit({html:false,linkify:false,typographer:false});
+    const md=markdownit({html:false,linkify:false,typographer:false});
     function mark(env,href){
       env.links.push(href||'');
       return ' data-ref="'+(env.links.length-1)+'"';
@@ -69,7 +81,7 @@ const reading=(()=>{
     state=null;headings=[];
   }
   function previous(){
-    if(!state)return;
+    if(!state||state.config&&themeConfig.saving)return;
     const parent=state.parent;
     if(parent){display({...parent,wide:state.wide});return;}
     const entry=state.config?($('#openConfig').hidden?$('#projectConfig'):$('#openConfig')):
@@ -184,14 +196,14 @@ const reading=(()=>{
     }else if(ref?.kind==='image'){
       node.title='查看图片 · '+ref.path;
       click=()=>{
-        if(collection?.item.id===state.key&&collection.images?.some(x=>x.id===ref.id)){
+        if(hasAlbumPhoto(state.key,ref.id)){
           state.position=position();showAlbum(ref.id);
         }else open(ref.path,'',{...ref,source:href.split(/[?#]/,1)[0]});
       };
     }else if(ref?.kind==='file'||ref?.kind==='folder'){
       node.title=ref.file?'打开所在目录 · '+ref.file:'打开目录 · '+ref.path;
       node.classList.add('localPath');
-      click=()=>run(()=>send('recordFolder',{key:state.key,path:ref.path}));
+      click=()=>runRead(()=>send('recordFolder',{key:state.key,path:ref.path}));
     }else if(!image&&/^https?:\/\//i.test(href)){
       node.title='复制网址 · '+href;
       click=()=>copy(href,node);
@@ -283,12 +295,12 @@ const reading=(()=>{
   function open(name,anchor='',photo=null){
     if(name==='theme.toml'){
       if(!themeConfig.available(byId.get(selected)))return;
-      remember();
+      navigationHistory.remember();
       return display({key:selected,name,config:true,...(anchor?{tab:anchor}:{}),wide:false,
         detailTop:body.scrollTop,listTop:library.scrollTop});
     }
     if(!creator||!byId.get(selected)?.project)return;
-    remember();
+    navigationHistory.remember();
     const parent=snapshot();
     const task=display({key:selected,name,anchor,photo,parent,wide:!!state?.wide,
       detailTop:state?.detailTop??body.scrollTop,listTop:state?.wide?state.listTop:library.scrollTop});
@@ -317,9 +329,7 @@ const reading=(()=>{
     }
     return !e.altKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight');
   }
-  return {open,sync,leave,key,snapshot,display,available,copy,get active(){return !!state;}};
-})();
-// The legacy host shares these assets but has no TOML commands.
-const themeConfig=typeof createThemeConfig==='function'?createThemeConfig():{
-  draftCount:0,hasDraft:()=>false,available:()=>false,details(){}
-};
+  reading={open,sync,leave,key,snapshot,display,available,copy,get active(){return !!state;}};
+}
+
+export { reading, themeConfig };

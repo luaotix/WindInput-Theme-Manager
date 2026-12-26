@@ -56,13 +56,14 @@ function Publish-WtmPackage([string]$Staged, [string]$Target) {
 Push-Location -LiteralPath $root
 try {
     $entries = [ordered]@{}
-    # Keep the allowlist explicit. New desktop files need a review before they can ship.
-    $assets = @(
-        'app.ico', 'app.js', 'brand.png', 'index.html', 'preferences.js', 'dictionary-panel.js', 'design.css', 'typography.js', 'style.css', 'palettes.json',
-        'batch.css', 'batch.js', 'cartridge.css', 'group.css', 'group.js', 'mode.css', 'mode.js',
-        'reader.css', 'reader.js', 'config.css', 'config.js', 'markdown-it.min.js',
-        'navigation.css', 'navigation.js', 'phrases.js', 'plans.js', 'plan-insights.js', 'room.css', 'room.js', 'works.css', 'works.js'
-    )
+    # The WebView, Preview watcher and package use the same reviewed asset list.
+    $manifest = Get-Content -LiteralPath 'desktop\assets.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+    $assets = @('assets.json') + $manifest.modules + $manifest.styles + $manifest.files
+    if (($assets | Where-Object { $_ -cnotmatch '\A[a-z][a-z0-9-]*(?:\.min)?\.(?:js|css|json|html|ico|png)\z' }) -or
+        ($assets | Group-Object | Where-Object Count -ne 1) -or
+        $manifest.modules -cnotcontains 'app.js' -or $manifest.modules -contains 'dictionary-panel.js' -or
+        ($manifest.modules | Where-Object { $_ -cnotmatch '\.js\z' }) -or
+        ($manifest.styles | Where-Object { $_ -cnotmatch '\.css\z' })) { throw 'Invalid desktop asset list' }
     $desktop = @(Get-ChildItem -LiteralPath 'desktop' -Force)
     if ($desktop | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }) {
         throw 'Unexpected directory or link in desktop/'

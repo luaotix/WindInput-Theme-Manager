@@ -83,6 +83,19 @@ public sealed class TrialRoom
 
     public string Restore()
     {
+        if (_lease != null) return RestoreCore();
+        if (_lib.GetPref(JournalKey) == null) return "";
+        // Only the window holding the trial lease may restore a live journal.
+        // After a crash, acquire both the writer lock and a temporary lease.
+        return SwitchGate.Enter(() =>
+        {
+            using var recovery = SwitchGate.StartTrial();
+            return RestoreCore();
+        });
+    }
+
+    private string RestoreCore()
+    {
         var record = Json.AsDict(_lib.GetPref(JournalKey));
         if (record == null) return "";
         var original = Json.AsDict(record["original"]) ?? throw new InvalidDataException("试打恢复记录损坏。");
@@ -127,10 +140,16 @@ public sealed class TrialRoom
         Failed = true;
         var notice = Restore();
         Original = Desired = null;
-        _lease?.Dispose();
-        _lease = null;
+        ReleaseLease();
         Failed = Paused = false;
         return notice;
+    }
+
+    // Keep the lease after an interactive failure until retry or final disposal.
+    internal void ReleaseLease()
+    {
+        _lease?.Dispose();
+        _lease = null;
     }
 
     public Dictionary<string, object?> State() => new(StringComparer.Ordinal)

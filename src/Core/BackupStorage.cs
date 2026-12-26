@@ -11,9 +11,8 @@ namespace Wtm.Core;
 // Only the four WTM-generated layouts have a retention policy. Other files are counted separately.
 public sealed class BackupStorage
 {
-    private const int PhraseLimit = 100, MetadataLimit = 10, PackageDays = 30;
-    private const string Stamp = "yyyyMMdd-HHmmss-ffffff";
-    private static readonly string[] Managed = ["Phrases","ThemeMetadata","Uninstalled","Overwritten"];
+    private const int PhraseLimit = 100, MetadataLimit = 10;
+    private static readonly string[] Managed = ["Phrases","ThemeMetadata",ThemeBackupPolicy.Uninstalled.Category!,ThemeBackupPolicy.Overwritten.Category!];
     private static readonly Regex PhraseFile = new(@"\A(\d{8}-\d{6}-\d{6})-[a-f0-9]{32}\.json\z");
     private static readonly Regex MetadataFile = new(@"\A[a-f0-9]{64}\.toml\z");
     private static readonly Regex ThemeFolder = new(@"\A[a-f0-9]{16}\z");
@@ -23,6 +22,9 @@ public sealed class BackupStorage
     private readonly HashSet<string> _warnings = new();
     private sealed record Item(string Key, string Path, long Size, DateTime Modified, DateTime Created);
     public BackupStorage(string profile) => _root = Path.Combine(Path.GetFullPath(profile),"Backups");
+
+    private const string Stamp = "yyyyMMdd-HHmmss-ffffff";
+    internal static string NewStamp() => DateTime.Now.ToString(Stamp, CultureInfo.InvariantCulture);
 
     private static bool Timestamp(string value, out DateTime time) =>
         DateTime.TryParseExact(value, Stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
@@ -36,7 +38,7 @@ public sealed class BackupStorage
                 if (match.Success && Timestamp(match.Groups[1].Value, out _)) return category;
                 break;
             case "ThemeMetadata" when ThemeFolder.IsMatch(parent) && MetadataFile.IsMatch(name):
-            case "Uninstalled" or "Overwritten" when Timestamp(parent,out _) && name.EndsWith(".wtheme",StringComparison.OrdinalIgnoreCase):
+            case var _ when ThemeBackupPolicy.IsManaged(category) && Timestamp(parent,out _) && name.EndsWith(".wtheme",StringComparison.OrdinalIgnoreCase):
                 return category;
         }
         return "Other";
@@ -101,8 +103,8 @@ public sealed class BackupStorage
         foreach(var f in Overflow(files.Where(f=>f.Key=="Phrases"),PhraseLimit)) yield return f;
         foreach(var group in files.Where(f=>f.Key=="ThemeMetadata").GroupBy(f=>Path.GetDirectoryName(f.Path)))
             foreach(var f in Overflow(group,MetadataLimit)) yield return f;
-        var cutoff = utc.AddDays(-PackageDays);
-        foreach(var f in files.Where(f=>f.Key is "Uninstalled" or "Overwritten"))
+        var cutoff = utc.AddDays(-ThemeBackupPolicy.RetentionDays);
+        foreach(var f in files.Where(f=>ThemeBackupPolicy.IsManaged(f.Key)))
             if (f.Modified <= cutoff && Timestamp(new FileInfo(f.Path).Directory!.Name,out var batch)
                 && batch.ToUniversalTime() <= cutoff) yield return f;
     }
@@ -126,9 +128,9 @@ public sealed class BackupStorage
             return data != null && !string.IsNullOrEmpty(Json.GetString(data,"code"))
                 && !string.IsNullOrEmpty(Json.GetString(data,"text")) && Json.GetBool(data,"enabled") != null;
         }
-        if (item.Key is not ("Uninstalled" or "Overwritten")) return false;
-        var meta = ThemeActions.PackageMeta(item.Path);
-        return ThemeActions.MatchesExportName(item.Path,meta.Name,meta.Version);
+        if (!ThemeBackupPolicy.IsManaged(item.Key)) return false;
+        var meta = ThemeArchive.Identity(item.Path);
+        return ThemeBackupPolicy.MatchesExportName(item.Path,meta.Name,meta.Version);
     }
 
     private (int count,long bytes) Remove(IEnumerable<Item> files)
@@ -164,7 +166,12 @@ public sealed class BackupStorage
     {
         var now = DateTime.UtcNow;
         if (category == null && now.Date == _lastRun.Date) return;
-        if (category == null) _lastRun = now;
+        if (category == null)
+        {
+            _lastRun = now;
+            _warnings.Clear();
+        }
+        else _warnings.Remove(category);
         try { Remove(Expired(Scan(category),now)); }
         catch (Exception) { _warnings.Add(category ?? "Other"); }
     }
@@ -190,7 +197,7 @@ public sealed class BackupStorage
             var token = "";
             if (files.Count != 0 && category != "Other")
             {
-                token = GroupPhrase.RandomHex16();
+                token = OperationToken.Create();
                 _pending[token] = files;
             }
             groups.Add(new Row {
@@ -200,7 +207,7 @@ public sealed class BackupStorage
             });
         }
         return new Row { ["groups"]=groups, ["count"]=all.Count, ["bytes"]=all.Sum(f=>f.Size),
-            ["path"]=_root, ["phrases"]=PhraseLimit, ["versions"]=MetadataLimit, ["days"]=PackageDays };
+            ["path"]=_root, ["phrases"]=PhraseLimit, ["versions"]=MetadataLimit, ["days"]=ThemeBackupPolicy.RetentionDays };
     }
 
     // A one-use handle binds confirmation to the exact category and files displayed by the settings page.

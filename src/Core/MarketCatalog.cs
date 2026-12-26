@@ -157,30 +157,27 @@ public sealed class MarketCatalog
         return new MarketCatalog(entries,stamp);
     }
 
-    private static string FullName(Row item) =>
-        Json.GetString(item,"marketName") ?? Json.GetString(item,"label") ?? "";
-
-    internal Entry? Find(Row item)
+    internal Entry? Find(ThemeItem item)
     {
-        if (Json.GetBool(item,"installed") != true || Json.GetBool(item,"builtin") == true) return null;
-        return _byName.TryGetValue(FullName(item),out var entry) ? entry : null;
+        if (item.Installed != true || item.Builtin) return null;
+        return _byName.TryGetValue(item.MarketName,out var entry) ? entry : null;
     }
 
-    internal Row Match(IEnumerable<Row> items, Version? unpublishedFrom = null)
+    internal Row Match(IEnumerable<ThemeItem> items, Version? unpublishedFrom = null)
     {
         var matches = new Row(StringComparer.Ordinal);
         var unpublished = new Row(StringComparer.Ordinal);
         foreach (var item in items)
         {
-            if (_checkedAt > 0 && unpublishedFrom != null && Json.GetBool(item,"mine") == true
-                && Json.GetBool(item,"builtin") != true && !string.IsNullOrWhiteSpace(FullName(item))
-                && !_listedNames.Contains(FullName(item))
-                && StageRules.Numeric(Json.GetString(item,"version") ?? "") is { } version && version >= unpublishedFrom)
-                unpublished[(string)item["id"]!] = true;
+            if (_checkedAt > 0 && unpublishedFrom != null && item.Mine
+                && !item.Builtin && !string.IsNullOrWhiteSpace(item.MarketName)
+                && !_listedNames.Contains(item.MarketName)
+                && StageRules.Numeric(item.Version) is { } version && version >= unpublishedFrom)
+                unpublished[item.Id] = true;
             if (Find(item) is not { } entry) continue;
-            matches[(string)item["id"]!] = new Row {
+            matches[item.Id] = new Row {
                 ["version"]=entry.Version, ["notes"]=entry.Notes, ["published"]=entry.Published, ["bytes"]=entry.Bytes,
-                ["newer"]=Newer(entry.Version,Json.GetString(item,"version") ?? "")
+                ["newer"]=Newer(entry.Version,item.Version)
             };
         }
         return new Row { ["checkedAt"]=_checkedAt, ["matches"]=matches, ["unpublished"]=unpublished };

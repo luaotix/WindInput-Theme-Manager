@@ -114,15 +114,35 @@ public static class Json
         return val is bool b ? b : null;
     }
 
-    public static long? GetLong(Dictionary<string, object?>? dict, string key)
+    internal static long? AsLong(object? value) => value switch
     {
-        if (dict == null || !dict.TryGetValue(key, out var val) || val == null) return null;
-        return val switch
-        {
-            int i => i,
-            long l => l,
-            _ => null
-        };
+        int i => i,
+        long l => l,
+        _ => null
+    };
+
+    public static long? GetLong(Dictionary<string, object?>? dict, string key) =>
+        dict != null && dict.TryGetValue(key, out var value) ? AsLong(value) : null;
+
+    internal static List<string> GetStringList(Dictionary<string, object?> args, string key)
+    {
+        var result = new List<string>();
+        foreach (var item in ListItems(args, key)) result.Add(item?.ToString() ?? "");
+        return result;
+    }
+
+    internal static List<long> GetLongList(Dictionary<string, object?> args, string key)
+    {
+        var result = new List<long>();
+        foreach (var item in ListItems(args, key))
+            result.Add(AsLong(item) ?? throw new ArgumentException("参数列表无效。"));
+        return result;
+    }
+
+    private static object?[] ListItems(Dictionary<string, object?> args, string key)
+    {
+        if (!args.TryGetValue(key, out var raw) || raw == null) return [];
+        return AsArray(raw) ?? throw new ArgumentException("参数列表无效。");
     }
 
     public static double? GetDouble(Dictionary<string, object?>? dict, string key)

@@ -13,7 +13,8 @@ namespace Wtm.Core;
 public static class PathUtil
 {
     private static readonly Regex ReservedNameRegex =
-        new(@"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        new(@"^(con|prn|aux|nul|com\d|lpt\d)[ ]*(\.|$)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly char[] InvalidFileChars =
         Path.GetInvalidFileNameChars().Concat(['<', '>', ':', '"', '/', '\\', '|', '?']).Distinct().ToArray();
@@ -217,7 +218,7 @@ public static class PathUtil
             || text != Path.GetFileName(text)
             || text[text.Length - 1] is '.' or ' '
             || text.IndexOfAny(InvalidFileChars) >= 0
-            || text.Any(c => c < 0x20)
+            || text.Any(c => c is < '\x20' or '\x7f')
             || IsReservedName(text))
         {
             throw new ArgumentException("无效的作品目录名");

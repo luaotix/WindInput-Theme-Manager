@@ -6,7 +6,8 @@
 <link rel="icon" href="data:,">
 <title>{{WTM_NAME}} · {{WTM_VERSION}}</title>
 <style>/*APP_CSS*/</style>
-<body class="reader" data-restore="RESTORE_STATE">
+<body class="reader" data-restore="RESTORE_STATE" data-name="{{WTM_NAME}}" data-english-name="{{WTM_EN}}"
+      data-short-name="{{WTM_SHORT}}" data-version="{{WTM_VERSION}}">
 <aside>
   <div class="brand" role="img">
     <div id="brandMode"><span class="wordmark">{{WTM_SHORT}}</span><span class="studioName">工作台</span><small></small></div>
@@ -457,6 +458,6 @@
 </div>
 <div id="toast" role="status" hidden></div>
 <div id="dropHint" hidden><span data-icon="upload"></span>松开以导入 .wtheme 主题包</div>
-<script src="/desktop/app.js"></script>
+<script type="module" src="/desktop/app.js"></script>
 </body>
 </html>

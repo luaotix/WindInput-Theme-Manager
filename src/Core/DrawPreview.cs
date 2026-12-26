@@ -5,144 +5,151 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 namespace Wtm.Core;
 
-public sealed partial class ThemePlans
+internal readonly record struct DrawPreviewOptions(bool IncludeChances, int SampleCount)
 {
-    private static Row DrawAdvice(Row target,List<string> keys,Dictionary<string,string> series)
+    internal static DrawPreviewOptions AdviceOnly => new(false, 0);
+
+    internal static DrawPreviewOptions Read(Row input)
     {
-        var settings=Json.AsDict(Field(target,"draw"))??new Row();
-        var warnings=new List<string>();
-        var issues=new List<Row>();
-        var hints=new List<string>();
-        int n=keys.Count;
-        bool weighted=settings.Keys.Any(k=>k is "favorite" or "fresh" or "prefer" or "weights");
-        bool balance=Json.GetBool(settings,"balance")==true;
-        var groups=keys.GroupBy(k=>series.TryGetValue(k,out var s)?s:"",StringComparer.OrdinalIgnoreCase).ToList();
-        if(n is 1 or 2) hints.Add(n==1?"只有一款，已在使用时保持不变。":"仅两款，排除当前主题后会交替使用。");
-        if(n>1 && Json.GetLong(settings,"cooldown")>=n-1)
+        var count = input.ContainsKey("drawCount") ? Json.GetLong(input, "drawCount") : 0;
+        var includeChances = Json.GetBool(input, "includeChances");
+        // Older callers requested advice with -1 and probabilities with 0.
+        if (!input.ContainsKey("includeChances"))
         {
-            issues.Add(new(){["field"]="draw.cooldown",["issue"]="cooldown_may_force_rotation",
-                ["pool"]=n,["value"]=settings["cooldown"],["suggest"]="auto"});
-            warnings.Add($"共 {n} 款，冷却 {settings["cooldown"]} 款可能变成固定轮换。建议改用智能冷却。");
+            if (count == -1) return AdviceOnly;
+            includeChances = true;
         }
-        if(S(settings,"cooldown")=="auto")
-            hints.Add($"当前范围的智能冷却上限为 {SmartCooldown(n,n-1)} 款，候选不足时自动缩减。");
-        if(Json.GetBool(settings,"avoid")==true && n>1 && groups.Count==1)
-            hints.Add("范围内只有一个系列或都没有系列，同系列避让无法进一步筛选。");
-        if(balance && weighted)
+        if (includeChances == null || count is not (0 or 10 or 100) || (!includeChances.Value && count != 0))
+            throw new ArgumentException("请选择有效的试算次数。");
+        return new(includeChances.Value, (int)count.Value);
+    }
+}
+
+internal sealed class DrawPreview(PlanReferences references, PlanSources sources)
+{
+    internal static DrawHints Advice(ThemePlan target, List<string> keys, Dictionary<string, string> series)
+    {
+        var settings = target.Source.Settings;
+        var warnings = new List<string>();
+        var issues = new List<DrawIssue>();
+        var hints = new List<string>();
+        int n = keys.Count;
+        bool weighted = settings.Weighted;
+        bool balance = settings.BalanceSeries;
+        var groups = keys.GroupBy(k => series.TryGetValue(k, out var s) ? s : "", StringComparer.OrdinalIgnoreCase).ToList();
+        if (n is 1 or 2) hints.Add(n == 1 ? "只有一款，已在使用时保持不变。" : "仅两款，排除当前主题后会交替使用。");
+        if (n > 1 && settings.Cooldown >= n - 1)
         {
-            if(n>1 && !groups.Any(g=>g.Key!="" && g.Count()>1))
+            issues.Add(new("draw.cooldown", "cooldown_may_force_rotation", n, settings.Cooldown));
+            warnings.Add($"共 {n} 款，冷却 {settings.Cooldown} 款可能变成固定轮换。建议改用智能冷却。");
+        }
+        if (settings.Automatic)
+            hints.Add($"当前范围的智能冷却上限为 {PlanDraw.SmartCooldown(n, n - 1)} 款，候选不足时自动缩减。");
+        if (settings.AvoidSeries && n > 1 && groups.Count == 1)
+            hints.Add("范围内只有一个系列或都没有系列，同系列避让无法进一步筛选。");
+        if (balance && weighted)
+        {
+            if (n > 1 && !groups.Any(g => g.Key != "" && g.Count() > 1))
             {
-                issues.Add(new(){["field"]="draw.balance",["issue"]="balance_cancels_weights",["suggest"]=false});
+                issues.Add(new("draw.balance", "balance_cancels_weights"));
                 warnings.Add("各系列都只有一款或没有系列，系列均衡会抵消所有加权。");
             }
             else hints.Add("系列均衡下，各组机会相同，权重只影响组内选择。");
         }
-        if(weighted && S(target,"mode")=="round")
+        if (weighted && target.Order == PlanOrder.Round)
             hints.Add("单轮随机中，加权只改变抽取顺序，每轮每款仍只抽一次。");
-        if(S(target,"scope")=="fav" && settings.ContainsKey("favorite"))
+        if (target.Source.Scope == "fav" && settings.Favorite != null)
             hints.Add("范围内全是收藏，统一加权不会改变概率。");
-        return new Row { ["warnings"]=warnings,["hints"]=hints,["issues"]=issues };
+        return new DrawHints(warnings, hints, issues);
     }
 
-    // -1 only checks the configuration. Detailed estimates run on demand for one destination.
-    private void PreviewDraw(Row result,Row plan,DateTimeOffset instant,int count)
+    internal void Calculate(PlanPreviewResult preview, ThemeCatalogSnapshot catalog, DateTimeOffset instant, DrawPreviewOptions options)
     {
-        var at=instant.DateTime;
-        var series=_installed.GroupBy(x=>S(x,"id"),StringComparer.Ordinal)
-            .ToDictionary(g=>g.Key,g=>S(g.First(),"series").Trim(),StringComparer.Ordinal);
-        Row target=plan;
-        if(IsConditional(plan))
+        var plan = preview.Plan;
+        var selection = preview.Selection;
+        var series = catalog.Items.GroupBy(item => item.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Series.Trim(), StringComparer.Ordinal);
+
+        if (plan.Kind == PlanKind.Calendar)
         {
-            var (binding,number)=Resolve(plan,at);
-            var advice=new List<Row?>();
-            int index=0,activeIndex=number==0?Rules(plan).Length+1:number;
-            foreach(var dest in Destinations(plan))
+            var matched = plan.Match(instant.DateTime);
+            var advice = new List<DrawHints?>();
+            foreach (var rule in plan.Destinations)
             {
-                index++;
-                if(dest is "") { advice.Add(null);continue; }
-                if(dest is string && activeIndex!=index) { advice.Add(null);continue; }
-                try
+                // Keep an entry for every editor slot, including an empty fallback.
+                // Inactive references are edited in the referenced plan itself.
+                if (rule == matched)
                 {
-                    var item=BoundTarget(dest,plan);
-                    if(activeIndex==index) target=item;
-                    advice.Add(S(item,"mode")=="cycle" ? null : DrawAdvice(item,Pool(item,_installed),series));
+                    advice.Add(selection != null && selection.Target.Order != PlanOrder.Cycle
+                        ? Advice(selection.Target, selection.Keys, series) : null);
                 }
-                catch(Exception ex) when(ex is ArgumentException or InvalidOperationException) { advice.Add(null); }
+                else if (rule.Direct != null)
+                {
+                    try
+                    {
+                        var source = references.BoundTarget(rule, plan);
+                        advice.Add(source.Order == PlanOrder.Cycle ? null :
+                            Advice(source, sources.Pool(source.Source, catalog), series));
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { advice.Add(null); }
+                }
+                else advice.Add(null);
             }
-            result["advice"]=advice;
-            if(binding is "" || result.ContainsKey("targetWarning")) return;
-            if(binding is not string) target["seen"]=Strings(DirectRounds(plan),RoundKey(target));
+            preview.Advice = advice;
         }
-        else if(S(target,"mode")!="cycle")
-            result["advice"]=new[]{DrawAdvice(target,Strings(result,"keys").ToList(),series)};
-        if(count<0 || S(target,"mode")=="cycle") return;
-        var keys=Strings(result,"keys").ToList();
-        if(keys.Count==0) return;
-        var current=PlanCurrent;
-        if(string.IsNullOrEmpty(current)) { result["drawError"]="请刷新主题列表后再试算。";return; }
-        var settings=Json.AsDict(Field(target,"draw"))??new Row();
-        var data=ReadDrawData(keys,_installed,current!,settings);
-        bool round=S(target,"mode")=="round";
-        var seen=new HashSet<string>(round?Strings(target,"seen"):Array.Empty<string>(),StringComparer.Ordinal);
-        var reasons=new Dictionary<string,string>(StringComparer.Ordinal);
-        var now=instant.ToUnixTimeMilliseconds();
-        // A past probe uses today's library. Preserve ages, including installation age,
-        // even when the draw does not need any usage history.
-        long shift=Math.Max(DateTimeOffset.Now.ToUnixTimeMilliseconds(),
-            data.History.Values.Select(h=>h.seen+1).DefaultIfEmpty().Max())-now;
-        if(shift>0)
+        else if (selection != null && plan.Order != PlanOrder.Cycle)
+            preview.Advice = new[] { Advice(plan, selection.Keys, series) };
+
+        if (!options.IncludeChances || selection == null || selection.Target.Order == PlanOrder.Cycle ||
+            selection.Keys.Count == 0) return;
+        var current = catalog.Current;
+        if (string.IsNullOrEmpty(current)) { preview.DrawError = "请刷新主题列表后再试算。"; return; }
+        var keys = selection.Keys;
+        var settings = selection.Target.Source.Settings;
+        var data = sources.ReadDraw(keys, catalog, settings);
+        var seen = selection.StartDraw();
+        var reasons = new Dictionary<string, string>(StringComparer.Ordinal);
+        var now = instant.ToUnixTimeMilliseconds();
+        data.ShiftForPreview(now);
+        var held = selection.Held(selection.Previous);
+        var weights = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (held != null)
         {
-            foreach(var k in data.History.Keys.ToArray())
-            {
-                var h=data.History[k];
-                data.History[k]=(h.seen-shift,h.uses);
-            }
-            foreach(var k in data.Installed.Keys.ToArray()) data.Installed[k]-=shift;
-        }
-        var held=S(result,"held");
-        var weights=new Dictionary<string,double>(StringComparer.Ordinal);
-        if(held.Length>0)
-        {
-            weights[held]=1;
-            foreach(var key in keys) reasons[key]=key==held?"本周期已选定":"本周期不再抽取";
+            weights[held] = 1;
+            foreach (var key in keys) reasons[key] = key == held ? "本周期已选定" : "本周期不再抽取";
         }
         else
         {
-            weights=NextWeights(keys,current!,seen,settings,data,now,reasons,out var automatic);
-            result["autoLimit"]=automatic;
+            weights = PlanDraw.NextWeights(keys, current!, seen, settings, data, now, reasons, out var automatic);
+            preview.AutoLimit = automatic;
         }
-        double sum=weights.Values.Sum();
-        result["chances"]=keys.Select(key=>new Row {
-            ["key"]=key,["reason"]=reasons[key],
-            ["chance"]=weights.TryGetValue(key,out var w)?w/sum:0d
-        }).OrderByDescending(row=>(double)row["chance"]!).ToArray();
-        if(count==0 || weights.Count==0) return;
+        double sum = weights.Values.Sum();
+        preview.Chances = keys.Select(key => new DrawChance(key,
+            weights.TryGetValue(key, out var w) ? w / sum : 0d, reasons[key]))
+            .OrderByDescending(c => c.Chance).ToArray();
+        if (options.SampleCount == 0 || weights.Count == 0) return;
 
-        // Keep the resolved source and advance over actual calendar boundaries.
-        var period=Json.AsDict(Field(result,"targetPeriod"));
-        var clock=period==null?at:PeriodClock(plan,(int)result["matched"]!,at);
-        var random=new Random(Guid.NewGuid().GetHashCode());
-        var sequence=new List<string>(count);
-        for(int i=0;i<count;i++)
+        var random = new Random(Guid.NewGuid().GetHashCode());
+        var sequence = new List<string>(options.SampleCount);
+        for (int i = 0; i < options.SampleCount; i++)
         {
-            long time=now;
-            if(i>0)
+            long time = now;
+            if (i > 0)
             {
-                try { time=new DateTimeOffset(SampleTime(period,clock,i).Add(at.Date-clock.Date)).ToUnixTimeMilliseconds(); }
-                catch(ArgumentOutOfRangeException) { break; }
-                weights=NextWeights(keys,current!,seen,settings,data,time,null,out _);
-                if(weights.Count==0) break;
+                try { time = selection.SampleTime(instant.DateTime, i); }
+                catch (ArgumentOutOfRangeException) { break; }
+                weights = PlanDraw.NextWeights(keys, current!, seen, settings, data, time, null, out _);
+                if (weights.Count == 0) break;
             }
-            string key=Pick(weights,random);
+            string key = PlanDraw.Pick(weights, random);
             sequence.Add(key);
-            if(round && !(i==0 && held.Length>0)) seen.Add(key);
-            if(current!=key)
+            if (selection.Target.Order == PlanOrder.Round && !(i == 0 && held != null)) seen.Add(key);
+            if (current != key)
             {
-                data.History.TryGetValue(key,out var prior);
-                data.History[key]=(time,prior.uses+1);
-                current=key;
+                data.RecordUse(key, time);
+                current = key;
             }
         }
-        result["sequence"]=sequence;
+        preview.Sequence = sequence;
     }
 }

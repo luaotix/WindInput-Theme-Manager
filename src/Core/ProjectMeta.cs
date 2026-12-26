@@ -9,7 +9,10 @@ using Tomlyn.Syntax;
 
 namespace Wtm.Core;
 
-public sealed class ProjectConflictException(string message) : InvalidOperationException(message);
+public sealed class ProjectConflictException(string message, bool afterWrite = false) : InvalidOperationException(message)
+{
+    public bool AfterWrite { get; } = afterWrite;
+}
 
 /// <summary>
 /// Edits description, tags and licensing in place while
@@ -56,25 +59,21 @@ public static class ProjectMeta
         return uri;
     }
 
-    public static bool IsSource(Dictionary<string, object?> item)
-    {
-        var project = item.TryGetValue("project", out var po) ? po as Dictionary<string, object?> : null;
-        return project != null
-               && !string.IsNullOrEmpty(Json.GetString(project, "path"))
-               && !(project.TryGetValue("shelved", out var sh) && sh is true)
-               && !(project.TryGetValue("packageOnly", out var pOnly) && pOnly is true);
-    }
+    public static bool IsSource(Dictionary<string, object?> item) =>
+        ThemeRows.Read(item).Project?.IsSource == true;
 
-    public static string Folder(Workspace layout, Dictionary<string, object?> item)
+    public static string Folder(Workspace layout, Dictionary<string, object?> item) =>
+        Folder(layout, ThemeRows.Read(item));
+
+    private static string Folder(Workspace layout, ThemeItem item)
     {
-        if (!IsSource(item)) throw new ArgumentException("没有本地主题工程。");
-        var project = (Dictionary<string, object?>)item["project"]!;
-        var path = layout.Resolve(project["path"]!.ToString()!, "projects");
+        if (item.Project is not { IsSource: true } project) throw new ArgumentException("没有本地主题工程。");
+        var path = layout.Resolve(project.Path, "projects");
         if (!Directory.Exists(path)) throw new ArgumentException("主题工程路径已变化。");
         return path;
     }
 
-    internal static string SourceFile(Workspace layout, Dictionary<string, object?> item)
+    internal static string SourceFile(Workspace layout, ThemeItem item)
     {
         var folder = Folder(layout, item);
         var path = System.IO.Path.Combine(folder, "theme.toml");
@@ -84,10 +83,10 @@ public static class ProjectMeta
     }
 
     public static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(
-        Workspace layout, Dictionary<string, object?> item) => Read(layout, item, null);
+        Workspace layout, Dictionary<string, object?> item) => Read(layout, ThemeRows.Read(item));
 
-    private static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(
-        Workspace layout, Dictionary<string, object?> item, string? expectedRevision)
+    internal static (string Path, byte[] Raw, Dictionary<string, object?> Info) Read(
+        Workspace layout, ThemeItem item, string? expectedRevision = null)
     {
         var path = SourceFile(layout, item);
         var raw = File.ReadAllBytes(path);
@@ -96,10 +95,9 @@ public static class ProjectMeta
             throw new ProjectConflictException("工程已在外部更改，未覆盖。请先复制要保留的文字，再取消并重新编辑。");
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
-        var project = (Dictionary<string, object?>)item["project"]!;
         var name = TomlMini.GetString(meta, "name");
         var version = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
-        if (name != item["id"]?.ToString() || version != project["version"]?.ToString())
+        if (name != item.Id || version != item.Project!.Version)
             throw new ProjectConflictException("工程身份或版号已变化，请刷新。");
 
         var desc = meta.TryGetValue("description", out var dv) ? dv : "";
@@ -249,6 +247,16 @@ public static class ProjectMeta
         string revision,
         string description,
         string tags,
+        string? packageStamp = null, WindClient? wind = null, Dictionary<string, object?>? terms = null) =>
+        Save(profile, layout, ThemeRows.Read(item), revision, description, tags, packageStamp, wind, terms);
+
+    internal static Dictionary<string, object?> Save(
+        string profile,
+        Workspace layout,
+        ThemeItem item,
+        string revision,
+        string description,
+        string tags,
         string? packageStamp = null, WindClient? wind = null, Dictionary<string, object?>? terms = null)
     {
         var (path, raw, current) = Read(layout, item, revision ?? "");
@@ -273,11 +281,11 @@ public static class ProjectMeta
     }
 
     // Both editors use the same revision history and replace only the verified source.
-    internal static string Commit(string profile, Workspace layout, Dictionary<string, object?> item,
+    internal static string Commit(string profile, Workspace layout, ThemeItem item,
         string path, byte[] raw, byte[] updated)
     {
         var revision = PathUtil.Sha256Hex(raw);
-        var folder = Path.Combine(profile, "Backups", "ThemeMetadata", PathUtil.Sha256Hex(item["id"]!.ToString()!).Substring(0, 16));
+        var folder = Path.Combine(profile, "Backups", "ThemeMetadata", PathUtil.Sha256Hex(item.Id).Substring(0, 16));
         var backup = Path.Combine(folder, revision + ".toml");
         if (!PathUtil.IsDirectPath(backup)) throw new InvalidOperationException("备份位置已变化，已停止保存。");
         Directory.CreateDirectory(folder);
@@ -308,7 +316,7 @@ public static class ProjectMeta
         }
 
         if (SourceFile(layout, item) != path || !PathUtil.BytesEqual(updated, File.ReadAllBytes(path)))
-            throw new ProjectConflictException("保存后工程文件又发生变化，请刷新核对。");
+            throw new ProjectConflictException("保存后工程文件又发生变化，请刷新核对。", afterWrite: true);
         return PathUtil.RelativePath(profile, backup);
     }
 

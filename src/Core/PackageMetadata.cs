@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -14,17 +13,14 @@ public sealed class PackageSyncException(Exception cause) : InvalidOperationExce
 // The package is a separate deliverable. Never rebuild it from the working tree.
 internal static class PackageMetadata
 {
-    private static string Target(Workspace layout, WindClient wind, Row item)
+    private static string Target(Workspace layout, WindClient wind, ThemeItem item)
     {
-        var project = Json.AsDict(item["project"])!;
-        var version = Json.GetString(project, "version");
-        if (!ProjectMeta.IsSource(item) || string.IsNullOrWhiteSpace(version) ||
-            !project.TryGetValue("packages", out var value) || value is not List<Row> packages)
+        if (item.Project is not { IsSource: true } project || string.IsNullOrWhiteSpace(project.Version))
             throw new InvalidOperationException("没有同版成品包。");
-        var matches = packages.Where(p => Json.GetString(p, "version") == version).ToList();
+        var matches = project.Packages.Where(p => p.Version == project.Version).ToList();
         if (matches.Count != 1) throw new InvalidOperationException(matches.Count == 0
             ? "没有同版成品包。" : "有多个同版成品包，无法唯一确定。");
-        var relative = Json.GetString(matches[0], "path")!;
+        var relative = matches[0].Path;
         var path = layout.Resolve(relative, "packages");
         if (!File.Exists(path) || !path.EndsWith(".wtheme", StringComparison.OrdinalIgnoreCase) ||
             layout.Relative(path) != relative || PathUtil.IsRelativeTo(path, wind.UserThemesDir) ||
@@ -55,7 +51,7 @@ internal static class PackageMetadata
         }
     }
 
-    internal static Row? Offer(Workspace layout, WindClient wind, Row item)
+    internal static Row? Offer(Workspace layout, WindClient wind, ThemeItem item)
     {
         if (!layout.Roots.ContainsKey("packages")) return null;
         try
@@ -84,7 +80,7 @@ internal static class PackageMetadata
     private static (byte[] Theme, byte[] Manifest) Patch(string file, Row project)
     {
         using var zip = ZipFile.Open(file, ZipArchiveMode.Update);
-        var entries = ThemeActions.UniqueEntries(zip);
+        var entries = SafeZipEntry.ByArchiveName(zip);
         if (!entries.TryGetValue("theme.toml", out var config) || !entries.TryGetValue("package.toml", out var manifest))
             throw new InvalidDataException("成品包缺少配置或清单。");
         var raw = Read(config);
@@ -122,10 +118,10 @@ internal static class PackageMetadata
 
     private static bool Verify(string original, string candidate, (byte[] Theme, byte[] Manifest) expected)
     {
-        ThemeActions.VerifyZipIntegrity(candidate);
+        ThemeArchive.VerifyZipIntegrity(candidate);
         using var before = ZipFile.OpenRead(original);
         using var after = ZipFile.OpenRead(candidate);
-        var entries = ThemeActions.UniqueEntries(after);
+        var entries = SafeZipEntry.ByArchiveName(after);
         if (before.Entries.Count != entries.Count) throw new InvalidDataException("成品包文件数量发生变化。");
         foreach (var prior in before.Entries)
         {
@@ -143,7 +139,7 @@ internal static class PackageMetadata
                !PathUtil.BytesEqual(Read(before.GetEntry("package.toml")!), expected.Manifest);
     }
 
-    internal static Row Save(string profile, Workspace layout, WindClient wind, Row item,
+    internal static Row Save(string profile, Workspace layout, WindClient wind, ThemeItem item,
         string stamp, byte[] source, Func<Row> saveProject)
     {
         string? temp = null;
@@ -158,22 +154,21 @@ internal static class PackageMetadata
             }
             CheckTarget();
             var meta = Table(source, "meta");
-            if (Json.GetString(meta, "name") != Json.GetString(item, "id") ||
-                Json.GetString(meta, "version") != Json.GetString(Json.AsDict(item["project"]), "version"))
+            if (Json.GetString(meta, "name") != item.Id ||
+                Json.GetString(meta, "version") != item.Project!.Version)
                 throw new InvalidOperationException("工程名称或版号有变动，请取消同步。");
             CheckCopies(layout, target, meta);
             temp = Path.Combine(Path.GetDirectoryName(target)!, $".wtm-{Guid.NewGuid():N}.tmp");
             File.Copy(target, temp);
             if (Stamp(target, PathUtil.Sha256File(temp)) != stamp) throw new IOException("成品包在读取时发生变化。");
-            ThemeActions.VerifyZipIntegrity(temp);
+            ThemeArchive.VerifyZipIntegrity(temp);
             var expected = Patch(temp, meta);
             var changed = Verify(target, temp, expected);
             var digest = PathUtil.Sha256File(temp);
             if (changed)
             {
-                var folder = Path.Combine(profile, "Backups", "Overwritten",
-                    DateTime.Now.ToString("yyyyMMdd-HHmmss-ffffff", CultureInfo.InvariantCulture));
-                var stem = ThemeActions.ExportStem(Json.GetString(meta, "name")!, Json.GetString(meta, "version")!);
+                var folder = ThemeBackupPolicy.Overwritten.NewFolder(profile);
+                var stem = ThemeBackupPolicy.ExportStem(Json.GetString(meta, "name")!, Json.GetString(meta, "version")!);
                 var backup = Path.Combine(folder, PathUtil.SafePart(stem + ".wtheme"));
                 if (!PathUtil.IsDirectPath(backup)) throw new IOException("成品包备份目录已重定向。");
                 Directory.CreateDirectory(folder);

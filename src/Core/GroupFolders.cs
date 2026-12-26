@@ -5,12 +5,15 @@ using System.Linq;
 namespace Wtm.Core;
 
 /// <summary>
-/// Port of group_folders.py. Stores up to 3 levels of group folders and icons
+/// Stores up to 3 levels of group folders and icons
 /// in prefs while keeping the flat groups/members tables readable by older versions.
 /// </summary>
 public sealed class GroupFolders
 {
     public const int MaxLevels = 3;
+
+    internal static bool IsSortMode(string mode) =>
+        mode is "custom" or "updated" or "name" or "series" or "version" or "recent" or "used";
 
     public static readonly HashSet<string> Icons = new(StringComparer.Ordinal)
     {
@@ -190,9 +193,24 @@ public sealed class GroupFolders
             throw new ArgumentException("我的分组最多支持三级文件夹。");
     }
 
+    // Use the table's own collation, including for case-only renames. The caller owns the write transaction.
+    private static void CheckName(Manager library, string name, long? current = null)
+    {
+        var match = library.Db.QueryOne("SELECT id FROM groups WHERE name=?", name);
+        if (match != null && (long)match[0]! != current)
+            throw new InvalidOperationException("已经有同名分组了，请换一个名称。");
+    }
+
+    internal static void Rename(Manager library, long gid, string name)
+    {
+        CheckName(library, name, gid);
+        library.Db.Execute("UPDATE groups SET name=? WHERE id=?", name, gid);
+    }
+
     public long Create(string name, long? parent)
     {
         CheckDestination(parent);
+        CheckName(_lib, name);
         _lib.Db.Execute("INSERT INTO groups(name) VALUES(?)", name);
         long gid = _lib.Db.LastInsertRowId();
         if (parent.HasValue) SaveMeta(gid, parent, "default");

@@ -1,7 +1,15 @@
-const room=$('#room'),roomText=$('#roomText'),roomList=$('#roomList');
+import { $, $$, esc, icon, room, toast } from './dom.js';
+import { send } from './host.js';
+import { busy, savePreference } from './tasks.js';
+import { byId, data, fav, libraryState, normalize, themeOrder } from './library-state.js';
+import { titleOf } from './theme-info.js';
+import { groupPath } from './group-model.js';
+import { refresh } from './library-refresh.js';
+
+const roomText=$('#roomText'),roomList=$('#roomList');
 let roomState=null,roomPending=false,roomClosing=false;
 const roomMessage=$('#roomMessage'),roomRetry=$('#roomRetry');
-let roomSyncTimer,roomSyncing=false;
+let roomSyncTimer,roomSyncing=false,roomResumeTheme=null;
 
 // 按稿纸上的可见行编号，输入和自动折行仍由原生文本框处理。
 const paper=$('#roomPaper'),rules=$('#roomRules'),roomSplit=$('#roomSplit');
@@ -40,7 +48,7 @@ $('#paperTone').onclick=e=>{
   setPaperTone(dark);
   if(!darkRoomUi()&&data.settings.lightUiDarkPaper!==dark){
     data.settings.lightUiDarkPaper=dark;
-    send('roomPaper',{dark}).catch(e=>toast(e.message,true));
+    savePreference('roomPaper',{dark}).catch(e=>toast(e.message,true));
   }
   roomText.focus({preventScroll:true});
 };
@@ -87,7 +95,7 @@ function roomThemes(reveal=false){
   const group=data.groups.find(g=>'g:'+g.id===scope);
   const themes=data.items.filter(t=>t.installed!==false&&
     (scope!=='fav'||fav(t))&&(!group||group.members.includes(t.id))&&
-    words.every(word=>searchTerms.get(t.id).some(field=>field.includes(word))));
+    libraryState.matchesWords(t.id,words));
   // 清风可能在本次试打期间新安装并切换了主题。退出后刷新完整主题库。
   const current=roomState.values.theme;
   if(scope==='all'&&(!byId.has(current)||byId.get(current).installed===false)&&
@@ -128,7 +136,8 @@ function paintRoom(state,reveal=false,sync=false){
   if(!sync||previous.values.size!==values.size)roomNumbers($('#roomSize'),10,72,values.size);
   if(!sync||previous.values.theme!==values.theme||previous.original.theme!==original.theme)roomThemes(reveal);
 }
-function roomError(message){
+export function roomError(message){
+  roomResumeTheme=null;
   clearInterval(roomSyncTimer);
   $('#roomReason').textContent=message;
   roomMessage.hidden=false;
@@ -174,13 +183,9 @@ roomRetry.onclick=async()=>{
     roomRetry.textContent='继续试打';
   }
 };
-// 其他页面的导航处理会先还原主题库，需在此之前排除隐藏在背后的详情。
-document.addEventListener('click',e=>{
-  if(e.target.closest('#openRoom')&&!$('#paneTitle').getClientRects().length)viewedTheme=null;
-},true);
-async function openRoom(){
+export async function openRoom(){
   if(busy||roomPending||!room.hidden||!data.current)return;
-  const target=viewedTheme===selected?byId.get(selected):null;
+  const target=libraryState.trialTarget;
   roomPending=true;
   try{
     let state=await send('roomOpen');
@@ -203,6 +208,9 @@ async function openRoom(){
       state=await send('roomUpdate',{field:'theme',value:target.id});
       if(roomClosing||room.hidden)return;
     }
+    // A focus loss can overtake the first roomUpdate. The paused core has
+    // restored daily settings, so only retry an unapplied selection on focus.
+    if(state.paused&&target&&target.installed!==false&&target.id!==state.values.theme)roomResumeTheme=target.id;
     paintRoom(state,true);
     if(!state.paused)roomText.focus();
   }catch(error){
@@ -223,7 +231,8 @@ async function changeRoom(field,value){
   }catch(error){if(!roomClosing&&!room.hidden)roomError(error.message);}
   finally{roomPending=false;}
 }
-async function leaveRoom(){
+export function leaveRoom(){return closeRoom(false);}
+async function closeRoom(restored){
   if(roomClosing||room.hidden)return;
   roomClosing=true;
   clearInterval(roomSyncTimer);
@@ -233,9 +242,10 @@ async function leaveRoom(){
   $('#roomStatus').textContent='正在核对清风设置……';
   try{
     const stopped=!roomMessage.hidden;
-    const notice=await send('roomExit');
+    const notice=restored?'':await send('roomExit');
     roomText.value=$('#roomQuery').value='';
     roomState=null;
+    roomResumeTheme=null;
     roomList.replaceChildren();
     room.hidden=true;
     document.body.classList.remove('inRoom');
@@ -247,13 +257,18 @@ async function leaveRoom(){
     roomError('日用设置尚未确认恢复。'+error.message);
   }finally{roomClosing=false;$('#roomExit').disabled=false;}
 }
-bridge.addEventListener('message',({data:reply})=>{
-  if(reply.id!==-2||room.hidden||roomClosing)return;
+export function onRoomMessage(reply){
+  if(reply.roomEnded){closeRoom(true);return;}
+  if(reply.id!==-2||room.hidden||roomClosing||roomPending||!roomMessage.hidden)return;
   if(reply.error)return roomError(reply.error);
   if(!reply.data)return;
   paintRoom(reply.data);
-  if(!reply.data.paused)roomText.focus();
-});
+  if(reply.data.paused)return;
+  const target=roomResumeTheme;
+  roomResumeTheme=null;
+  if(target&&target!==reply.data.values.theme)changeRoom('theme',target);
+  else roomText.focus();
+}
 roomList.onclick=e=>{
   const item=e.target.closest('[data-theme]');
   if(item)changeRoom('theme',item.dataset.theme);
@@ -269,3 +284,5 @@ $('#roomGroup').onchange=$('#roomQuery').oninput=()=>roomThemes(true);
 $('#roomReset').onclick=()=>changeRoom();
 $('#roomClear').onclick=()=>{roomText.value='';roomText.scrollTop=0;rulePaper();roomText.focus();};
 $('#roomExit').onclick=leaveRoom;
+
+export { roomClosing, roomPending };
