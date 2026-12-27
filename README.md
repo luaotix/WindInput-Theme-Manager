@@ -78,15 +78,25 @@ WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，�
 
 先安装并启动[清风输入法](https://github.com/huanfeng/WindInput)，从 [GitHub Releases](https://github.com/luaotix/WindInput-Theme-Manager/releases/latest) 下载文件名以 `-windows-x64.zip` 结尾的压缩包。完整解压后，双击「清风输入法主题管理器.exe」。
 
-## 清风输入法辅助工具
+## 清风输入法辅助工具系列
 
-这是我为[清风输入法](https://github.com/huanfeng/WindInput)开发的一系列开源辅助工具，围绕日常使用中的不同需求制作，均可独立运行，按需选用。
-
-| 工具 | 主要功能 |
-|---|---|
-| **WTM · 清风输入法主题管理器**（当前项目） | 主题预览、试打、分组管理、自动轮换与主题制作 |
-| [WDM · 清风输入法词库管理器](https://github.com/luaotix/WindInput-Dictionary-Manager) | 词条搜索、词库整理、编码编辑与短语管理 |
-| [清风万象模型更新器](https://github.com/luaotix/WindInput-Wanxiang-Updater) | 模型下载、更新、加载验证与权重调节 |
+<table width="100%">
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="desktop/brand.png" width="56" alt="清风输入法主题管理器"><br>
+      <sub>WTM</sub><br><strong>主题管理器</strong><br>
+      <sub>预览与试打<br>制作与轮换</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://github.com/luaotix/WindInput-Dictionary-Manager"><img src="https://raw.githubusercontent.com/luaotix/WindInput-Dictionary-Manager/aaaefd1752f425db44f607441aff80fd1f206d1d/desktop/brand.png" width="56" alt="清风输入法词库管理器"><br><sub>WDM</sub><br><strong>词库管理器</strong></a><br>
+      <sub>跨库查词<br>短语管理</sub>
+    </td>
+    <td align="center" valign="top" width="300">
+      <a href="https://github.com/luaotix/WindInput-Wanxiang-Updater"><img src="https://raw.githubusercontent.com/luaotix/WindInput-Dictionary-Manager/aaaefd1752f425db44f607441aff80fd1f206d1d/docs/images/wanxiang.png" width="56" alt="清风万象模型更新器"><br><sub>清风万象</sub><br><strong>模型更新器</strong></a><br>
+      <sub>下载与更新<br>验证与调权</sub>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <a href="docs/guide.md#快速上手">快速上手</a>　·　<a href="docs/guide.md#个人数据与版本更新">备份与迁移</a>　·　<a href="docs/guide.md#构建和开发">构建与开发</a>　·　<a href="NOTICE.md">LGPL-3.0-only</a>
