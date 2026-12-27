@@ -26,13 +26,14 @@ public class WindClient
     public string EngineStamp { get; }
     public Dictionary<string, object?> FontPrefs { get; set; } = new(StringComparer.Ordinal);
 
+    private static string DefaultProgramPath =>
+        Environment.GetEnvironmentVariable("WTM_WIND") is { Length: > 0 } path ? path :
+        Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? @"C:\Program Files", "WindInput", "wind_input.exe");
+
     public WindClient(string? program = null, string? userThemesDir = null)
     {
-        var defaultProg = Environment.GetEnvironmentVariable("WTM_WIND");
-        if (string.IsNullOrEmpty(defaultProg))
-            defaultProg = Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? @"C:\Program Files", "WindInput", "wind_input.exe");
-
-        ProgramPath = string.IsNullOrEmpty(program) ? defaultProg! : program!;
+        var defaultProg = DefaultProgramPath;
+        ProgramPath = string.IsNullOrEmpty(program) ? defaultProg : program!;
         _cli = new WindCliRunner(ProgramPath);
         // Only adapters overriding the legacy public scan need its dictionary representation.
         _customScan = GetType().GetMethod(nameof(Scan), new[] { typeof(bool) })?.DeclaringType != typeof(WindClient);
@@ -80,7 +81,15 @@ public class WindClient
 
     public virtual Dictionary<string, object?> Phrase(string method, Dictionary<string, object?> paramsDict)
     {
-        if (method is not ("phrase.listUser" or "phrase.add" or "phrase.update" or "phrase.setEnabled" or "phrase.remove"))
+        if (method == "phraseLibs.list")
+        {
+            // Older clients only expose the main user phrase dictionary.
+            try { return new() { ["items"] = Exchange(method, paramsDict) }; }
+            catch (InvalidOperationException ex) when (ex.Message == "unknown method: phraseLibs.list")
+            { return new() { ["items"] = Array.Empty<object>() }; }
+        }
+        if (method is not ("phrase.listUser" or "phrase.add" or "phrase.update" or "phrase.setEnabled" or "phrase.remove"
+            or "phraseLibs.entries" or "phraseLibs.add" or "phraseLibs.update" or "phraseLibs.remove"))
             throw new ArgumentException("不支持的短语操作。");
         return Json.AsDict(Exchange(method, paramsDict)) ?? new();
     }
@@ -199,14 +208,21 @@ public class WindClient
     public virtual byte[] Render(string key, string layout, string style, int? count = null)
         => RenderPreview(key, layout, style, count, "candidate");
 
-    public byte[] RenderToolbar(string key, string style)
-        => RenderPreview(key, "horizontal", style, null, "toolbar");
+    internal byte[] RenderCandidate(string target, string layout, string style, int? count, bool package, string? preedit = null)
+        => !package && preedit == null ? Render(target, layout, style, count)
+            : RenderPreview(target, layout, style, count, "candidate", package, preedit);
 
-    private byte[] RenderPreview(string key, string layout, string style, int? count, string kind)
+    public byte[] RenderToolbar(string key, string style) => RenderToolbar(key, style, package: false);
+
+    internal byte[] RenderToolbar(string target, string style, bool package)
+        => RenderPreview(target, "horizontal", style, null, "toolbar", package);
+
+    private byte[] RenderPreview(string key, string layout, string style, int? count, string kind, bool package = false, string? preedit = null)
     {
         var points = Json.GetLong(FontPrefs, "points") ?? 28;
         var candidate = new Dictionary<string, object?> { ["font_size"] = points };
         if (count.HasValue) candidate["per_page"] = count.Value;
+        if (preedit != null) candidate["preedit_display"] = preedit;
         var ui = new Dictionary<string, object?> { ["candidate"] = candidate };
         var font = new Dictionary<string, object?>();
         var family = Json.GetString(FontPrefs, "candidate");
@@ -217,14 +233,14 @@ public class WindClient
 
         var request = new Dictionary<string,object?>
         {
-            ["name"] = key,
+            [package ? "package" : "name"] = key,
             ["style"] = style,
             ["layout"] = layout,
             ["kind"] = kind,
             ["inline"] = true,
             ["ui"] = ui
         };
-        if(kind=="toolbar")request["scale"]=4;
+        if (kind == "toolbar") request["scale"] = 4;
         var res = Json.AsDict(Query("theme.renderPreview",request));
         var b64 = Json.GetString(res, "png") ?? throw new InvalidDataException("清风未返回有效预览");
         var data = Convert.FromBase64String(b64);

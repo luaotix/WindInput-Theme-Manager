@@ -8,6 +8,10 @@
 <style>/*APP_CSS*/</style>
 <body class="reader" data-restore="RESTORE_STATE" data-name="{{WTM_NAME}}" data-english-name="{{WTM_EN}}"
       data-short-name="{{WTM_SHORT}}" data-version="{{WTM_VERSION}}">
+<div id="observatoryScene" aria-hidden="true" data-panorama="{{WTM_PANORAMA}}" data-aurora="{{WTM_AURORA}}">
+  <img class="nightSky" alt="">
+  <img class="aurora" alt="">
+</div>
 <aside>
   <div class="brand" role="img">
     <div id="brandMode"><span class="wordmark">{{WTM_SHORT}}</span><span class="studioName">工作台</span><small></small></div>
@@ -188,7 +192,6 @@
           <div class="detailBar" role="group" aria-label="预览设置">
             <div class="tabs previewLayout" role="group" aria-label="候选排列">
               <button data-layout="horizontal" class="selected">横排</button>
-              <button data-layout="expanded" title="横排展开网格" hidden>展开</button>
               <button data-layout="vertical">竖排</button>
             </div>
             <div class="tabs previewStyle" role="group" aria-label="预览明暗">
@@ -203,18 +206,17 @@
           </div>
         </div>
         <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
-      <div id="stepper"><button id="prevTheme" title="上一款（←）"><span data-icon="left"></span>上一款</button>
-      <span id="position"></span><button id="nextTheme" title="下一款（→）">下一款<span data-icon="right"></span></button></div>
-      <div hidden id="examples" aria-label="三种编码显示方式">
+      <div hidden id="examples" aria-label="编码位置对照">
         <figure><figcaption>候选上方</figcaption><div class="detail preview"><img alt="编码在候选上方"></div></figure>
         <figure><figcaption>候选同行</figcaption><div class="detail preview"><img alt="编码与候选同行"></div></figure>
-        <figure><figcaption title="编码在当前应用的输入位置显示，候选窗内不显示编码。">应用内<span>shi 显示在输入框中</span></figcaption><div class="detail preview"><img alt="应用内编码时的候选窗"></div></figure>
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
-      <details id="auxWindows" hidden>
-        <summary>辅助窗口<small>6 项</small></summary>
-        <div id="auxGrid"></div>
-        <div id="auxStatus" role="status" hidden><span></span><button id="auxRetry" hidden>重试</button></div>
+      <div id="stepper"><button id="prevTheme" title="上一款（←）"><span data-icon="left"></span>上一款</button>
+      <span id="position"></span><button id="nextTheme" title="下一款（→）">下一款<span data-icon="right"></span></button></div>
+      <details id="toolbarPreview" hidden>
+        <summary>工具栏预览</summary>
+        <button id="toolbarImage" class="preview" title="放大查看工具栏" disabled><img alt="清风工具栏"></button>
+        <div id="toolbarStatus" role="status" hidden><span></span><button id="toolbarRetry" hidden>重试</button></div>
       </details>
       </div>
       <section id="copySection">
@@ -437,10 +439,8 @@
   <div class="stageControls">
     <div class="stageSwitch" role="group" aria-label="候选排列">
       <button data-stage-layout="horizontal" title="横排"><span data-icon="rowView"></span>横排</button>
-      <button data-stage-layout="expanded" title="横排展开网格" hidden>展开</button>
       <button data-stage-layout="vertical" title="竖排"><span data-icon="colView"></span>竖排</button>
     </div>
-    <div id="stageWindows" class="stageSwitch" role="group" aria-label="辅助窗口" hidden></div>
     <div class="stageSwitch" role="group" aria-label="明暗模式">
       <button data-stage-style="light" title="浅色"><span data-icon="sun"></span>浅色</button>
       <button data-stage-style="dark" title="深色"><span data-icon="moon"></span>深色</button>

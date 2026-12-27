@@ -1,0 +1,343 @@
+/* 星图观测站。整窗共用一片由紫入蓝的夜色，预览里的图像始终使用原色。 */
+#observatoryScene{display:none}
+#observatoryScene .aurora{display:none}
+#skyPreference{display:flex;align-items:center;gap:.85em;cursor:pointer}
+#skyPreference small{margin:0;color:var(--muted)}
+#skyLabel{flex:none;font-weight:var(--weight-heading)}
+#observatoryMotion{flex:none;margin:0 0 0 auto;cursor:pointer}
+@media (prefers-reduced-motion:reduce),(forced-colors:active){#skyHint span:first-child{display:none}}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){#skyHint span:last-child{display:none}}
+@media (forced-colors:none){
+:root[data-ui-theme="observatory"]{
+  --radius-small:7px;--radius-control:11px;--radius-panel:17px;
+  --silk:linear-gradient(112deg,#97efdf,#b5bcff);
+  --mist:linear-gradient(115deg,#9980ff22,#65b5ff0d);
+  --quiet:#b3d9ff19;
+  --sky-width:max(100vw,155vh);--sky-height:116vh;--sky-y:0;
+  --dusk:linear-gradient(180deg,#07112e91,#08132c80 16%,#0a153252 33%,#0d14353d 52%,#080f2110);
+  --ice:1px solid #c3e5ff37;
+  --constellation:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 116 48'%3E%3Cpath d='M8 12L32 35 65 17 91 34 107 7' fill='none' stroke='%23b5c9ff' stroke-width='.9' opacity='.65'/%3E%3Cg fill='%23dfe5ff'%3E%3Ccircle cx='8' cy='12' r='1.8'/%3E%3Ccircle cx='65' cy='17' r='2'/%3E%3Ccircle cx='91' cy='34' r='1.65'/%3E%3Cpath d='M32 27Q33 34 39 35Q33 36 32 43Q31 36 25 35Q31 34 32 27M107 1Q108 6 113 7Q108 8 107 13Q106 8 101 7Q106 6 107 1'/%3E%3C/g%3E%3Cg fill='%23c5a9ff' opacity='.18'%3E%3Ccircle cx='107' cy='7' r='5'/%3E%3Ccircle cx='32' cy='35' r='6'/%3E%3Ccircle cx='65' cy='17' r='4'/%3E%3C/g%3E%3C/svg%3E");
+
+  /* 同一张夜景贯穿三栏，顶部渐隐到原生标题栏。 */
+  & body{isolation:isolate}
+  & #observatoryScene{
+    display:block;position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden
+  }
+  /* 只在顶端过渡，避免给整窗的动态图层套遮罩。 */
+  & #observatoryScene::before{
+    content:"";position:absolute;inset:0 0 auto;height:70px;z-index:1;
+    background:var(--window-fill);background-size:100vw 100vh;
+    mask-image:linear-gradient(#000 4px,transparent)
+  }
+  & .nightSky{
+    position:absolute;width:var(--sky-width);height:var(--sky-height);
+    left:calc((100% - var(--sky-width)) * .86);top:calc((100% - var(--sky-height)) * var(--sky-y))
+  }
+  & #observatoryScene::after{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(ellipse 340px 120px at 17% 115px,#0714329e,transparent),var(--dusk)
+  }
+  @media(min-aspect-ratio:21/10){
+    --sky-height:calc(100vw * 941 / 1672);--sky-y:.48
+  }
+  & aside{background:linear-gradient(180deg,transparent 4px,#0c172eb5 64px,#08122cc4 65%,#07102f93)}
+  & .brand{gap:10px}
+  & .workspaceMark{color:#87ebdc}
+  & .workspaceMark .windTail{fill:#c9bcff}
+  & .brand .studioName{color:var(--ink)}
+  & .navTitle{border-top:1px solid #bdddff21;color:var(--muted);padding-top:10px;margin-top:14px}
+  & #mainNav .navItem{
+    border-radius:13px;color:var(--ink);background-color:#0c1b3870;margin-bottom:4px
+  }
+  & #mainNav .navItem>svg{color:var(--nav-color,var(--focus))}
+  & #openRoom{--nav-color:#8bf2db}
+  & [data-scope=fav]{--nav-color:#ffd695}
+  & #themePhrases{--nav-color:#d4b6ff}
+  & #themePlans{--nav-color:#f1b7d1}
+  & #mainNav .navItem:is(:hover,.moving){background-color:var(--hover);color:var(--ink)}
+  & aside:not(:has(#settings[aria-expanded=true])) #mainNav .selected:is(body:not(.dictionaryOpen) *,#openDictionary){
+    background:var(--accent) var(--silk);color:var(--on-accent);
+    & :is(small,svg){color:inherit}
+  }
+  & .rail #mainNav .navItem{width:38px;height:38px;min-height:38px;margin-inline:auto}
+  @container (min-width:144px){
+    & #mainNav .navItem{min-height:max(42px,2.7em)}
+    & #mainNav .navItem small{background:#9396d41c;padding:2px 7px;border-radius:30px}
+  }
+  & .connection{border:0;color:var(--muted)}
+  & .online .connection i{background:var(--mark-teal)}
+  & header{position:relative;isolation:isolate}
+  & header::before{
+    content:"";order:1;flex:1;pointer-events:none;min-width:0;height:44px;
+    background:var(--constellation) center/contain no-repeat
+  }
+  & .topActions{order:2}
+  @container topbar (max-width:936px){
+    & header::before{display:none}
+    & header .search{flex:1}
+  }
+  & :is(.travel .icon,.views button,.primary,.secondary,.danger,.filters button,#paneActions button,.themeTag,.statusTag,.tabs,.tabs button){
+    border-radius:40px
+  }
+  & header .search{
+    border:var(--ice);border-right-color:transparent;border-radius:24px 0 0 24px;padding-inline:15px 8px;
+    flex:1 1 min(32cqw,390px);max-width:500px
+  }
+  & header .search:focus-within{border-color:var(--edge-accent);border-right-color:transparent}
+  & header #refresh{
+    margin-left:-12px;border-radius:0 24px 24px 0;border:var(--ice);border-left-color:transparent;
+    padding-inline:12px 15px;color:var(--accent);position:relative
+  }
+  & header .search:focus-within+#refresh{
+    background-image:linear-gradient(var(--field-focus),var(--field-focus));
+    border-color:var(--edge-accent);border-left-color:transparent
+  }
+  & header #refresh::before{content:"";position:absolute;left:0;top:25%;height:50%;width:1px;background:var(--divider)}
+  & header #refresh:hover{color:var(--ink)}
+  & .topActions button{border:var(--ice);border-radius:32px;background-color:#111e3acd}
+  & .topActions button:enabled:hover{background:var(--hover);color:var(--ink)}
+  & #import{background:var(--silk);color:var(--on-accent);border-color:transparent}
+  & .topActions svg{color:inherit}
+  & .workspace{border:0}
+  & .library{background:transparent}
+  & .library>.now{margin-top:3px;min-height:26px;color:var(--ink);text-shadow:0 1px 5px #000}
+  & .now>[data-icon],& #active{color:#adfff2}
+  & .now button{color:var(--ink);text-shadow:0 1px 5px #0b112b;padding:2px 6px;border-radius:10px;background:#07173296}
+  & .now button:hover{background:var(--hover)}
+  & .toolbar{padding:4px 0 10px}
+  & .toolbar h1{font-size:1.85rem;letter-spacing:.055em;text-shadow:0 1px 7px #050e2e}
+  & #count{font-variant-numeric:tabular-nums;color:var(--ink);padding:3px 8px;background:#0a16389e;border-radius:32px}
+  & .toolbar :is(#random,#togglePane){color:var(--ink);background:#111e3ab5}
+  & .toolbar select,& .views{border:1px solid transparent;border-radius:28px}
+  & .toolbar select{padding-left:.75em}
+  & .toolbar select:hover{border-color:var(--edge-accent)}
+  & .views .selected,& .detailBar .tabs .selected,& .primary{
+    background:var(--accent) var(--silk);color:var(--on-accent);box-shadow:none
+  }
+  & .primary:enabled:hover{background:var(--accent-hover)}
+  & .views .icon{width:32px}
+  & .filters{
+    --tag-gap:2px;padding:7px 11px;box-sizing:content-box;border:var(--ice);
+    background:#0b1737b0;border-radius:16px;margin-bottom:12px
+  }
+  & .filter{color:var(--muted)}
+  & .filter svg{display:none}
+  & .filters>.filter{position:relative;background:var(--quiet);color:var(--ink);padding-inline:15px 11px;gap:5px}
+  & .filter.selected{background:#a4f2eb2e;color:#b2fff5}
+  & .filters>.filter.selected::before{
+    content:"";position:absolute;left:5px;width:7px;height:7px;background:currentColor;
+    clip-path:polygon(50% 0,66% 34%,100% 50%,66% 66%,50% 100%,34% 66%,0 50%,34% 34%)
+  }
+  & #extraTags .filter{padding-inline:7px}
+  & .filter:hover{background:var(--hover);color:var(--ink)}
+  & .filter small{color:var(--muted)}
+  @container (max-width:675px){
+    & .filters{padding:5px 6px;margin-bottom:8px}
+    & .toolbar h1{font-size:1.22rem}
+    & .toolbar select{padding-left:5px}
+    & .filters>.filter{padding-inline:7px;gap:4px}
+    & .filters>.filter.selected::before{display:none}
+    & .views .icon{width:28px}
+  }
+
+  /* 名称与操作在上，作品居中，次要资料在底部对齐。复用各自的点击目标。 */
+  & :is(#gallery,.themeLift) article{
+    --arm:11px;--inset-frame:5px;
+    background:linear-gradient(180deg,#08152eb8,#0b173254 31%,#111934c4 68%,#101633db),
+      color-mix(in srgb,var(--card) 27%,transparent);
+    border:var(--ice);box-shadow:inset 0 1px #ffffff12,0 5px 12px #03092125
+  }
+  & :is(#gallery,.themeLift).compact article{
+    background-image:linear-gradient(180deg,#081935cf,#0b17326e 43%,#121732e0)
+  }
+  & :is(#gallery,.themeLift).list article{background-image:linear-gradient(105deg,#08193575,#101734b3 28%,#111634bc)}
+  & #gallery article:where(:not(.groupSlot)):hover{border-color:var(--focus)}
+  & :is(#gallery,.themeLift) article.focused:where(:not(.groupSlot)){
+    border-color:#9ff7eb;box-shadow:inset 0 0 0 1px #aaffee85,inset 0 0 42px #86dfee24,0 0 13px #7cebf22e
+  }
+  & :is(#gallery,.themeLift):is(.grid,.compact) article{
+    display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;
+    grid-template-rows:auto auto 1fr auto;padding:0;
+    --pad-x:clamp(10px,1.4cqw,15px)
+  }
+  & :is(#gallery,.themeLift):is(.grid,.compact) :is(.cardFoot,.labels){display:contents}
+  & :is(#gallery,.themeLift):is(.grid,.compact) .labels strong{
+    grid-area:1/1;align-self:center;margin:6px 4px 0 var(--pad-x);padding-right:0;
+    font-size:1.09rem;line-height:1.5;letter-spacing:.015em
+  }
+  & :is(#gallery,.themeLift):is(.grid,.compact) .cardFoot .icon{
+    grid-row:1;position:static;align-self:center;width:26px;height:26px;margin-block:8px 0;
+    color:var(--text);background-color:#191b3240;border-radius:50%
+  }
+  & :is(#gallery,.themeLift):is(.grid,.compact) .cardFoot .icon[data-do=group]{margin-right:8px}
+  & :is(#gallery,.themeLift):is(.grid,.compact) article.focused .cardFoot .icon{background-color:var(--pale)}
+  & :is(#gallery,.themeLift):is(.grid,.compact) .cardFoot .icon:is(:hover,:focus-visible){background-color:var(--selected);color:var(--ink)}
+  & :is(#gallery,.themeLift) article .cardFoot .icon.liked{color:var(--warn)}
+  & :is(#gallery,.themeLift) .liked svg{fill:currentColor}
+  & :is(#gallery,.themeLift):is(.grid,.compact) .labels small{
+    grid-area:4/1/5/-1;margin:0 var(--pad-x);min-width:0;gap:6px;
+    padding-block:7px 9px;color:var(--muted);border-top:1px solid var(--divider)
+  }
+  & :is(#gallery,.themeLift) .labels time{margin-left:auto}
+  & :is(#gallery,.themeLift).grid .gridInfo{
+    display:flex;flex-direction:column;grid-area:3/1/4/-1;
+    min-width:0;padding:1px var(--pad-x) 8px
+  }
+  & :is(#gallery,.themeLift) .gridInfo .tags{margin-top:auto}
+  & :is(#gallery,.themeLift).grid .gridInfo p{line-height:1.55;margin-bottom:6px;color:var(--text)}
+  & :is(#gallery,.themeLift) .themeTag{padding:2px 7px}
+  & :is(#gallery,.themeLift) article>.preview{
+    --preview-paper:radial-gradient(ellipse closest-side at center,color-mix(in srgb,var(--tint) 10%,transparent),transparent);
+    isolation:isolate;border-radius:var(--radius-control)
+  }
+  & :is(#gallery,.themeLift):is(.grid,.compact) article>.preview{
+    grid-area:2/1/3/-1;margin-inline:5px;border-radius:calc(var(--radius-panel) - 4px)
+  }
+  & :is(#gallery,.themeLift) article>.preview::after{
+    content:"";position:absolute;pointer-events:none;z-index:-1;
+    inset:var(--inset-frame);opacity:0;color:#b6fff9;
+    --stroke:linear-gradient(currentColor,currentColor);
+    --corner:var(--arm) 1px,1px var(--arm);
+    background:
+      var(--stroke) left top,var(--stroke) left top,var(--stroke) right top,var(--stroke) right top,
+      var(--stroke) left bottom,var(--stroke) left bottom,var(--stroke) right bottom,var(--stroke) right bottom;
+    background-size:var(--corner),var(--corner),var(--corner),var(--corner);
+    background-repeat:no-repeat
+  }
+  & :is(#gallery,.themeLift) article:hover>.preview::after{opacity:.42}
+  & :is(#gallery,.themeLift) article.focused>.preview::after{opacity:.85;inset:calc(var(--inset-frame) + 3px)}
+  & :is(#gallery,.themeLift) :is(.using,.onlyLocal){border-radius:32px;left:14px}
+  & :is(#gallery,.themeLift) .using{background:var(--inset);color:var(--mark-teal);box-shadow:none}
+  & :is(#gallery,.themeLift).compact article,& :is(#gallery,.themeLift).list article{--arm:7px;--inset-frame:3px;--radius-panel:12px}
+  & :is(#gallery,.themeLift).compact article{--pad-x:8px}
+  & :is(#gallery,.themeLift).compact .labels strong{font-size:var(--type-control);margin-top:3px}
+  & :is(#gallery,.themeLift).compact .labels small{gap:4px;padding:5px 0 6px;border:0}
+  & :is(#gallery,.themeLift).compact .cardFoot .icon{margin-block:4px 0;width:23px;height:23px}
+  & :is(#gallery,.themeLift).compact .cardFoot .icon[data-do=fav]{margin-right:4px}
+  & :is(#gallery,.themeLift).compact :is(.using,.onlyLocal){top:3px;left:12px}
+  & :is(#gallery,.themeLift).list .preview{border-radius:9px}
+  & #gallery.sortable .groupSlot{background-image:none;box-shadow:none}
+  & #gallery .nameRow{background:#091737bd}
+  & #gallery .nameRow:hover{background:var(--hover)}
+  & #gallery .nameRow:has(:checked){background:var(--selected);box-shadow:inset 0 0 0 1px var(--edge-accent)}
+
+  /* 名称下方直接展示作品，翻页和预览控制集中在图下。 */
+  & #pane{
+    background:transparent;border-left:1px solid transparent;
+    --night-glass:var(--dusk) fixed,var(--soft-panorama,linear-gradient(#172444,#434475)) 86% calc(100% * var(--sky-y))
+      / var(--sky-width) var(--sky-height) no-repeat fixed
+  }
+  /* 上方抹去景物细节，接近湖岸时露出观测站。背景不占文档高度。 */
+  & #pane::before{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:var(--night-glass);border-top-left-radius:22px;
+    mask-image:linear-gradient(#000 40%,transparent 77%)
+  }
+  & #paneBody{
+    position:relative;padding-block:14px 5px;flex:0 1 auto;margin-bottom:auto;min-height:0;
+    border-radius:22px 0 0 22px;box-shadow:inset 0 0 0 1px #c3e5ff37;
+    background:linear-gradient(180deg,#111f41cc,#171c3cad 340px,#0c1636bb 510px,#0b16359c)
+  }
+  & #pane:is(.reading,.groupEditing)::before,& #pane:has(#configPane:not([hidden]))::before{display:none}
+  & #paneBody :is(#copySection,#worksPanel,#factsBox){text-shadow:0 1px 4px #080e24b0}
+  & #pane>:is(#readingPane,#configPane),& #pane.groupEditing{background:var(--detail-fill)}
+  & .paneTitle h2{font-size:1.44rem;line-height:1.4}
+  & .paneMeta{margin:3px 0 5px}
+  & #currentPreview{
+    display:flex;flex-direction:column;border:0;padding:0;margin:0 0 9px
+  }
+  & #nativeImage{order:-2;border-radius:var(--radius-panel);margin-bottom:2px}
+  & #nativeImage:not(.dark){background:transparent}
+  & #nativeImage.dark{background:linear-gradient(transparent,#111329b0 15% 85%,transparent)}
+  & #stepper{
+    order:-1;margin:0 auto 7px;padding:0;gap:15px;border-top:none;
+    justify-content:center;max-width:100%
+  }
+  & #currentPreview:has(#examples:not([hidden])) #stepper{order:0;margin-top:4px}
+  & #pane #stepper button{
+    flex:none;font-size:0;border-radius:50%;width:31px;height:31px;gap:0;
+    color:var(--text);background:var(--quiet)
+  }
+  & #stepper svg{width:18px;height:18px}
+  & #stepper button:hover{background:var(--pale)}
+  & #position{letter-spacing:.06em;color:var(--ink);font-size:var(--type-control)}
+  & .previewHead{margin-bottom:5px}
+  & #redraw{background:transparent;padding-right:3px}
+  & .detailBar{margin-bottom:5px}
+  & .detailBar .tabs{padding:3px}
+  & #quantity{border-radius:32px;border-color:transparent}
+  & #quantity:enabled:hover{border-color:var(--edge-accent)}
+  & #toolbarPreview{margin-top:4px;border:0}
+  & #toolbarPreview summary{padding:10px 0 2px}
+  & #toolbarPreview[open] summary{padding-bottom:8px}
+  & #paneActions{
+    position:relative;background:linear-gradient(#0d1934dc 0 0),var(--night-glass);border-radius:16px 0 0
+  }
+  & #paneActions .icon{background:var(--quiet)}
+  & #paneActions .icon:hover{background:var(--hover)}
+  & #paneTags .themeTag,& #gallery .themeTag:not([aria-pressed=true]){background:var(--quiet);color:var(--text)}
+  & #paneTags .themeTag[aria-pressed=true]{color:var(--accent)}
+  & #paneTags .themeTag:hover,& #gallery .themeTag:hover{color:var(--accent-hover);background:var(--hover)}
+  @container pane (max-width:305px){
+    & #paneBody{padding-top:11px}
+    & .paneTitle h2{font-size:1.19rem}
+    & .detailBar .tabs{padding:2px}
+  }
+
+  /* 其他工作区沿用相同的层次、单选和操作形态。 */
+  & :is(#settingsPane,#phrasePage,#album,#room){background:linear-gradient(180deg,transparent 4px,#101936a6 80px,#101733c4)}
+  & :is(.roomLine,#paperTone) button[aria-pressed=true],& .settingsTabs .selected{
+    background:var(--accent) var(--silk);color:var(--on-accent)
+  }
+  & .settingsTabs{gap:clamp(2px,1cqw,14px);padding-block:10px}
+  & .settingsTabs button{border-bottom:none;border-radius:30px;padding:.55rem clamp(5px,1cqw,14px)}
+  & .pmRow:not(.isBroken)[aria-pressed=true],& #roomList button[aria-pressed=true]{
+    background:var(--mist),var(--pale);box-shadow:none;color:var(--accent-hover)
+  }
+  & :is(.pmRow,#roomList button){border-radius:var(--radius-panel)}
+  & :is(#aboutPrefs,#themePrefs,#pmDetail,.roomDesk) :is(.secondary,.primary){border-radius:30px}
+  & :is(#themeChoices input,.nameRow input){accent-color:var(--accent)}
+  & #skyPreference{
+    border:var(--ice);border-radius:var(--radius-control);padding:.68rem 1rem;
+    background:var(--quiet)
+  }
+  & #skyPreference:hover{background:var(--hover)}
+  & #observatoryMotion{
+    appearance:none;width:38px;height:22px;padding:3px;border:0;border-radius:22px;
+    background:var(--control-line);color:var(--text)
+  }
+  & #observatoryMotion::before{
+    content:"";display:block;width:16px;height:16px;background:currentColor;border-radius:50%
+  }
+  & #observatoryMotion:checked{background:var(--silk);color:var(--on-accent)}
+  & #observatoryMotion:checked::before{transform:translateX(16px)}
+  & #observatoryMotion:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  & .photo{border-radius:var(--radius-control)}
+  @container (max-width:44em){
+    & .settingsTabs button{padding-inline:5px}
+  }
+
+  /* 关于页让夜景延伸到两侧，中央的文字始终落在暗部。 */
+  & #settingsPane:has(#aboutPrefs:not([hidden])){
+    background:radial-gradient(ellipse max(460px,52%) 72% at 50% 52%,#0a1230f5 10%,#101634b8 54%,transparent 100%)
+  }
+  & .wtmLandscape{background:none;mask-image:none}
+  & .wtmLandscape :is(svg,.wtmSun){display:none}
+  & .wtmLandscape::before{
+    content:"";position:absolute;left:13%;top:21%;width:14%;height:20%;
+    background:var(--constellation) center/contain no-repeat
+  }
+  @media (prefers-reduced-motion:no-preference){
+    & #gallery article>.preview::after{transition:inset .18s ease-out,opacity .18s}
+    & #observatoryMotion::before{transition:transform .16s}
+    /* 动图只有顶栏过渡带的大小。它在静态夜景和统一的暮色渐变之间，始终位于控件下方。 */
+    & #observatoryScene.animated .aurora{
+      display:block;position:absolute;left:30%;top:18px;width:42%;height:clamp(140px,16vh,176px);
+      will-change:transform
+    }
+  }
+  @media (prefers-reduced-motion:reduce){
+    & :is(button,article){transition:none}
+  }
+}
+}

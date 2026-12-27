@@ -17,6 +17,10 @@ body.reordering,body.reordering *{cursor:grabbing!important}
 .phraseFields label{min-width:0;display:grid;gap:5px;font-size:.93rem}
 .phraseFields input,#phText,.pmAlias{min-width:0;width:100%;padding:6px 9px;border-radius:var(--radius-control);border:1px solid var(--control-line);background:var(--field)}
 .phraseFields input:focus,.pmAlias:focus{border-color:var(--accent)}
+.phraseLibrary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:12px;font-size:.93rem}
+.phraseLibrary select{flex:1 1 10em;min-width:0;max-width:min(100%,22em);text-overflow:ellipsis}
+.phraseLibrary small{flex-basis:100%;overflow-wrap:anywhere;color:var(--warn)}
+.pmSourceInfo,#pmDeleteConfirm strong{overflow-wrap:anywhere}
 .phraseHint{margin:7px 0 14px;font-size:.88rem;color:var(--muted)}
 .phraseSequence{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #phList{display:flex;gap:6px;flex-wrap:wrap;overflow:auto;margin-top:10px}

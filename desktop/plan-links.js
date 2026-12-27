@@ -5,6 +5,7 @@ import { editorDraft } from './editor-drafts.js';
 import { createLatestAsync } from './latest-async.js';
 import { initPhraseExpression, phraseExpressionHtml, phraseSize } from './phrase-expression.js';
 import { readThemePage } from './theme-counts.js';
+import { bindLibrary, libraryField, libraryName } from './phrase-library.js';
 
 function groupPlanPaths(links,pathLabels){
   const candidates=links.filter(l=>l.pathState);
@@ -24,12 +25,12 @@ function groupPlanPaths(links,pathLabels){
 export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
   const layout=rows.closest('.pmLayout');
   const pathLabels={missing:'未找到原程序',exists:'原文件仍在',unknown:'无法确认原路径'};
-  let links=[],linkError='',refreshLinks;
+  let links=[],libraries=[],linkError='',refreshLinks;
 
   async function readLinks(result=null){
     links=[];linkError='';
     let program='';
-    try{({items:links,program}=await readThemePage('planLinks'));}catch(e){linkError='清风短语暂不可用。'+e.message;}
+    try{({items:links,libraries,program}=await readThemePage('planLinks'));}catch(e){linkError='清风短语暂不可用。'+e.message;}
     if(rows.isConnected)showPaths(program,result);
   }
   function showPaths(program,result){
@@ -50,7 +51,7 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
           <input type="checkbox" value="${i}" ${first.pathState==='missing'?'checked':''}>
           <span><strong>${pathLabels[first.pathState]} · ${rest.length+1} 条</strong>
             <span>${esc(first.program)}</span>
-            <span class="pathCodes">${[first,...rest].map(l=>`<span><b>${esc(l.code)}</b>　${esc(l.name)}${l.enabled?'':' · 已停用'}</span>`).join('')}</span>
+            <span class="pathCodes">${[first,...rest].map(l=>`<span><b>${esc(l.code)}</b>　${esc(l.name)} · ${esc(libraryName(l.library))}${l.enabled?'':' · 已停用'}</span>`).join('')}</span>
           </span></label>`).join('')}
       </div>`}`;
     const message=paths.querySelector('#pathResult');
@@ -103,7 +104,7 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
       const list=links.filter(l=>l.planId===p.id);
       linkList.innerHTML=list.map((l,i)=>`<div class="planLinkRow" data-index="${i}">
         <b class="truncate" title="${esc(l.code)}">${esc(l.code)}</b>
-        <div class="planLinkTitle">${esc(l.name)}${l.enabled?'':' · 已停用'}${l.outdated?' · '+(pathLabels[l.pathState]||'指向其他路径'):''}</div>
+        <div class="planLinkTitle">${esc(l.name)} · ${esc(libraryName(l.library))}${l.enabled?'':' · 已停用'}${l.outdated?' · '+(pathLabels[l.pathState]||'指向其他路径'):''}</div>
         ${l.readOnly?'<small>只读</small>':'<button data-edit>编辑</button><button data-delete>删除</button>'}
       </div>`).join('');
       linkList.onclick=e=>{
@@ -120,13 +121,13 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
     function manageLink(row,remove=false){
       const editing=!!row;
       linkMode(true);
-      editor.innerHTML=remove?`<strong>删除清风短语「${esc(row.name)}」（${esc(row.code)}）？</strong>`:
+      editor.innerHTML=remove?`<strong>删除「${esc(libraryName(row.library))}」中的短语「${esc(row.name)}」（${esc(row.code)}）？</strong>`:
         `<div class="phraseFields">
           <label>短语名称<input id="planLinkName" maxlength="64" value="${esc(row?.name??p.name)}"></label>
           <label>编码<input id="planCode" placeholder="如 wtmss" maxlength="64" spellcheck="false" value="${esc(row?.code)}"></label>
           ${editing?`<label>权重<input type="number" id="planWeight" value="${row.weight}"></label>
           <label>顺序<input type="number" id="planPosition" value="${row.position}"></label>`:''}
-        </div><p class="phraseHint">短语名称显示在清风候选窗里，可以和方案名称不同。</p>
+        </div>${libraryField('planLibrary')}<p class="phraseHint">短语名称显示在清风候选窗里，可以和方案名称不同。</p>
         ${editing?`<label class="phRemember"><input type="checkbox" id="planEnabled" ${row.enabled?'checked':''}>在清风中启用</label>`+phraseExpressionHtml(true):''}`;
       linkFooter.innerHTML=`<p id="planLinkStatus" class="phraseHint" role="status"></p>
         <div class="actions"><button class="secondary" id="planLinkCancel">取消</button>
@@ -140,6 +141,7 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
       });
       const query=selector=>editor.querySelector(selector);
       const title=query('#planLinkName'),code=query('#planCode'),expression=editing&&!remove?initPhraseExpression(editor):null;
+      const library=query('#planLibrary');
       const validation=createLatestAsync(confirm,180);
       let token=null,same=false;
       function close(message){
@@ -168,22 +170,22 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
           return;
         }
         try{
-          const result=await send('previewPhraseEdit',{id:row.id,mode:'plan',keys:[],name,code:trigger,
+          const result=await send('previewPhraseEdit',{id:row.id,mode:'plan',keys:[],name,code:trigger,library:library.value,
             enabled:query('#planEnabled').checked,weight:query('#planWeight').valueAsNumber,position:query('#planPosition').valueAsNumber});
           if(!current())return;
           expression(result.text,'plan');
           token=result.token;confirm.disabled=same=result.same;
-          feedback.textContent=phraseSize(result.text)+' · '+(trigger!==row.code?'先写入并核对新编码，再移除旧短语。':'修改短语不会改变方案名称或本轮进度。');
+          feedback.textContent=phraseSize(result.text)+' · '+(trigger!==row.code||library.value!==row.library?'先写入并核对新条目，再移除旧短语。':'修改短语不会改变方案名称或本轮进度。');
         }catch(e){
           if(!current())return;
           expression();feedback.classList.add('error');feedback.textContent=e.message;
         }
       }
-      if(!remove)for(const input of editor.querySelectorAll('input'))input.oninput=()=>{
+      function changedLink(){
         if(!editing)return validate();
         token=null;same=false;confirm.disabled=true;
         validation.schedule(validate);
-      };
+      }
       confirm.onclick=()=>perform(async()=>{
         if(remove)await send('deleteThemePhrase',{id:row.id});
         else if(editing){
@@ -192,12 +194,14 @@ export function createPlanLinks({rows,detail,create,paths,currentPlan,perform}){
           token=null;confirm.disabled=true;
           await send('savePhraseEdit',{token:current});
         }
-        else await send('linkPlan',{id:p.id,revision:p.revision,name:title.value,code:code.value.trim()});
+        else await send('linkPlan',{id:p.id,revision:p.revision,name:title.value,code:code.value.trim(),library:library.value});
         await readLinks();
         close(remove?'已备份并删除短语，方案已保留。':editing?'已备份并更新短语。':'已新增关联短语。');
       });
       if(!remove){
-        const content=()=>JSON.stringify([...editor.querySelectorAll('input')].map(el=>el.type==='checkbox'?el.checked:el.value));
+        bindLibrary(library,libraries,row?.library,changedLink);
+        for(const input of editor.querySelectorAll('input'))input.oninput=changedLink;
+        const content=()=>JSON.stringify([...editor.querySelectorAll('input,select')].map(el=>el.type==='checkbox'?el.checked:el.value));
         const original=content();
         editorDraft.activate({label:'关联短语',button:confirm,focus:code,changed:()=>!same&&content()!==original});
       }

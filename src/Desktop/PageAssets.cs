@@ -7,12 +7,17 @@ using System.Text.RegularExpressions;
 using Wtm.Core;
 
 // JavaScript stays in separate files. Preview watches the same manifest used by packaging.
-internal sealed class PageAssets(string root)
+internal sealed partial class PageAssets(string root)
 {
     private const string ManifestFile = "assets.json";
+    private const string Panorama = "observatory.avif";
+    private const string Aurora = "aurora.webp";
     private string _manifestStamp = "";
     private string[] _modules = Array.Empty<string>();
     private string[] _styles = Array.Empty<string>();
+
+    static partial void ConfigureStyles(ref string styles);
+    static partial void ConfigureModules(Dictionary<string, byte[]> modules);
 
     private string AssetPath(string file) => Path.Combine(root, "desktop", file);
     internal string ReadAsset(string file) => File.ReadAllText(AssetPath(file), Encoding.UTF8);
@@ -55,21 +60,35 @@ internal sealed class PageAssets(string root)
     internal string PageStamp()
     {
         ReadManifest();
-        return _manifestStamp + Stamp("index.html", "brand.png") + Stamp(_modules);
+        return _manifestStamp + Stamp("index.html", "brand.png", Panorama, Aurora) + Stamp(_modules);
     }
 
     internal string Styles(Dictionary<string, UiPalette> palettes)
     {
         ReadManifest();
-        return string.Concat(palettes.Values.Select(p => p.Css)) + string.Concat(_styles.Select(ReadAsset));
+        var styles = string.Concat(palettes.Values.Select(p => p.Css)) + string.Concat(_styles.Select(ReadAsset));
+        ConfigureStyles(ref styles);
+        return styles;
     }
 
     // Expand only the HTML template once. Inserted content is never another placeholder.
-    internal (byte[] Html, Dictionary<string, byte[]> Modules) Build(string state, string styles)
+    internal (byte[] Html, Dictionary<string, byte[]> Modules, Dictionary<string, string> Backgrounds) Build(string state, string styles)
     {
         ReadManifest();
+        // Match Preview's file-change detection without reading the images on
+        // startup. A reload after replacing an asset gives it a new URL.
+        var backgrounds = new Dictionary<string, string>(StringComparer.Ordinal);
+        string Background(string file)
+        {
+            var revision = PathUtil.Sha256Hex(Stamp(file)).Substring(0, 16);
+            var url = $"{Works.LocalOrigin}/desktop/{file}?v={revision}";
+            backgrounds.Add(url, AssetPath(file));
+            return url;
+        }
         var fields = new Dictionary<string, string>
         {
+            ["{{WTM_PANORAMA}}"] = Background(Panorama),
+            ["{{WTM_AURORA}}"] = Background(Aurora),
             ["{{WTM_NAME}}"] = WtmInfo.Name,
             ["{{WTM_EN}}"] = WtmInfo.EnglishName,
             ["{{WTM_SHORT}}"] = WtmInfo.ShortName,
@@ -81,6 +100,7 @@ internal sealed class PageAssets(string root)
         var page = Regex.Replace(ReadAsset("index.html"), string.Join("|", fields.Keys.Select(Regex.Escape)), m => fields[m.Value]);
         // Take a snapshot before navigation. Requests never consult a path supplied by the browser.
         var modules = _modules.ToDictionary(name => name, name => File.ReadAllBytes(AssetPath(name)), StringComparer.Ordinal);
-        return (Encoding.UTF8.GetBytes(page), modules);
+        ConfigureModules(modules);
+        return (Encoding.UTF8.GetBytes(page), modules, backgrounds);
     }
 }

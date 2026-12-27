@@ -15,6 +15,7 @@ import {
   initPhraseExpression, phraseExpressionHtml, phraseModeFields, phraseSize
 } from './phrase-expression.js';
 import { refreshThemeCounts } from './theme-counts.js';
+import { bindLibrary, libraryField, libraryName } from './phrase-library.js';
 import { themePreview } from './theme-preview.js';
 
 let groupActions;
@@ -271,6 +272,7 @@ export function openGroupPhrase(go){
     '<label>编码<input id="phCode" maxlength="64" value="'+esc(prefs.code)+'" spellcheck="false"></label>'+
     '<label>权重<input type="number" id="phWeight" value="'+prefs.weight+'"></label>'+
     '<label>顺序<input type="number" id="phPosition" value="'+prefs.position+'"></label></div>'+
+    libraryField()+
     '<p class="phraseHint">同编码时，权重高的靠前。权重相同时，顺序小的靠前。</p>'+
     '<div class="phraseSequence"><strong>主题轮换顺序</strong><select id="phSort" aria-label="主题轮换顺序">'+
     '<option value="current">沿用当前顺序</option>'+choices+'</select></div>'+
@@ -286,6 +288,7 @@ export function openGroupPhrase(go){
   themePreview.clearFrames();groupActions.showPane();
   const query=selector=>panel.querySelector(selector);
   const accept=query('#phAccept'),status=query('#phStatus'),sequence=query('#phSort');
+  const library=query('#phLibrary');
   const expression=initPhraseExpression(panel);
   sequence.value=prefs.sequence;
   const nameField=query('#phName');
@@ -325,7 +328,8 @@ export function openGroupPhrase(go){
     }
     status.textContent='正在核对清风用户短语……';
     status.classList.remove('error');
-    const args={gid:group.id,recursive,keys:rows.map(t=>t.id),sequence:sequence.value,name:nameField.value,code:query('#phCode').value,
+    if(library.disabled)return;
+    const args={gid:group.id,library:library.value,recursive,keys:rows.map(t=>t.id),sequence:sequence.value,name:nameField.value,code:query('#phCode').value,
       weight:query('#phWeight').valueAsNumber,position:query('#phPosition').valueAsNumber};
     if(random)args.mode='random';
     validation.schedule(async current=>{
@@ -334,7 +338,8 @@ export function openGroupPhrase(go){
         if(!current())return;
         plan=result;expression(result.text,random&&rows.length>1?'random':'cycle');
         accept.textContent=({add:'确认导入',update:'备份并更新',same:'完成'})[result.action];
-        status.textContent=phraseSize(result.text)+' · '+({add:'将在清风中新增一条用户短语。',update:'同名短语已存在，将备份原文并更新、启用。',same:'清风中已有相同短语，无需重复导入。'})[result.action]+
+        const elsewhere=result.otherLibraries.map(name=>'「'+libraryName(name)+'」').join('、');
+        status.textContent=phraseSize(result.text)+' · '+libraryName(args.library)+' · '+({add:elsewhere?elsewhere+'已有同名同码短语，本次将另建一条。':'将新增一条用户短语。',update:'同名短语已存在，将备份原文并更新、启用。',same:'已有相同短语，无需重复导入。'})[result.action]+
           (result.others?'同编码的其他 '+result.others+' 条短语将保留。':'');
         accept.disabled=false;
       }catch(err){
@@ -384,4 +389,11 @@ export function openGroupPhrase(go){
     previewPhrase();
   };
   panel.refreshGroup();
+  send('phraseLibraries').then(books=>{
+    if(!library.isConnected)return;
+    bindLibrary(library,books,undefined,previewPhrase);
+    previewPhrase();
+  }).catch(err=>{
+    if(library.isConnected){status.textContent=err.message;status.classList.add('error');}
+  });
 }

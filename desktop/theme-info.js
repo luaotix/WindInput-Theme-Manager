@@ -33,8 +33,9 @@ export function licenseMark(t,view){
 }
 
 export const stageRules=new Map();
+export const unknownStageName='未归类阶段';
 export const stageName=t=>stageRules.get(t.stage)?.name||
-  ({builtin:'内置',other:'其他',mine:'我的作品',unknown:'未分类'})[t.stage]||'未分类';
+  ({builtin:'内置',other:'其他',mine:'我的作品'})[t.stage]||unknownStageName;
 export const isFinal=t=>stageRules.get(t.stage)?.final===true;
 export const stageColors={auto:'自动',green:'绿色',blue:'蓝色',purple:'紫色',orange:'橙色',cyan:'青色',rose:'玫红'};
 export function stageClasses(t){

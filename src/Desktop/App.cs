@@ -27,7 +27,7 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.11.0";
+    public const string Release = "0.12.0";
 #if WTM_PREVIEW
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";
@@ -454,7 +454,7 @@ sealed partial class MainWindow : Form, IBackendEvents, IDictionaryHost
         var sheet = _files.StyleStamp();
         var content = _files.Build(state, Styles());
         _navigating = false;
-        _assets.SetPage(content.Html, content.Modules);
+        _assets.SetPage(content.Html, content.Modules, content.Backgrounds);
         _restoreState = state;
         _pageLoaded = false;
         ready = false;

@@ -8,7 +8,7 @@ using static Wtm.Core.PhraseStore;
 
 namespace Wtm.Core;
 
-internal sealed record PhraseEntry(Row Original, ThemeText Parsed, string? PathState = null);
+internal sealed record PhraseEntry(Row Original, ThemeText Parsed, string Library, string? PathState = null);
 
 /// <summary>每个窗口独立持有主题短语的编辑会话。分组导入与启动短语各自管理待确认操作。</summary>
 public sealed class PhraseService
@@ -27,7 +27,9 @@ public sealed class PhraseService
     private readonly GroupPhraseImport _group;
     private readonly LaunchPhrases _launch;
     private readonly PlanPaths _paths;
-    private sealed record Edit(string Token, PhraseEntry? Entry, Row Target, List<string> Keys);
+    private sealed record Edit(string Token, PhraseEntry? Entry, Row Target, List<string> Keys, string Destination);
+    internal List<Row> PageLibraries { get; private set; } = new();
+    internal List<Row> Libraries() => _store.Libraries();
     private readonly Dictionary<string, PhraseEntry> _entries = new(StringComparer.Ordinal);
     private Edit? _edit;
 
@@ -46,18 +48,25 @@ public sealed class PhraseService
     public static bool IsGenerated(string name, string text) => PhraseCommands.IsGenerated(name, text);
 
     public Row PrepareGroupImport(long gid, List<string> keys, string name, string code,
-        int weight, int position, string sequence, bool recursive = false, string mode = "cycle") =>
-        _group.Prepare(gid, keys, name, code, weight, position, sequence, recursive, mode);
+        int weight, int position, string sequence, bool recursive = false, string mode = "cycle", string library = "") =>
+        _group.Prepare(gid, keys, name, code, weight, position, sequence, recursive, mode, library);
 
     public Row CommitGroupImport(string token, bool remember = false) => _group.Commit(token, remember);
     public Row LaunchPhrases() => _launch.List();
-    public bool ChangeLaunchPhrase(string id, string action, string code) => _launch.Change(id, action, code);
+    public bool ChangeLaunchPhrase(string id, string action, string code, string? library = null) =>
+        _launch.Change(id, action, code, library);
 
     internal string CurrentProgram => _paths.CurrentProgram;
-    internal bool HasPlanLink(string id) =>
-        _store.ReadRows("").Any(r => PlanCommand.Match(Value(r, "text")).Groups[3].Value == id);
+    internal bool HasPlanLink(string id)
+    {
+        var libraries = Libraries();
+        if (_store.ReadAll(libraries).Any(x => PlanCommand.Match(Value(x.Phrase, "text")).Groups[3].Value == id)) return true;
+        if (libraries.Any(l => Json.GetBool(l, "broken") == true))
+            throw new InvalidOperationException("有异常短语分库，无法核对全部关联。请修复分库后再删除方案。");
+        return false;
+    }
 
-    public bool LinkPlan(string id, string code, string revision, string? name = null) => _lib.Mutations.Run(() =>
+    public bool LinkPlan(string id, string code, string revision, string? name = null, string library = "") => _lib.Mutations.Run(() =>
     {
         var plan = _lib.Plans.Load(id);
         _lib.Plans.CheckBindings(plan);
@@ -70,7 +79,7 @@ public sealed class PhraseService
         {
             ["code"] = code, ["text"] = PlanText(name, id, CurrentProgram), ["enabled"] = true,
             ["weight"] = 1000L, ["position"] = 0L
-        });
+        }, destination: library);
         return true;
     });
 
@@ -105,13 +114,16 @@ public sealed class PhraseService
         int nativeCount=0, pathCount=0;
         Row? launch = null;
         var states = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in _store.ReadRows(""))
+        var libraries = Libraries();
+        foreach (var (book, row) in _store.ReadAll(libraries))
         {
+            var library = Value(book, "name");
             var text = Value(row, "text");
             if (LaunchPath(row) is { } pathToOpen)
             {
-                if (launch == null || (_paths.IsCurrent(pathToOpen) && (launch["current"] is false || launch["enabled"] is false)))
-                    launch = _launch.Summary(row, pathToOpen);
+                var candidate = _launch.Summary(row, pathToOpen, library, book["enabled"] is true);
+                if (launch == null || Wtm.Core.LaunchPhrases.Priority(candidate) > Wtm.Core.LaunchPhrases.Priority(launch))
+                    launch = candidate;
                 continue;
             }
             if (Json.GetBool(row, "isSystem") == true || ParseTheme(text) is not { } parsed) continue;
@@ -124,7 +136,7 @@ public sealed class PhraseService
             string id = OperationToken.Create();
             var item = new Row
             {
-                ["id"] = id, ["code"] = Value(row, "code"), ["text"] = text,
+                ["id"] = id, ["library"] = library, ["code"] = Value(row, "code"), ["text"] = text,
                 ["enabled"] = Json.GetBool(row, "enabled"), ["weight"] = Json.GetLong(row, "weight"),
                 ["position"] = Json.GetLong(row, "position"), ["name"] = parsed.Name,
                 ["mode"] = parsed.Mode, ["keys"] = parsed.Keys, ["readOnly"] = Protected(row)
@@ -142,10 +154,11 @@ public sealed class PhraseService
                     item["program"] = path;
                 }
             }
-            if (!Protected(row)) _entries.Add(id, new(row, parsed, Json.GetString(item,"pathState")));
+            if (!Protected(row)) _entries.Add(id, new(row, parsed, library, Json.GetString(item,"pathState")));
             result.Add(item);
         }
         var counts = new Row { ["phrases"]=nativeCount, ["plans"]=local.Count, ["paths"]=pathCount };
+        if (view != PhraseView.CountsOnly) PageLibraries = libraries;
         if (launch != null) counts["launch"] = launch;
         return (result, counts);
     }
@@ -161,10 +174,13 @@ public sealed class PhraseService
         return title.Length == 0 ? key : series.Length == 0 ? title : series + " · " + title;
     }
 
-    public Row PreviewEdit(string? id, string name, string code, string mode, List<string> keys, bool enabled, int weight, int position, Row? labels = null)
+    public Row PreviewEdit(string? id, string name, string code, string mode, List<string> keys, bool enabled, int weight, int position, Row? labels = null, string? library = null)
     {
         _edit = null;
         var entry = id == null ? null : GetEntry(id);
+        var source = entry?.Library ?? "";
+        var destination = library ?? source;
+        if (destination != "") RequireLibrary(PageLibraries, destination);
         var parsed = entry?.Parsed;
         code = code.Trim();
         if (entry == null || code != Value(entry.Original, "code")) ValidateCode(code);
@@ -209,9 +225,9 @@ public sealed class PhraseService
             ["code"] = code, ["text"] = text, ["enabled"] = enabled,
             ["weight"] = (long)weight, ["position"] = (long)position
         };
-        bool same = entry != null && SamePhrase(entry.Original, target);
-        if (!same) CheckWriteSize(entry?.Original, target);
-        _edit = new(OperationToken.Create(), entry, target, keys);
+        bool same = entry != null && source == destination && SamePhrase(entry.Original, target);
+        if (!same) CheckWriteSize(source == destination ? entry?.Original : null, target, destination);
+        _edit = new(OperationToken.Create(), entry, target, keys, destination);
         return new() { ["token"] = _edit.Token, ["text"] = text, ["same"] = same };
     }
 
@@ -221,16 +237,17 @@ public sealed class PhraseService
         _edit = null;
         if (plan == null || plan.Token != token) throw new InvalidOperationException("预览已变化，请重新确认。");
         var original = plan.Entry?.Original;
-        if (original != null && SamePhrase(original, plan.Target)) return null;
+        var source = plan.Entry?.Library ?? "";
+        if (original != null && source == plan.Destination && SamePhrase(original, plan.Target)) return null;
         var added = plan.Keys.Except(plan.Entry?.Parsed.Keys ?? [], StringComparer.Ordinal).ToList();
         if (added.Count > 0 && added.Except(_lib.Wind.Listing().Items.Keys, StringComparer.Ordinal).Any())
             throw new InvalidOperationException("新增主题已不在清风安装列表中，请刷新。");
-        return _store.WriteChange(original, plan.Target);
+        return _store.WriteChange(original, plan.Target, source: source, destination: plan.Destination);
     });
 
     public string? Delete(string id) => _lib.Mutations.Run(() =>
     {
         var entry = GetEntry(id);
-        return _store.WriteChange(entry.Original, null);
+        return _store.WriteChange(entry.Original, null, source: entry.Library);
     });
 }

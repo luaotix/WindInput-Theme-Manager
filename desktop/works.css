@@ -13,7 +13,7 @@
 #redraw:enabled:hover{color:var(--accent-hover);background:var(--track)}
 #redraw:active{background:var(--tab)}
 @media(prefers-reduced-motion:no-preference){
-  #currentPreview:has(#nativeImage.waiting:not([hidden]),#examples:not([hidden]) .waiting,#auxWindows[open]:not([hidden]) .waiting) #redraw svg{
+  #currentPreview:has(#nativeImage.waiting:not([hidden]),#examples:not([hidden]) .waiting,#toolbarPreview[open]:not([hidden]) .waiting) #redraw svg{
     animation:previewSpin 1.1s linear .25s infinite
   }
   @keyframes previewSpin{to{transform:rotate(360deg)}}
@@ -64,28 +64,16 @@
 #currentPreview,#copySection,#pictureBlock,#engineering{padding-top:12px;border-top:1px solid var(--line)}
 #nativeImage{border-radius:var(--radius-control);height:clamp(100px,33cqw,26vh)}
 #nativeImage.vertical{height:clamp(175px,55cqw,40vh)}
-#pane #nativeImage.expanded{height:clamp(194px,73cqw,44vh)}
-#auxWindows{margin-top:10px;border-top:1px solid var(--line);font-size:var(--type-control)}
-#auxWindows summary{cursor:pointer;color:var(--text);font-weight:var(--weight-selected);padding:10px 0}
-#auxWindows summary small{float:right;color:var(--muted);font-weight:var(--weight-body);font-size:var(--type-meta)}
-#auxGrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:7px;margin-bottom:10px}
-#auxGrid button{min-width:0;display:grid;grid-template-rows:auto 1fr;grid-template-columns:100%;text-align:left;gap:0;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);overflow:hidden;cursor:zoom-in}
-#auxGrid button:enabled:hover{border-color:var(--accent)}
-#auxGrid button:disabled{opacity:1;cursor:default}
-#auxGrid button:first-child{grid-row:span 3}
-#auxGrid button[data-window="5"]{grid-area:4 / 1}
-#auxGrid button span{padding:5px 8px;color:var(--muted);font-size:var(--type-meta)}
-#auxGrid .preview{--tint:var(--accent);width:100%;height:100%;min-height:clamp(44px,14cqw,77px);border-radius:0}
-#auxGrid button:nth-child(3) .preview{min-height:clamp(84px,27cqw,150px)}
-#auxGrid button[data-window="5"] .preview{min-height:clamp(68px,22cqw,120px)}
-#auxGrid .preview img{position:absolute;width:93%;height:90%;filter:none}
-#auxGrid.dark .preview{background:var(--dark-preview)}
-#auxGrid .missing:before{content:"未取得";font-size:var(--type-meta)}
-#auxStatus{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:var(--type-meta);margin-bottom:8px;overflow-wrap:anywhere}
-#auxRetry{color:var(--accent);flex:none}
+#toolbarPreview{margin-top:10px;border-top:1px solid var(--line);font-size:var(--type-control)}
+#toolbarPreview summary{cursor:pointer;color:var(--text);font-weight:var(--weight-selected);padding:10px 0}
+#toolbarImage{width:100%;height:clamp(72px,23cqw,130px);padding:0;margin-bottom:10px;border:1px solid var(--line);border-radius:var(--radius-control);cursor:zoom-in}
+#toolbarImage:enabled:hover{border-color:var(--accent)}
+#toolbarImage:disabled{opacity:1;cursor:default}
+#toolbarImage img{width:94%;height:90%;filter:none}
+#toolbarImage.dark{background:var(--dark-preview)}
 #nativeImage.dark{background:var(--dark-preview)}
 #nativeImage img{width:95%;height:92%}
-#pictureBlock,#currentPreview:not(:has(#auxWindows:not([hidden]))){padding-bottom:14px}
+#pictureBlock,#currentPreview:not(:has(#toolbarPreview:not([hidden]))){padding-bottom:14px}
 #strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .photo{background:var(--panel);border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column;align-items:stretch;gap:0;justify-content:flex-start;text-align:left;color:var(--ink);min-width:0}
 .photo:hover{border-color:var(--accent);box-shadow:0 3px 8px #233d3610}
@@ -149,7 +137,7 @@
   #folderColumn .imageHead strong{font-size:.88rem}
 }
 @container pane (max-width:350px){.sectionHead{gap:4px}.sectionHead strong{font-size:var(--type-meta)}}
-@media(max-height:680px){#currentPreview,#worksPanel{padding-top:6px}#examples:not(.vertical):not([hidden]) .detail{height:clamp(36px,calc((100vh - 438px)/3),70px)}}
+@media(max-height:680px){#currentPreview,#worksPanel{padding-top:6px}#examples:not(.vertical):not([hidden]) .detail{height:clamp(36px,calc((100vh - 438px)/2),70px)}}
 
 .travel{display:flex;align-items:center;gap:1px;flex:none}
 .travel .icon{width:30px;height:32px;color:var(--accent)}

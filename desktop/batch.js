@@ -262,7 +262,7 @@ window.addEventListener('drop',async e=>{
     if(!bridge.canSendFiles)return toast('当前系统无法接收拖放，请点击选择按钮。',true);
     const before=field.value;
     return runRead(async()=>{
-      const path=await send('droppedPath',{target:field.dataset.pathPicker},null,files);
+      const path=await send('droppedPath',{target:field.dataset.pathPicker},files);
       if(!field.isConnected||field.disabled||field.value!==before)return;
       field.value=path;
       field.focus({preventScroll:true});
@@ -298,7 +298,7 @@ function prepareThemes(action,keys,files=null){
     const args={action,keys};
     if(!keys.length){
       if(action!=='install')return;
-      args.files=files?await send('droppedPackages',{},null,files):await send('pickPackages');
+      args.files=files?await send('droppedPackages',{},files):await send('pickPackages');
       if(!args.files?.length)return;
     }
     if(action==='backup'){

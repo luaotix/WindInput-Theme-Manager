@@ -8,6 +8,7 @@ import { bindColumn, rangeValue } from './layout-columns.js';
 import { editThemePhrase, showPhraseCommitError } from './phrase-editor.js';
 import { isPhraseThemeInstalled, phraseThemeLabel } from './phrase-expression.js';
 import { readThemePage } from './theme-counts.js';
+import { libraryName } from './phrase-library.js';
 
 let phraseObserver;
 export function phraseHeading({plan=false,lead,example}){
@@ -81,7 +82,7 @@ export function openThemePhrases(restore,go){
     })}
     <div class="pmLayout">
       <section class="pmIndex" aria-label="短语列表">
-        <div class="phTools"><label>${icon('search')}<input type="search" id="pmSearch" placeholder="名称、编码或主题" aria-label="搜索主题短语" autocomplete="off"></label>
+        <div class="phTools"><label>${icon('search')}<input type="search" id="pmSearch" placeholder="名称、编码、主题或词库" aria-label="搜索主题短语" autocomplete="off"></label>
         <select id="pmFilter" aria-label="筛选切换方式"><option value="">全部方式</option>
           ${[...Object.values(types),'指定主题'].map(t=>'<option>'+t+'</option>').join('')}</select></div>
         <div id="pmRows" aria-live="polite"></div>
@@ -91,7 +92,12 @@ export function openThemePhrases(restore,go){
     </div>`;
   const rows=$('#pmRows'),search=$('#pmSearch'),filter=$('#pmFilter'),detail=$('#pmDetail');
   bindPhraseWidth();
-  let items=[],active=null,loading=false,previous=null;
+  let items=[],libraries=[],active=null,loading=false,previous=null;
+  function findEntry(row){
+    if(!row)return;
+    const matches=items.filter(r=>r.code===row.code&&r.text===row.text);
+    return matches.find(r=>r.library===row.library)||(matches.length===1?matches[0]:null);
+  }
   $('#pmLaunch').onclick=()=>go('settings',{
     prompt:'设置启动短语前',
     capturePhrases:()=>({search:search.value,filter:filter.value,active,top:rows.scrollTop})
@@ -110,7 +116,7 @@ export function openThemePhrases(restore,go){
     $('#pmNew').disabled=!!row?.creating;
     for(const el of rows.children)el.setAttribute('aria-pressed',String(el.dataset.id===row?.id));
     if(row)editThemePhrase(detail,row,{
-      hasName:(code,name)=>items.some(r=>r.code===code&&r.name===name),
+      libraries,hasName:(code,name,library)=>items.some(r=>r!==row&&r.library===library&&r.code===code&&r.name===name),
       cancelNew(){select(previous);render();},
       commit
     });
@@ -120,7 +126,7 @@ export function openThemePhrases(restore,go){
     if(loading)return;
     const term=search.value.trim().toLowerCase();
     const matches=items.filter(r=>(!filter.value||kind(r)===filter.value)&&
-      [r.name,r.code,...r.keys,...r.keys.map(phraseThemeLabel),...Object.values(r.labels||{})].some(v=>v.toLowerCase().includes(term)));
+      [r.name,r.code,libraryName(r.library),...r.keys,...r.keys.map(phraseThemeLabel),...Object.values(r.labels||{})].some(v=>v.toLowerCase().includes(term)));
     $('#pmTotal').textContent=(matches.length===items.length?'':matches.length+' / ')+items.length+' 条';
     rows.innerHTML=matches.map(r=>{
       const missing=r.keys.filter(k=>!isPhraseThemeInstalled(k)).length;
@@ -129,7 +135,7 @@ export function openThemePhrases(restore,go){
       return `<button class="pmRow" data-id="${r.id}" aria-pressed="${r===active}">
         <strong class="truncate" title="${esc(r.name)}">${esc(r.name||'未命名')}</strong>
         <b class="truncate" title="${esc(r.code)}">${esc(r.code)}</b>
-        <small>${kind(r)}${count}</small><small class="pmState">${state}</small>
+        <small class="pmSourceInfo" title="${esc(libraryName(r.library))}">${kind(r)}${count} · ${esc(libraryName(r.library))}</small><small class="pmState">${state}</small>
       </button>`;
     }).join('')||'<p class="phraseHint">'+(items.length?'没有匹配的短语。':'清风中还没有主题用户短语。')+'</p>';
     if(!active?.creating&&!matches.includes(active)&&!editorDraft.hasChanges())select(matches[0]||null);
@@ -141,10 +147,11 @@ export function openThemePhrases(restore,go){
     $('#pmNew').disabled=$('#pmRefresh').disabled=true;
     rows.textContent='正在读取清风用户短语……';detail.replaceChildren();active=null;
     try{
-      const {items:snapshot}=await readThemePage('themePhrases');
+      const {items:snapshot,libraries:books}=await readThemePage('themePhrases');
       if(!rows.isConnected)return;
+      libraries=books;
       items=snapshot.sort((a,b)=>a.code.localeCompare(b.code)||b.weight-a.weight||a.position-b.position);
-      const next=items.find(r=>r.code===prefer?.code&&r.text===prefer.text);
+      const next=findEntry(prefer);
       loading=false;
       if(returning){search.value=returning.search;filter.value=returning.filter;}
       else if(next){search.value='';filter.value='';}
@@ -161,7 +168,7 @@ export function openThemePhrases(restore,go){
     const row=button&&items.find(r=>r.id===button.dataset.id);
     if(row&&row!==active)editorDraft.navigate(saved=>{
       // Saving refreshes WindInput's snapshot and assigns new, short-lived editor IDs.
-      const next=saved?items.find(r=>r.code===row.code&&r.text===row.text):row;
+      const next=saved?findEntry(row):row;
       if(next)select(next);
       else toast('这条短语已发生变化，请重新选择。',true);
     });

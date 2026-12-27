@@ -6,6 +6,7 @@ import { countOptions } from './library-state.js';
 import { previewMainOrder } from './navigation.js';
 import { bindPathPicker } from './path-picker.js';
 import { rememberLaunchPhrase, themeCounts } from './theme-counts.js';
+import { fillLibraries, libraryName, libraryNote } from './phrase-library.js';
 
 export function generalSettingsMarkup(s){
   return `    <div id="generalPrefs">
@@ -26,12 +27,13 @@ export function generalSettingsMarkup(s){
             </div>
             <div id="launchForm" hidden>
               <div class="launchLine">
-                <label for="launchCode">短语编码</label>
-                <input id="launchCode" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="launchStatus launchNote">
+                <label>短语编码<input id="launchCode" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="launchStatus launchNote"></label>
+                <label>存放词库<select id="launchLibrary" aria-describedby="launchLibraryHint"></select></label>
                 <button id="launchApply" class="secondary"></button>
                 <button id="launchUndo" hidden>还原</button>
                 <button id="launchRemove" hidden>移除</button>
               </div>
+              <small id="launchLibraryHint" hidden></small>
               <small class="launchPath" id="launchOld" hidden>原程序<span></span></small>
               <small class="launchPath" id="launchHere" hidden>当前程序<span id="launchPath"></span></small>
               <small id="launchNote">直接写入清风用户短语，无需另存设置。</small>
@@ -134,13 +136,14 @@ export function setupGeneralPreferences(s){
 export function setupLaunchPhrase(closeSettings){
   const box=$('#launchSetting'),toggle=$('#launchToggle'),panel=$('#launchEditor'),
     hint=$('#launchHint'),pick=$('#launchTarget'),field=$('#launchCode'),apply=$('#launchApply'),
+    library=$('#launchLibrary'),libraryHint=$('#launchLibraryHint'),
     form=$('#launchForm'),refresh=$('#launchRefresh'),status=$('#launchStatus'),confirm=$('#launchConfirm');
   let snapshot,entry,loading=false;
   function summary(item){
     const code='<b>'+esc(item?.code||'wtm')+'</b>';
     $('#launchCompact').textContent=(!item?'默认编码 ':!item.current?'其他位置 · ':item.enabled?'编码 ':'已停用 · ')+(item?.code||'wtm');
     hint.innerHTML=item&&!item.current?'编码 '+code+' 指向另一处 WTM，可在这里核对程序位置。':
-      item&&!item.enabled?'编码 '+code+' 已在清风中停用。':
+      item&&(!item.enabled||item.libraryEnabled===false)?'编码 '+code+' '+(!item.enabled?'已在清风中停用。':'所在的分库已停用。'):
       (item?'':'添加后，')+'在清风输入 '+code+'，选中「打开 WTM」即可启动或唤回窗口。';
     toggle.innerHTML=(panel.hidden?(item?'管理短语':'设置短语'):'收起')+icon(panel.hidden?'down':'up');
     toggle.setAttribute('aria-expanded',String(!panel.hidden));
@@ -151,38 +154,44 @@ export function setupLaunchPhrase(closeSettings){
     status.classList.toggle('error',error);
   }
   const original=()=>entry?.code??'wtm';
-  const dirty=()=>!!snapshot&&field.value.trim()!==original();
+  const moved=()=>library.value!==(entry?.library||'');
+  const dirty=()=>!!snapshot&&(field.value.trim()!==original()||moved());
   function sync(){
     const code=field.value.trim();
-    const conflict=snapshot.items.some(row=>row!==entry&&row.code===code);
+    const conflict=snapshot.items.some(row=>row!==entry&&row.code===code&&row.library===library.value);
+    const selected=snapshot.libraries.find(row=>row.name===library.value);
+    library.title=libraryName(library.value);
+    libraryHint.textContent=libraryNote(selected,entry?.library);
+    libraryHint.hidden=!libraryHint.textContent;
     const error=!/^[A-Za-z]{1,64}$/.test(code)?'编码请填写 1 至 64 个英文字母。':
-      conflict?'已有一条「打开 WTM」使用这个编码，请换一个编码。':'';
+      conflict?'所选词库中已有一条「打开 WTM」使用这个编码，请换一个编码。':'';
     field.setAttribute('aria-invalid',String(!!error));
+    apply.textContent=!entry?'添加到清风':!entry.current?(entry.enabled?'改用当前程序':'改用当前程序并启用'):
+      !entry.enabled?'启用短语':moved()?'保存更改':'保存编码';
     apply.disabled=!!error||(!dirty()&&entry?.current&&entry.enabled);
     $('#launchUndo').hidden=!dirty();
     $('#launchRemove').hidden=!entry||dirty();
     pick.disabled=dirty();
     refresh.disabled=dirty();
-    refresh.title=dirty()?'还原编码后可重新读取':'重新读取清风用户短语';
+    refresh.title=dirty()?'还原更改后可重新读取':'重新读取清风用户短语';
     summary(entry);
-    if(!error&&dirty())hint.innerHTML='写入后，在清风输入 <b>'+esc(code)+'</b>，选中「打开 WTM」即可启动或唤回窗口。';
+    if(!error&&dirty()&&selected.enabled)hint.innerHTML='写入后，在清风输入 <b>'+esc(code)+'</b>，选中「打开 WTM」即可启动或唤回窗口。';
     report(error,!!error);
   }
   function choose(){
     entry=snapshot.items.find(row=>row.id===pick.value);
     const other=entry&&!entry.current;
     field.value=original();
+    library.value=entry?.library||'';
     $('#launchOld').hidden=!other;
     $('#launchHere').hidden=!other;
     $('#launchOld span').textContent=other?entry.program:'';
     $('#launchPath').textContent=snapshot.program;
     apply.title='启动短语将打开\n'+snapshot.program;
-    apply.textContent=!entry?'添加到清风':other?(entry.enabled?'改用当前程序':'改用当前程序并启用'):
-      entry.enabled?'保存编码':'启用短语';
     form.hidden=false;overlayStack.hide(confirm);
     sync();
   }
-  async function read({focus=false,preferred='',message=''}={}){
+  async function read({focus=false,preferred='',destination='',message=''}={}){
     if(loading)return;
     loading=true;refresh.disabled=true;
     snapshot=null;form.hidden=pick.hidden=true;overlayStack.hide(confirm);
@@ -191,13 +200,14 @@ export function setupLaunchPhrase(closeSettings){
       const result=await send('launchPhrases');
       if(!box.isConnected)return;
       snapshot=result;
-      const {items,add}=snapshot;
+      const {items,add,libraries}=snapshot;
+      fillLibraries(library,libraries);
       const first=items[0];
       rememberLaunchPhrase(first);
-      pick.replaceChildren(...items.map(row=>new Option(row.code+' · '+(row.current?'当前程序':'其他位置')+(row.enabled?'':' · 已停用'),row.id)));
+      pick.replaceChildren(...items.map(row=>new Option(row.code+' · '+libraryName(row.library)+' · '+(row.current?'当前程序':'其他位置')+(row.enabled?'':' · 已停用'),row.id)));
       if(add)pick.add(new Option('为当前程序另建短语',add));
       pick.hidden=pick.options.length<2;
-      pick.value=items.find(row=>row.current&&row.code===preferred)?.id||first?.id||add;
+      pick.value=items.find(row=>row.current&&row.code===preferred&&row.library===destination)?.id||first?.id||add;
       choose();
       if(message)report(message);
       if(!panel.hidden&&!$('#generalPrefs').hidden&&focus&&document.activeElement===toggle){
@@ -211,12 +221,13 @@ export function setupLaunchPhrase(closeSettings){
   function commit(remove){
     if(!snapshot||busy||(!remove&&apply.disabled)||(remove&&!entry))return;
     const code=field.value.trim(),action=remove?'remove':!entry?'add':entry.current?'save':'rebind';
-    const id=entry?.id||snapshot.add;
+    const id=entry?.id||snapshot.add,destination=library.value;
     run(async()=>{
       const unlock=overlayStack.lock(settingsPane);
       try{
-        await send('changeLaunchPhrase',{action,id,code});
-        await read({preferred:code,message:remove?'已从清风移除这条启动短语。':'已写入清风，编码 '+code+' 即刻生效。'});
+        await send('changeLaunchPhrase',{action,id,code,library:destination});
+        await read({preferred:code,destination,message:remove?'已从清风移除这条启动短语。':
+          '已写入「'+libraryName(destination)+'」，编码 '+code+'。'});
       }catch(err){
         overlayStack.hide(confirm);form.hidden=false;
         sync();
@@ -241,6 +252,7 @@ export function setupLaunchPhrase(closeSettings){
     }else{overlayStack.hide(confirm);form.hidden=!snapshot;toggle.focus({preventScroll:true});}
   };
   field.oninput=sync;
+  library.onchange=sync;
   field.onkeydown=e=>{
     if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229&&!e.repeat){e.preventDefault();apply.click();}
   };
@@ -249,7 +261,7 @@ export function setupLaunchPhrase(closeSettings){
   apply.onclick=()=>commit(false);
   $('#launchUndo').onclick=()=>{choose();field.focus();field.select();};
   $('#launchRemove').onclick=()=>{
-    $('#launchQuestion').textContent='从清风移除编码为「'+entry.code+'」的启动短语？';
+    $('#launchQuestion').textContent='从「'+libraryName(entry.library)+'」移除编码为「'+entry.code+'」的启动短语？';
     form.hidden=true;confirm.hidden=false;pick.disabled=true;report();
     overlayStack.confirm(confirm,$('#launchKeep'),$('#launchRemove'));
     $('#launchKeep').focus();
@@ -271,7 +283,7 @@ export function setupLaunchPhrase(closeSettings){
   return {dirty,showDraft(){
     panel.hidden=false;summary(themeCounts.launch);
     if(!confirm.hidden)$('#launchKeep').click();
-    report('编码尚未写入清风，请先在这里确认或还原。',true);
+    report('启动短语的更改尚未写入清风，请先在这里确认或还原。',true);
     field.focus();box.scrollIntoView({block:'nearest'});
   }};
 }

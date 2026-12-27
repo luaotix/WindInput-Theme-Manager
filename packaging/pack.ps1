@@ -59,7 +59,7 @@ try {
     # The WebView, Preview watcher and package use the same reviewed asset list.
     $manifest = Get-Content -LiteralPath 'desktop\assets.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     $assets = @('assets.json') + $manifest.modules + $manifest.styles + $manifest.files
-    if (($assets | Where-Object { $_ -cnotmatch '\A[a-z][a-z0-9-]*(?:\.min)?\.(?:js|css|json|html|ico|png)\z' }) -or
+    if (($assets | Where-Object { $_ -cnotmatch '\A[a-z][a-z0-9-]*(?:\.min)?\.(?:js|css|json|html|ico|png|webp|avif)\z' }) -or
         ($assets | Group-Object | Where-Object Count -ne 1) -or
         $manifest.modules -cnotcontains 'app.js' -or $manifest.modules -contains 'dictionary-panel.js' -or
         ($manifest.modules | Where-Object { $_ -cnotmatch '\.js\z' }) -or
@@ -112,6 +112,12 @@ try {
     if ($LASTEXITCODE) { throw 'Build failed' }
 
     $bin = Join-Path $root 'src\Desktop\bin\Release\net48'
+    # The desktop executable ships all UI assets through the reviewed manifest.
+    # Reject builds with additional embedded resources, including Preview builds.
+    $application = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $bin $exeName)))
+    if ($application.GetManifestResourceNames().Length -ne 0) {
+        throw 'Unexpected embedded resources in the desktop executable. Build from the clean source archive.'
+    }
     $productVersion = (Get-Item -LiteralPath (Join-Path $bin $exeName)).VersionInfo.ProductVersion
     $appVersion = $productVersion -replace '-preview$', ''
     if ($appVersion -notmatch '^\d+\.\d+\.\d+$' -or

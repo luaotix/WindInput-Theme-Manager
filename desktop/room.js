@@ -1,4 +1,4 @@
-import { $, $$, esc, icon, room, toast } from './dom.js';
+import { $, $$, darkUi, esc, icon, room, toast } from './dom.js';
 import { send } from './host.js';
 import { busy, savePreference } from './tasks.js';
 import { byId, data, fav, libraryState, normalize, themeOrder } from './library-state.js';
@@ -30,10 +30,6 @@ function rulePaper(){
 }
 roomText.addEventListener('scroll',rulePaper);
 new ResizeObserver(rulePaper).observe(roomText);
-// 浅色界面共用一项稿纸偏好。深色界面每次进入用深色稿纸，手动切换只在本次生效。
-function darkRoomUi(){
-  return getComputedStyle(document.documentElement).getPropertyValue('--scheme').trim()==='dark';
-}
 function setPaperTone(dark){
   paper.classList.toggle('dark',dark);
   const tone=dark?'dark':'light';
@@ -46,7 +42,7 @@ $('#paperTone').onclick=e=>{
   if(!button)return;
   const dark=button.dataset.tone==='dark';
   setPaperTone(dark);
-  if(!darkRoomUi()&&data.settings.lightUiDarkPaper!==dark){
+  if(!darkUi()&&data.settings.lightUiDarkPaper!==dark){
     data.settings.lightUiDarkPaper=dark;
     savePreference('roomPaper',{dark}).catch(e=>toast(e.message,true));
   }
@@ -193,7 +189,8 @@ export async function openRoom(){
     $('#roomQuery').value=roomText.value='';
     $('#roomGroup').replaceChildren(new Option('全部主题','all'),new Option('我的收藏','fav'),
       ...data.groups.map(g=>new Option(groupPath(g),'g:'+g.id)));
-    setPaperTone(darkRoomUi()||data.settings.lightUiDarkPaper===true);
+    // 浅色界面共用一项稿纸偏好。深色界面每次进入用深色稿纸，手动切换只在本次生效。
+    setPaperTone(darkUi()||data.settings.lightUiDarkPaper===true);
     document.body.classList.add('inRoom');
     room.hidden=false;
     startRoomSync();

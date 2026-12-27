@@ -1,4 +1,4 @@
-import { $, esc } from './dom.js';
+import { $, $$, esc } from './dom.js';
 import { bridge, send } from './host.js';
 import { data } from './library-state.js';
 import { UiType } from './typography.js';
@@ -10,8 +10,76 @@ export function styleText(node,f,available=data?.settings?.uiAxes,renderName=nul
 }
 
 let fontList;
-export function applyUiTheme(theme){
+const scene=$('#observatoryScene');
+const night=scene.querySelector('.nightSky'),aurora=scene.querySelector('.aurora');
+const skyMotion=matchMedia('(prefers-reduced-motion:no-preference) and (forced-colors:none)');
+let panorama='';
+function loadNight(){
+  if(!night.hasAttribute('src'))night.src=scene.dataset.panorama;
+  else if(night.complete&&night.naturalWidth)showNight();
+}
+night.onerror=()=>night.removeAttribute('src');
+night.onload=showNight;
+function showNight(){
+  // 设置页会重建。首次打开外观页时从原图取一张小图，避免每张新卡片都请求整幅夜景。
+  const card=$('#themePrefs:not([hidden]) [data-ui-theme=observatory] image');
+  if(card&&!panorama){
+    const thumb=document.createElement('canvas');
+    thumb.width=480;thumb.height=270;
+    const ctx=thumb.getContext('2d');
+    if(ctx){
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(night,0,0,thumb.width,thumb.height);
+      panorama=thumb.toDataURL('image/webp',.9);
+      card.setAttribute('href',panorama);
+    }
+  }
+  if(document.documentElement.dataset.uiTheme==='observatory'&&!$('#pane').style.getPropertyValue('--soft-panorama'))
+    prepareNightGlass();
+}
+function prepareNightGlass(){
+  // 复制四周的边色，给模糊滤镜留出取样范围。先扩左右、再扩上下，四角也有底色。
+  const w=288,h=162,blur=3,pad=4*blur;
+  const source=document.createElement('canvas'),glass=document.createElement('canvas');
+  source.width=w+2*pad;source.height=h+2*pad;
+  glass.width=w;glass.height=h;
+  const src=source.getContext('2d'),ctx=glass.getContext('2d');
+  if(!src||!ctx)return;
+  src.drawImage(night,pad,pad,w,h);
+  src.imageSmoothingEnabled=false;
+  src.drawImage(source,pad,pad,1,h,0,pad,pad,h);
+  src.drawImage(source,pad+w-1,pad,1,h,pad+w,pad,pad,h);
+  src.drawImage(source,0,pad,source.width,1,0,0,source.width,pad);
+  src.drawImage(source,0,pad+h-1,source.width,1,0,pad+h,source.width,pad);
+  ctx.filter=`blur(${blur}px)`;
+  ctx.drawImage(source,-pad,-pad);
+  $('#pane').style.setProperty('--soft-panorama',`url("${glass.toDataURL()}")`);
+}
+let skyEnabled=false;
+aurora.onerror=()=>aurora.removeAttribute('src');
+function syncSky(){
+  const show=skyEnabled&&skyMotion.matches&&!document.hidden&&document.hasFocus()&&
+    !document.body.matches('.dictionaryOpen,.inRoom')&&!$('dialog[open]');
+  // 第一次真正播放时才加载。临时失焦或弹窗只隐藏光幕，保留同一个图像请求。
+  if(show&&!aurora.hasAttribute('src'))aurora.src=scene.dataset.aurora;
+  scene.classList.toggle('animated',show);
+}
+function setSkyMotion(enabled){
+  skyEnabled=enabled;
+  syncSky();
+}
+window.addEventListener('focus',syncSky);
+window.addEventListener('blur',syncSky);
+document.addEventListener('visibilitychange',syncSky);
+skyMotion.addEventListener('change',syncSky);
+const skyState=new MutationObserver(syncSky);
+skyState.observe(document.body,{attributeFilter:['class']});
+for(const dialog of $$('dialog'))skyState.observe(dialog,{attributeFilter:['open']});
+
+export function applyUiTheme(theme,motion=data.settings?.observatoryMotion){
   document.documentElement.dataset.uiTheme=theme||'nord';
+  if(theme==='observatory')loadNight();
+  setSkyMotion(theme==='observatory'&&motion!==false);
   bridge.notify({op:'windowTheme',args:{theme:document.documentElement.dataset.uiTheme}});
 }
 function themeChoice(id,name){
@@ -45,6 +113,31 @@ function themeChoice(id,name){
         <path fill="var(--focus)" d="M203 72v-8l6-6h91l7 6v8z"/>
         <rect x="204" y="67" width="102" height="73" rx="6" stroke="var(--focus)" stroke-width="4" fill="none"/>
       </g>`:''}
+      ${id==='observatory'?`<g>
+        <image ${panorama?`href="${panorama}"`:''} width="320" height="180"/>
+        <linearGradient id="observatoryDusk" x2="0" y2="1">
+          <stop stop-color="#07112e" stop-opacity=".55"/>
+          <stop offset=".5" stop-color="#0d1435" stop-opacity=".24"/>
+          <stop offset="1" stop-color="#080f21" stop-opacity=".06"/>
+        </linearGradient>
+        <rect width="320" height="154" fill="url(#observatoryDusk)"/>
+        <path d="M0 0h65v154H0Z" fill="#081735" opacity=".65"/>
+        <rect x="7" y="35" width="51" height="16" rx="8" fill="#abece5"/>
+        <g stroke="#e5ebff" stroke-width="4" stroke-linecap="round">
+          <path d="M13 19h23M13 65h36M13 83h28M13 101h31" opacity=".76"/>
+          <path d="M15 43h29" stroke="#142244"/>
+        </g>
+        <g fill="#121f41" fill-opacity=".6" stroke="#c8d8ff66">
+          <rect x="77" y="11" width="93" height="15" rx="7.5"/>
+          <rect x="76" y="56" width="73" height="85" rx="8" stroke="#aff8ed" stroke-width="2"/>
+          <rect x="155" y="56" width="73" height="85" rx="8"/>
+          <rect x="238" y="35" width="88" height="65" rx="8"/>
+        </g>
+        <path d="M85 68h23m56 0h23m62-20h34M86 126h43m36 0h43" fill="none" stroke="#e7edff" stroke-width="4" stroke-linecap="round"/>
+        <path d="M91 96h42m37 0h42m41-27h50" stroke="#a6cced" stroke-width="10" stroke-linecap="round"/>
+        <path d="M188 12l12 12 16-9 13 8 9-15" fill="none" stroke="white"/>
+        <g fill="#f9fbff"><circle cx="188" cy="12" r="2"/><circle cx="200" cy="24" r="2"/><circle cx="216" cy="15" r="2"/><circle cx="229" cy="23" r="2"/><circle cx="238" cy="8" r="2"/></g>
+      </g>`:''}
     </svg>
     <span><input type="radio" name="uiTheme" value="${id}">${name}</span>
   </label>`;
@@ -59,7 +152,13 @@ export function appearanceSettingsMarkup(){
         ${themeChoice('nord-dark','Nord 深色')}
         ${themeChoice('green','青绿')}
         ${themeChoice('cartridge','彩色机匣')}
+        ${themeChoice('observatory','星图观测站')}
       </div>
+      <label id="skyPreference" hidden>
+        <span id="skyLabel">动态背景</span>
+        <small id="skyHint"><span>顶部极光缓缓流动，切到其他窗口时暂停。</span><span>当前系统设置下使用静态背景。</span></small>
+        <input type="checkbox" role="switch" id="observatoryMotion" aria-labelledby="skyLabel" aria-describedby="skyHint">
+      </label>
       <div id="fontPrefs">
         <p id="fontLoading">正在读取已安装字体……</p>
         <section id="fontsReady" hidden>
@@ -84,12 +183,20 @@ export function appearanceSettingsMarkup(){
 
 export function setupAppearance(s){
   const prefs=structuredClone(s.font),choices=$('#themeChoices'),fontBox=$('#fontPrefs');
+  const motion=$('#observatoryMotion'),sky=$('#skyPreference');
+  motion.checked=s.observatoryMotion!==false;
+  sky.hidden=s.uiTheme!=='observatory';
+  motion.onchange=()=>setSkyMotion(motion.checked);
   for(const radio of choices.querySelectorAll('input')){
     radio.checked=radio.value===(s.uiTheme||'nord');
-    radio.onchange=()=>applyUiTheme(radio.value);
+    radio.onchange=()=>{
+      sky.hidden=radio.value!=='observatory';
+      applyUiTheme(radio.value,motion.checked);
+    };
   }
   let loadingFonts=false;
   async function load(){
+    if(!panorama)loadNight();
     if(loadingFonts||!$('#fontsReady').hidden)return;
     loadingFonts=true;
     try{
@@ -104,7 +211,7 @@ export function setupAppearance(s){
     }finally{loadingFonts=false;}
   }
   const invalidFontField=()=>!$('#fontsReady').hidden&&$('#fontPrefs input[type=number]:invalid');
-  const draft=()=>({uiTheme:choices.querySelector(':checked')?.value,font:prefs,invalid:!!invalidFontField()});
+  const draft=()=>({uiTheme:choices.querySelector(':checked')?.value,observatoryMotion:motion.checked,font:prefs,invalid:!!invalidFontField()});
   async function readForSave(tab){
     const field=invalidFontField();
     if(field){
@@ -112,7 +219,7 @@ export function setupAppearance(s){
     }
     const uiTheme=choices.querySelector(':checked').value;
     if(!s.uiTheme&&uiTheme!=='nord')throw new Error('请重新打开 WTM，载入新版后台后再保存主题。');
-    return {uiTheme,font:prefs};
+    return {uiTheme,observatoryMotion:motion.checked,font:prefs};
   }
   return {load,draft,readForSave};
 }

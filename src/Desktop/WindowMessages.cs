@@ -18,7 +18,7 @@ internal interface IWindowReplies
 
 sealed partial class MainWindow
 {
-    // 只有通知没有回执。所有请求（含分帧预览）用同一条回传路径，
+    // 只有通知没有回执。所有请求用同一条回传路径，
     // 在后台序列化，随后在界面线程依次应用试打状态和交付结果。
     public void PostJson(object notification) => PostReply(0, notification);
     public void Reply(int id, object? data) => PostReply(id, new { id, data });

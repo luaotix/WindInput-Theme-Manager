@@ -326,6 +326,7 @@ function render(reset=false,refreshTags=false){
     if(url)paint(el,url);else observer.observe(el);
   });
   $('#empty').hidden=!!rows.length;
+  updateSteps(rows);
   if(!rows.length){
     const group=activeGroup(),children=group&&data.groups.filter(g=>g.parent===group.id);
     const filtered=q.value||tags.size||licenseScope!=='all'||stage.value!=='all'||(view==='names'&&installFilter.value!=='all');
@@ -334,7 +335,6 @@ function render(reset=false,refreshTags=false){
         `<button class="secondary" data-child="${g.id}">${groupIcon(g.icon)}${esc(g.name)}</button>`).join('')+'</div>';
       for(const btn of $$('#empty [data-child]'))btn.onclick=()=>choose('g:'+btn.dataset.child);
       if(reset)scroll.scrollTop=0;
-      updateSteps(rows);
       return;
     }
     const title=filtered?'没有匹配的主题':scope==='updates'?'暂无可更新的主题':scope==='fav'?'还没有收藏':activeGroup()?'这个分组还没有主题':'暂无主题';
@@ -348,7 +348,6 @@ function render(reset=false,refreshTags=false){
     $('#reset').onclick=()=>{installFilter.value='all';choose(filtered?scope:'all');};
   }
   scroll.scrollTop=reset?0:position;
-  updateSteps(rows);
 }
 
 function apply(key){

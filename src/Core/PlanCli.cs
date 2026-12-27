@@ -22,8 +22,8 @@ public static class PlanCli
             "rules -> selection math, periods and warnings"
         },
         write=new[] {
-            "save [--link CODE [TITLE]] -> id,revision. Create: omit id/revision. Replace: edit complete get result, keep id,revision and period slots. reset:true clears progress.",
-            "link ID CODE [TITLE] -> add enabled phrase, CODE=1..64 ASCII letters. Same code may have multiple names. If saved:true but link fails, check links then retry link only.",
+            "save [--link CODE [TITLE] [--library NAME]] -> id,revision. Create: omit id/revision. Replace: edit complete get result, keep id,revision and period slots. reset:true clears progress.",
+            "link ID CODE [TITLE] [--library NAME] -> add enabled phrase, CODE=1..64 ASCII letters. Omit --library for the main library. Same code may have multiple names. If saved:true but link fails, check links then retry link only.",
             "Preview before writing. Write only on user request. No command here switches themes. Existing --run-plan ID switches immediately."
         },
         plan="name (1..64 unique), mode=random|round|cycle, scope=all|fav|mine (creator only)|group|author|series, value=group ID string or exact author/series, recursive? (group), tags? string[] (AND), draw? (random/round)",
@@ -109,11 +109,19 @@ public static class PlanCli
         {
             string? id=command=="link"?Id():null;
             string? code=null,title=null;
+            string library="";
             if(id!=null||tail.Count!=0)
             {
                 if(id==null&&Take()!="--link")throw Usage();
                 code=Take();
                 PhraseCommands.ValidateCode(code);
+                if(tail.Count!=0&&tail.Last()=="--library")throw Usage();
+                if(tail.Count>=2 && tail[tail.Count-2]=="--library")
+                {
+                    library=tail.Last();
+                    if(string.IsNullOrWhiteSpace(library))throw Usage();
+                    tail.RemoveRange(tail.Count-2,2);
+                }
                 if(tail.Count!=0){title=Take();PhraseCommands.ValidateTitle(title);}
             }
             End();
@@ -127,7 +135,7 @@ public static class PlanCli
                 result["code"]=code;
                 try
                 {
-                    writer.Phrase.LinkPlan((string)stored["id"]!,code,(string)stored["revision"]!,title);
+                    writer.Phrase.LinkPlan((string)stored["id"]!,code,(string)stored["revision"]!,title,library);
                     result["linked"]=true;
                 }
                 catch(Exception ex)
@@ -167,7 +175,7 @@ public static class PlanCli
             case "links":
                 string? plan=tail.Count==0?null:Id();End();
                 return lib.Phrase.ReadPlanLinks().Items.Where(x=>plan==null||Equals(x["planId"],plan))
-                    .Select(x=>new {id=x["planId"],code=x["code"],name=x["name"],enabled=x["enabled"],outdated=x["outdated"]}).ToArray();
+                    .Select(x=>new {id=x["planId"],code=x["code"],name=x["name"],library=x["library"],enabled=x["enabled"],outdated=x["outdated"]}).ToArray();
             case "history":
                 var local=Id();
                 int limit=10;

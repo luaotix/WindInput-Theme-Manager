@@ -14,10 +14,12 @@ internal sealed class LocalAssetServer(WebView2 web)
 {
     internal const string PageUrl = Works.LocalOrigin + "/index.html";
     private const string ModuleRoot = Works.LocalOrigin + "/desktop/";
+    private Dictionary<string, string> _backgrounds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<byte[]>> _landscape = new(StringComparer.Ordinal);
     private byte[] _page = Array.Empty<byte>();
     private Dictionary<string, byte[]> _modules = new(StringComparer.Ordinal);
     private const string ImageHost = Works.MediaUrl;
-    private const string PreviewHost = Works.LocalOrigin + "/previews/";
+    private const string PreviewUrlPrefix = Works.LocalOrigin + "/previews/";
     // Only immutable gallery PNGs are exposed, by per-window opaque URLs.
     // The UI thread owns both the byte budget and all WebView2 lookups.
     private readonly Dictionary<string,byte[]> _thumbnails = new(StringComparer.Ordinal);
@@ -43,12 +45,16 @@ internal sealed class LocalAssetServer(WebView2 web)
         ClearPhotos();
         _page = Array.Empty<byte>();
         _modules.Clear();
+        _backgrounds.Clear();
+        _landscape.Clear();
     }
 
-    internal void SetPage(byte[] html, Dictionary<string, byte[]> modules)
+    internal void SetPage(byte[] html, Dictionary<string, byte[]> modules, Dictionary<string, string> backgrounds)
     {
         _page = html;
         _modules = modules;
+        _backgrounds = backgrounds;
+        _landscape.Clear();
     }
 
     internal object? RegisterThumbnail(int id, byte[] png)
@@ -63,7 +69,7 @@ internal sealed class LocalAssetServer(WebView2 web)
             _thumbnails.Remove(old);
             expired.Add(old);
         }
-        var url = PreviewHost + Guid.NewGuid().ToString("N");
+        var url = PreviewUrlPrefix + Guid.NewGuid().ToString("N");
         _thumbnails.Add(url,png);
         _thumbnailOrder.Enqueue(url);
         _thumbnailBytes += png.Length;
@@ -120,7 +126,7 @@ internal sealed class LocalAssetServer(WebView2 web)
                 "Content-Type: application/javascript; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
             return;
         }
-        if (e.Request.Method != "GET" || (uri != PageUrl && !uri.StartsWith(ImageHost, StringComparison.Ordinal)))
+        if (e.Request.Method != "GET" || (uri != PageUrl && !_backgrounds.ContainsKey(uri) && !uri.StartsWith(ImageHost, StringComparison.Ordinal)))
         {
             e.Response = env.CreateWebResourceResponse(null, 403, "Offline", "Cache-Control: no-store");
             return;
@@ -131,12 +137,44 @@ internal sealed class LocalAssetServer(WebView2 web)
                 "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-DNS-Prefetch-Control: off\r\nReferrer-Policy: no-referrer");
             return;
         }
-        if (e.ResourceContext != CoreWebView2WebResourceContext.Image || !_photos.TryGetValue(uri, out var path))
+        var path = ImagePath(uri);
+        if (e.ResourceContext != CoreWebView2WebResourceContext.Image || path == null)
         {
             e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store");
             return;
         }
         await ServePhoto(e, env, uri, path);
+    }
+
+    private string? ImagePath(string uri) =>
+        _backgrounds.TryGetValue(uri, out var path) || _photos.TryGetValue(uri, out path) ? path : null;
+
+    // 两张内置图只在首次使用时读取。同一页切换焦点时复用字节，不占用作品图片的读取名额。
+    private async Task<byte[]?> ReadImage(string uri, string path)
+    {
+        if (_backgrounds.ContainsKey(uri))
+        {
+            if (!_landscape.TryGetValue(uri, out var load))
+                _landscape[uri] = load = Task.Run(() => PathUtil.ReadDirectBytes(path));
+            try
+            {
+                var bytes = await load;
+                // 预览版可能已重新载入页面，旧请求只使用自己那一页的资源。
+                return _landscape.TryGetValue(uri, out var active) && active == load ? bytes : null;
+            }
+            catch
+            {
+                if (_landscape.TryGetValue(uri, out var current) && current == load) _landscape.Remove(uri);
+                throw;
+            }
+        }
+        await _photoReads.WaitAsync();
+        try
+        {
+            if (_closed || web.IsDisposed || ImagePath(uri) != path) return null;
+            return await Task.Run(() => PathUtil.ReadDirectBytes(path));
+        }
+        finally { _photoReads.Release(); }
     }
 
     private async Task ServePhoto(CoreWebView2WebResourceRequestedEventArgs e,
@@ -162,23 +200,19 @@ internal sealed class LocalAssetServer(WebView2 web)
         try
         {
             byte[]? bytes = null;
-            await _photoReads.WaitAsync();
-            try
-            {
-                if (_closed || web.IsDisposed) return;
-                if (_photos.TryGetValue(uri,out var listed) && listed == path)
-                    bytes = await Task.Run(() => PathUtil.ReadDirectBytes(path));
-            }
+            try { bytes = await ReadImage(uri, path); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 Trace.WriteLine(ex.Message);
             }
-            finally { _photoReads.Release(); }
             if (_closed || web.IsDisposed) return;
-            e.Response = bytes == null || !_photos.TryGetValue(uri,out var current) || current != path
+            // Only the two versioned, bundled images are reusable. Never persist
+            // personal photos, rendered themes, scripts, HTML or failed responses.
+            string cache = _backgrounds.ContainsKey(uri) ? "private, max-age=86400, immutable" : "no-store";
+            e.Response = bytes == null || ImagePath(uri) != path
                 ? env.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store")
                 : env.CreateWebResourceResponse(new MemoryStream(bytes, writable:false), 200, "OK",
-                    $"Content-Type: image/{suffix}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+                    $"Content-Type: image/{suffix}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
         }
         catch (Exception ex)
         {

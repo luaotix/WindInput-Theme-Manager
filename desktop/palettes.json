@@ -78,5 +78,25 @@
     "pale": "#e0e8ff", "hover": "#e8edff", "selected": "#cfdcff",
     "toast": "#203165", "dark-preview": "#2a3149", "preview-start": "#e7edff", "preview-end": "#d6defb",
     "thumb": "#4962a966", "thumb-hover": "#3958a7ab"
+  },
+  "observatory": {
+    "scheme": "dark", "shadow": "#060918", "on-accent": "#1a1932",
+    "error": "#ffb6c8", "error-soft": "#503043", "danger": "#ed99ad", "danger-hover": "#ffb6c8",
+    "warn": "#f2c788", "warn-soft": "#493c37", "success": "#93d6be",
+    "mark-blue": "#a3bef6", "mark-teal": "#93d6be", "mark-purple": "#c4b2f4",
+    "mark-orange": "#f2c788", "mark-cyan": "#99d0e5", "mark-rose": "#efadca",
+    "condition": "#9fdacc",
+    "sky-edge": "#091833", "sky-soft": "#0c1936", "sky-mid": "#10244c", "sky-glow": "#212956", "sky-floor": "#0a1227",
+    "rail": "#00000000", "heading": "#00000000",
+    "paper": "#121326", "panel": "#1b1d37", "card": "#22243f", "inset": "#121429",
+    "detail-top": "#2d2853", "detail-tint": "#222444", "detail-light": "#191d36", "detail-bottom": "#171930",
+    "bar": "#131c36", "field": "#202b49", "control": "#1b2a49", "field-focus": "#243657",
+    "popup": "#232642", "chip": "#303251", "track": "#101229a6", "tab": "#383b60",
+    "line": "#414565", "control-line": "#656d95", "divider": "#bcbfff28", "detail-border": "#c5c4ff25",
+    "ink": "#f0f3ff", "text": "#e0e6fa", "muted": "#c0cce5", "accent": "#b8caff",
+    "accent-hover": "#e1d9ff", "focus": "#a2d7f2", "edge-accent": "#928fc9",
+    "pale": "#393658", "hover": "#323358", "selected": "#3e3964",
+    "toast": "#ded9fa", "dark-preview": "#11132a", "preview-start": "#282b53", "preview-end": "#20243e",
+    "thumb": "#aebced80", "thumb-hover": "#c4cbedba"
   }
 }

@@ -95,6 +95,9 @@ const aside=$('aside'),room=$('#room'),albumView=$('#album');
 export const settingsPane=$('#settingsPane');
 export const phrasePage=$('#phrasePage');
 export const big=$('#stageView');
+export function darkUi(){
+  return getComputedStyle(document.documentElement).getPropertyValue('--scheme').trim()==='dark';
+}
 
 // 同一缕风，工作台用笔尖起笔。侧栏与设置里的模式选择共用图形。
 export function workspaceMark(studio){

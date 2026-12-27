@@ -6,6 +6,7 @@ import { titleOf } from './theme-info.js';
 import { editorDraft } from './editor-drafts.js';
 import { groupBranch, groupById, groupPath, phraseThemes } from './group-model.js';
 import { createLatestAsync } from './latest-async.js';
+import { bindLibrary, libraryField, libraryName } from './phrase-library.js';
 import {
   initPhraseExpression, isPhraseThemeInstalled, phraseExpressionHtml, phraseModeFields, phraseSize,
   phraseThemeLabel
@@ -23,6 +24,7 @@ function phraseEditorMarkup(row,creating,custom,choices){
           <label>权重<input type="number" id="phWeight" value="${row.weight}"></label>
           <label>顺序<input type="number" id="phPosition" value="${row.position}"></label>
         </div>
+        ${libraryField()}
         ${custom?'<p class="phraseHint">修改短语名称只改变候选窗中的显示文字，原有切换命令保持不变。</p>':choices?'':phraseModeFields(row.mode,creating)}
         <p class="phraseHint" id="pmRule"></p>
         <div class="phraseSequence pmMembers" ${custom?'hidden':''}><strong id="pmCount"></strong>
@@ -51,7 +53,7 @@ function phraseEditorMarkup(row,creating,custom,choices){
           <button id="pmConfirm" class="primary" disabled>${creating?'确认新增':'备份并保存'}</button>
         </div>
         <div id="pmDeleteConfirm" hidden>
-          <strong>备份并删除「${esc(row.name)}」（${esc(row.code)}）？</strong>
+          <strong>备份并删除「${esc(libraryName(row.library))}」中的「${esc(row.name)}」（${esc(row.code)}）？</strong>
           <button class="secondary" id="pmCancelDelete">取消</button>
           <button class="danger" id="pmRemove">确认删除</button>
         </div>
@@ -154,6 +156,8 @@ export function editThemePhrase(detail,row,actions){
   detail.innerHTML=phraseEditorMarkup(row,creating,custom,choices);
   const query=selector=>detail.querySelector(selector);
   const status=query('#phStatus'),accept=query('#pmConfirm');
+  const library=query('#phLibrary');
+  bindLibrary(library,actions.libraries,row.library,preview);
   const selectedMode=()=>custom||choices?row.mode:query('#phChoices')?.checked?'choices':query('#phRandom').checked?'random':'cycle';
   const expression=initPhraseExpression(detail);
   let plan;
@@ -166,7 +170,7 @@ export function editThemePhrase(detail,row,actions){
       keys.length===1?'选中这条短语，清风就会切换到「'+phraseThemeLabel(keys[0])+'」。':
       !keys.length?'':mode==='random'?'每次排除当前主题。随机短语会写入两份名单，名单较长时可用主题方案。':
       '每次选中这条短语，清风都会按下方顺序切换到下一款。';
-    const args={id:row.id,code:query('#phCode').value,name:query('#phName').value,enabled:query('#pmEnabled').checked,
+    const args={id:row.id,library:library.value,code:query('#phCode').value,name:query('#phName').value,enabled:query('#pmEnabled').checked,
       weight:query('#phWeight').valueAsNumber,position:query('#phPosition').valueAsNumber,keys:[...keys],mode};
     if(mode==='choices')args.labels=Object.fromEntries(keys.filter(k=>aliases.has(k)).map(k=>[k,aliases.get(k)]));
     status.classList.remove('error');status.textContent='';
@@ -178,13 +182,13 @@ export function editThemePhrase(detail,row,actions){
       try{
         const result=await send(creating?'previewNewPhrase':'previewPhraseEdit',args);
         if(!current())return;
-        plan={...result,code:args.code.trim(),creating};
+        plan={...result,code:args.code.trim(),library:args.library,creating};
         expression(plan.text,keys.length===1&&mode==='random'?'cycle':mode);
-        if(creating&&hasName(plan.code,args.name)){
-          status.classList.add('error');status.textContent='该编码下已有同名短语，请更换名称或编码。';return;
+        if(hasName(plan.code,args.name,args.library)){
+          status.classList.add('error');status.textContent='所选词库中该编码下已有同名短语，请更换名称或编码。';return;
         }
         accept.disabled=result.same;
-        status.textContent=result.same?'':phraseSize(plan.text)+' · '+(creating?'将在清风中新增一条用户短语。':args.code.trim()!==row.code?'将先核对新编码的写入结果，再移除原短语。':'只更新这条短语，不改变分组成员。');
+        status.textContent=result.same?'':phraseSize(plan.text)+' · '+(creating?'将在清风中新增一条用户短语。':args.code.trim()!==row.code||args.library!==row.library?'将先核对新条目的写入结果，再移除原短语。':'只更新这条短语，不改变分组成员。');
       }catch(err){if(current()){expression();status.classList.add('error');status.textContent=err.message;}}
     });
   }
@@ -205,7 +209,7 @@ export function editThemePhrase(detail,row,actions){
   };
   accept.onclick=()=>plan&&!plan.same&&commit('savePhraseEdit',{token:plan.token},plan);
   function content(){
-    return JSON.stringify([query('#phName').value,query('#phCode').value,query('#pmEnabled').checked,
+    return JSON.stringify([library.value,query('#phName').value,query('#phCode').value,query('#pmEnabled').checked,
       query('#phWeight').value,query('#phPosition').value,selectedMode(),keys,
       selectedMode()==='choices'?keys.map(k=>aliases.get(k)??phraseThemeLabel(k)):null]);
   }

@@ -56,6 +56,7 @@ internal static class ThemeArchive
     internal static void BuildProject(string folder, string targetZip)
     {
         var source = Path.Combine(folder, "theme.toml");
+        if (!PathUtil.IsDirectPath(source)) throw new InvalidDataException("主题配置路径无效。");
         var raw = File.ReadAllBytes(source);
         var modified = File.GetLastWriteTime(source);
         var config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));

@@ -1,4 +1,4 @@
-// 正数 id 对应一次请求。预览帧不结束请求，窗口通知不占用编号。
+// 正数 id 对应一次请求，窗口通知不占用编号。
 export function createHostBridge(webview,{shutdownError,expirePreviews}){
   const pending=new Map(),listeners=new Set();
   let nextId=crypto.getRandomValues(new Uint32Array(1))[0]%1700000000;
@@ -18,7 +18,7 @@ export function createHostBridge(webview,{shutdownError,expirePreviews}){
     stopped=true;
     for(const id of pending.keys())finish(id,cancelled());
   }
-  function send(op,args={},onFrame=null,files=null){
+  function send(op,args={},files=null,onFrame=null){
     return new Promise((resolve,reject)=>{
       if(stopped)return reject(cancelled());
       const id=++nextId;
@@ -40,7 +40,7 @@ export function createHostBridge(webview,{shutdownError,expirePreviews}){
       if(message.expiredPreviews?.length)expirePreviews(message.expiredPreviews);
       if(request){
         if(message.error!=null)finish(id,Object.assign(new Error(message.error),{code:message.code}));
-        else if('frame' in message)return request.onFrame?.(message.index,message.frame);
+        else if(request.onFrame&&'frame' in message)return request.onFrame(message.index,message.frame);
         else finish(id,null,message.data);
       }
     }catch(error){

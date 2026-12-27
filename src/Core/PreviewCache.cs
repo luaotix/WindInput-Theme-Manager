@@ -50,7 +50,7 @@ public sealed class PreviewCache : IDisposable
         var origin = item.Builtin ? "builtin" : item.Installed == false ? "project" : "installed";
         // Keep the persistent key format. Installed copies use version + invalidation at
         // the write boundary. A working tree can change on disk without a WTM write.
-        var format = view.Scene is "toolbar" or "windows" or "mode_label" ? 2 : Format;
+        var format = view.Scene == "toolbar" ? 2 : Format;
         var stamp = Json.Serialize(new { Format = format, engine, source, id, version, origin, view });
         if (origin == "project") stamp += "\n" + item.Revision;
         var key = PathUtil.Sha256Hex(stamp);
@@ -68,7 +68,7 @@ public sealed class PreviewCache : IDisposable
         }
     }
 
-    // Called under gate by both the manager and the isolated capture worker.
+    // Called under gate.
     SqliteDb? Open(bool create=false)
     {
         if(disposed) return null;

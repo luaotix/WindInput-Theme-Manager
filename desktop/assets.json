@@ -31,6 +31,7 @@
     "photo-view.js",
     "phrase-editor.js",
     "phrase-expression.js",
+    "phrase-library.js",
     "phrases.js",
     "plan-catalog.js",
     "plan-draw.js",
@@ -39,6 +40,7 @@
     "plan-links.js",
     "plan-preview.js",
     "plan-rules.js",
+    "preview-scenes.js",
     "plans.js",
     "preferences.js",
     "project-drafts.js",
@@ -73,13 +75,16 @@
     "navigation.css",
     "group.css",
     "room.css",
-    "cartridge.css"
+    "cartridge.css",
+    "observatory.css"
   ],
   "files": [
     "app.ico",
+    "aurora.webp",
     "brand.png",
     "dictionary-panel.js",
     "index.html",
+    "observatory.avif",
     "palettes.json"
   ]
 }

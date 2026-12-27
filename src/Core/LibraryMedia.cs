@@ -79,69 +79,95 @@ internal sealed class LibraryMedia : IDisposable
         return PathUtil.ReadUtf8Lenient(WorkDocuments.Resolve(album, _session.Layout, name));
     }
 
-    internal int ClearPreviews(string? key = null)
-    {
-        _session.ExternalPreviews.Cancel();
-        return _session.Previews.Clear(key);
-    }
+    internal int ClearPreviews(string? key = null) => _session.Previews.Clear(key);
 
     // Cache maintenance cannot turn a committed file change into a failed operation.
-    internal bool InvalidatePreviews(string key, bool project = false)
+    internal bool InvalidatePreviews(string key)
     {
-        try
-        {
-            if (project) _session.Previews.Clear(key);
-            else ClearPreviews(key);
-            return true;
-        }
+        try { ClearPreviews(key); return true; }
         catch (Exception ex) when (PreviewCache.Unavailable(ex)) { return false; }
     }
 
-    internal void StartExternalPreview(int id, string op, Row args, Action<object> reply)
+    internal object NativePreview(string? key, Row args)
     {
-        if (!ExternalPreview.Available || (op == "examples" && _session.Settings()["tools"] is not true))
-            throw new InvalidOperationException("当前工程没有配置隔离预览工具。");
-        if (_session.Room.Original != null)
-            throw new InvalidOperationException("请先退出临时试打。");
-        var key = Json.GetString(args, "key") ?? "";
-        if (!_session.Themes.TryGetValue(key, out var item))
+        if (string.IsNullOrEmpty(_session.Current))
+            throw new InvalidOperationException("请先连接清风。");
+        if (key == null || !_session.Themes.TryGetValue(key, out var item))
             throw new InvalidOperationException("请刷新主题库后重试。");
-        string? source = null;
-        if (item.Installed == false)
-        {
-            if (!_session.Creator || op == "examples" || item.Project is not { } project)
-                throw new InvalidOperationException("请先安装主题。");
-            source = _session.Layout.Resolve(project.Path);
-        }
-        else if (!item.Builtin)
-            source = WindClient.InstalledPath(_session.Wind.UserThemesDir, key);
-        var scene = op == "examples" ? "examples" : Json.GetString(args,"scene") ?? "";
-        _session.ExternalPreviews.SubmitTheme(id, item, args, reply, source, scene, _session.Wind.FontPrefs,
-            _session.Previews, _session.Wind.EngineStamp);
-    }
-
-    internal string NativePreview(string? key, Row args)
-    {
-        if (string.IsNullOrEmpty(_session.Current) || !_session.IsInstalled(key))
-            throw new InvalidOperationException("实时预览需要连接清风并已安装该主题。");
+        var kind = Json.GetString(args, "kind") ?? "candidate";
         var layout = Json.GetString(args, "layout") ?? "";
         var style = Json.GetString(args, "style") ?? "";
         var count = Json.GetLong(args, "count") ?? -1;
-        if (layout is not ("vertical" or "horizontal") || style is not ("light" or "dark") || count is < 2 or > 10)
+        if (kind is not ("candidate" or "toolbar" or "comparison") || layout is not ("vertical" or "horizontal")
+            || style is not ("light" or "dark") || count is < 2 or > 10)
             throw new ArgumentException("预览参数无效。");
-        return ImageData(NativePng(key!, layout, style, (int)count,
-            Json.GetString(args, "kind") == "toolbar", Json.GetBool(args, "force") == true));
+        if ((item.Installed == false || args.ContainsKey("revision")) && Json.GetString(args, "revision") != item.Revision)
+            throw new InvalidOperationException("主题已变化，请刷新后重试。");
+        if (_session.HasTrialOrRecovery && (item.Installed == false || kind == "comparison"))
+            throw new InvalidOperationException("请先退出临时试打。");
+
+        var frames = NativePngs(item, kind, kind == "toolbar" ? "horizontal" : layout, style,
+            kind switch { "toolbar" => null, "comparison" => 5, _ => (int)count }, Json.GetBool(args, "force") == true);
+        return kind == "comparison" ? frames.Select(ImageData).ToArray() : ImageData(frames[0]);
     }
 
-    private byte[] NativePng(string key, string layout, string style, int? count, bool toolbar, bool force)
+    private byte[][] NativePngs(ThemeItem item, string kind, string layout, string style, int? count, bool force)
     {
-        var kind = toolbar ? "toolbar" : count.HasValue ? "candidate" : "gallery";
-        var entry = _session.Previews.KeyFor(_session.Themes[key], _session.Wind.EngineStamp, _session.Wind.UserThemesDir, new(
-            kind, layout, style, count, Json.GetString(_session.Font, "candidate"), Json.GetLong(_session.Font, "points"), Json.GetLong(_session.Font, "weight")));
-        if (!force && _session.Previews.ReadPng(entry, 1) is { } hit) return hit[0];
-        var png = toolbar ? _session.Wind.RenderToolbar(key, style) : _session.Wind.Render(key, layout, style, count);
-        _session.Previews.WritePng(entry, [png]);
-        return png;
+        var wind = _session.Wind;
+        var source = wind.UserThemesDir;
+        bool package = item.Installed == false;
+        if (package)
+        {
+            if (!_session.Creator || item.Project is not { } project)
+                throw new InvalidOperationException("请在制作模式下选择主题工程。");
+            var path = project.Shelved && !project.Editable.HasValue
+                ? project.Packages.FirstOrDefault(p => p.Version == project.Version)?.Path ?? project.Path
+                : project.Path;
+            source = _session.Layout.Resolve(path, "projects", "archive", "packages");
+        }
+
+        string[]? positions = kind == "comparison" ? ["candidate_top", "candidate_inline"] : null;
+        var entry = _session.Previews.KeyFor(item, wind.EngineStamp, source, new(
+            kind, layout, style, count, Json.GetString(_session.Font, "candidate"), Json.GetLong(_session.Font, "points"),
+            Json.GetLong(_session.Font, "weight"), positions));
+        if (!force && _session.Previews.ReadPng(entry, positions?.Length ?? 1) is { } hit) return hit;
+
+        byte[][] Render(string target)
+        {
+            if (kind == "toolbar") return [wind.RenderToolbar(target, style, package)];
+            if (positions == null) return [wind.RenderCandidate(target, layout, style, count, package)];
+
+            var pair = positions.Select(mode => wind.RenderCandidate(target, layout, style, count, package, mode)).ToArray();
+            if (pair[0].SequenceEqual(pair[1])) throw new InvalidOperationException("当前清风未区分这两种编码位置。");
+            return pair;
+        }
+
+        var frames = package ? WithPreviewPackage(source, Render) : Render(item.Id);
+        _session.Previews.WritePng(entry, frames);
+        return frames;
+    }
+
+    // Only send indexed theme packages to the running input method. An editable
+    // project gets one temporary archive for the entire request, including both views.
+    private static byte[][] WithPreviewPackage(string source, Func<string, byte[][]> render)
+    {
+        if (!Directory.Exists(source))
+        {
+            if (File.Exists(source) && source.EndsWith(".wtheme", StringComparison.OrdinalIgnoreCase)) return render(source);
+            throw new InvalidDataException("找不到可预览的主题，请刷新主题库。");
+        }
+
+        var package = Path.Combine(Path.GetTempPath(), "wtm-preview-" + Guid.NewGuid().ToString("N") + ".wtheme");
+        if (!PathUtil.IsDirectPath(package) || File.Exists(package)) throw new IOException("无法创建临时主题包。");
+        try
+        {
+            ThemeArchive.BuildProject(source, package);
+            return render(package);
+        }
+        finally
+        {
+            if (PathUtil.IsDirectPath(package)) File.Delete(package);
+        }
     }
 
     private static string ImageData(byte[] png) => PreviewCache.Prefix + Convert.ToBase64String(png);
@@ -164,7 +190,7 @@ internal sealed class LibraryMedia : IDisposable
             return null;
         }
         if (string.IsNullOrEmpty(_session.Current)) return null;
-        var png = NativePng(key, layout, style, null, false, force);
+        var png = NativePngs(_session.Themes[key], "gallery", layout, style, null, force)[0];
         return binary ? png : ImageData(png);
     }
 

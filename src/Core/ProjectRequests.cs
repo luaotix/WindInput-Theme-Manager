@@ -66,7 +66,7 @@ internal sealed class ProjectRequests
         var result = ThemeConfig.Save(_session.Profile, _session.Layout, _session.Wind, item, args);
         MaintainBackups(result);
         if (Json.GetBool(result, "changed") == true && item.Installed == false &&
-            !_session.Media.InvalidatePreviews(item.Id, project: true)) result["cacheWarning"] = true;
+            !_session.Media.InvalidatePreviews(item.Id)) result["cacheWarning"] = true;
         return result;
     }
 

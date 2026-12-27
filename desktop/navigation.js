@@ -2,7 +2,7 @@ import { $, albumView, esc, icon, modal, nav, phrasePage, settingsPane, toast } 
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
 import { busy, run, savePreference } from './tasks.js';
-import { activeGroup, authorKey, byId, data } from './library-state.js';
+import { activeGroup, authorKey, byId, data, seriesKey } from './library-state.js';
 import { dictionaryWorkspace } from './dictionary-workspace.js';
 import { editGroupIcon, moveGroupFolder } from './group.js';
 import {
@@ -23,9 +23,9 @@ const navSortIcons={most:'navSort',least:'sortUp',recent:'sortRecent',oldest:'so
 function categoryItems(kind,items,prefs){
   const authors=kind==='authors', entries=new Map();
   for(const t of items){
-    if(!authors&&!t.series)continue;
-    const name=authors?(t.author||'').trim()||'未署名':t.series;
-    const key=authors?authorKey(t):'s:'+name;
+    const name=authors?(t.author||'').trim()||'未署名':
+      t.series==='无系列'?'无系列（系列名）':t.series||'无系列';
+    const key=authors?authorKey(t):seriesKey(t);
     if(!entries.has(key))entries.set(key,{key,name,count:0,time:0});
     const item=entries.get(key);
     item.count++;

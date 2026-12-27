@@ -1,4 +1,4 @@
-import { $, $$, big, icon, paint, settingsPane, workspaceMark } from './dom.js';
+import { $, $$, big, darkUi, icon, paint, settingsPane, workspaceMark } from './dom.js';
 import { send } from './host.js';
 import { runRead } from './tasks.js';
 import {
@@ -11,6 +11,7 @@ import { navigationHistory } from './navigation-history.js';
 import { applyUiTheme, styleText } from './settings-appearance.js';
 import { shortcutAction } from './shortcut-keys.js';
 import { themePreview } from './theme-preview.js';
+import { scenes } from './preview-scenes.js';
 
 // 两个视图共用清风提供的同一份主题列表。切换模式不产生主题副本。
 function syncBrand(studio){
@@ -49,7 +50,7 @@ export function updateSteps(rows=libraryState.matching()){
 // 只采样原生预览的色相，避免修改候选窗的实际颜色或将图片另存到磁盘。
 const stageImage=$('#large img');
 stageImage.onload=()=>{
-  // 小尺寸提示和工具栏在大屏上限制放大倍数，纯图模式仍可铺满。
+  // 工具栏在大屏上限制放大倍数，纯图模式仍可铺满。
   stageImage.style.setProperty('--window-width',stageImage.naturalWidth*1.5/devicePixelRatio+'px');
   if(!big.open||!(stageImage.src.startsWith('data:image/')||stageImage.src.startsWith('wtm-local://app/previews/')))return;
   const canvas=document.createElement('canvas');
@@ -67,31 +68,26 @@ stageImage.onload=()=>{
   const hue=Math.hypot(x,y)>1000?Math.round(Math.atan2(y,x)*180/Math.PI):164;
   big.style.setProperty('--hue',hue);
 };
-let stageRevision=0,stageWindow=-1;
-$('#auxGrid').onclick=e=>{
-  const button=e.target.closest('button[data-window]');
-  if(!button||button.disabled)return;
-  stageWindow=Number(button.dataset.window);
-  openStage();
-};
-$('#stageWindows').onclick=e=>{
-  const button=e.target.closest('[data-window]');
-  if(button){stageWindow=Number(button.dataset.window);renderStage();}
-};
+let stageRevision=0,stageToolbar=false,stageIndex=0;
+scenes.windows.forEach(({button,switcher},index)=>{
+  button.onclick=()=>openStage(true,index);
+  if(switcher)switcher.onclick=()=>{stageIndex=index;renderStage();};
+});
 
-// The dialog owns the selected window. Frames for any other surface stay in the pane.
-export function stageNativeImage(url){
-  if(big.open&&stageWindow<0)paint($('#large'),url);
-}
-export function stageAuxImage(index=stageWindow){
-  if(!big.open||stageWindow<0||stageWindow!==index)return;
-  const frame=themePreview.auxiliaryWindow(index),panel=$('#large');
+function showStageImage(box){
+  const panel=$('#large'),src=box.querySelector('img').getAttribute('src');
   panel.classList.remove('missing','waiting');
-  if(frame.src)paint(panel,frame.src);
+  if(src)paint(panel,src);
   else{
     stageImage.removeAttribute('src');
-    panel.classList.add(frame.missing?'missing':'waiting');
+    panel.classList.add(box.classList.contains('missing')?'missing':'waiting');
   }
+}
+export function stageNativeImage(url){
+  if(big.open&&!stageToolbar)paint($('#large'),url);
+}
+export function stageToolbarImage(index=stageIndex){
+  if(big.open&&stageToolbar&&index===stageIndex)showStageImage(scenes.windows[index].box);
 }
 export function renderStage(){
   const t=byId.get(selected);
@@ -99,11 +95,10 @@ export function renderStage(){
   const revision=++stageRevision;
   const local=t.installed===false;
   updateSteps();
-  big.classList.toggle('night',style==='dark');
   big.classList.toggle('artwork',local);
-  big.classList.toggle('auxiliary',stageWindow>=0);
+  big.classList.toggle('toolbarPreview',stageToolbar);
   $('#stageTitle').textContent=$('#stageTitle').title=titleOf(t);
-  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',themePreview.auxiliaryWindow(stageWindow)?.name].filter(Boolean).join('  ·  ');
+  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',stageToolbar?scenes.windows[stageIndex].name:''].filter(Boolean).join('  ·  ');
   $('#stageDesc').textContent=t.description;
   $('#stageTags').innerHTML=t.tags.map(name=>themeTag(name,tags)).join('');
   $('#stageInfo').hidden=!t.description&&!t.tags.length;$('#stageInfo').scrollTop=0;
@@ -111,17 +106,18 @@ export function renderStage(){
   $('#stageLike').title=fav(t)?'取消收藏':'收藏';
   for(const b of $$('[data-stage-layout]'))b.setAttribute('aria-pressed',b.dataset.stageLayout===layout);
   for(const b of $$('[data-stage-style]'))b.setAttribute('aria-pressed',b.dataset.stageStyle===style);
-  $('.stageControls').hidden=(local||!data.current)&&!data.settings.windows;
-  $('[data-stage-layout=expanded]').hidden=!data.settings.windows;
-  $('[data-stage-layout]').parentElement.hidden=stageWindow>=0;
-  $('#stageWindows').hidden=stageWindow<0;
-  $('#stageQuantity').hidden=stageWindow>=0;
-  for(const b of $$('#stageWindows button'))b.setAttribute('aria-pressed',Number(b.dataset.window)===stageWindow);
+  $('.stageControls').hidden=!scenes.available(data.current);
+  $('[data-stage-layout]').parentElement.hidden=stageToolbar;
+  if(scenes.switches){
+    scenes.switches.hidden=!stageToolbar;
+    scenes.windows.forEach(({switcher},i)=>switcher.setAttribute('aria-pressed',String(i===stageIndex)));
+  }
+  $('#stageQuantity').hidden=stageToolbar;
   $('#stageQuantity').value=quantity.value;
   const panel=$('#large');
   panel.className='preview '+style;
-  if(stageWindow>=0){stageAuxImage();return;}
-  if(local&&!data.settings.windows){
+  if(stageToolbar){stageToolbarImage();return;}
+  if(local&&!scenes.available(data.current)){
     if(view==='names')themePreview.clearFrames();
     stageImage.removeAttribute('src');
     big.style.removeProperty('--hue');
@@ -132,13 +128,15 @@ export function renderStage(){
     return;
   }
   if(view==='names')themePreview.drawNative(t);
-  const src=$('#nativeImage img').getAttribute('src');
-  if(src)paint(panel,src);
-  else {stageImage.removeAttribute('src');panel.classList.add($('#nativeImage').classList.contains('missing')?'missing':'waiting');}
+  showStageImage($('#nativeImage'));
 }
-export function openStage(){
+export function openStage(toolbar=false,index=0){
   if(!selected||big.open)return;
-  themePreview.leaveComparison();
+  stageToolbar=toolbar;
+  stageIndex=index;
+  if(!stageToolbar)themePreview.leaveComparison();
+  // 深色界面进入时只调暗背景，保留正在看的候选窗。翻页和重绘不重置本次选择。
+  big.classList.toggle('night',darkUi()||style==='dark');
   navigationHistory.remember();big.showModal();renderStage();
 }
 $('#stageQuantity').innerHTML=countOptions;
@@ -150,6 +148,7 @@ $('#stageQuantity').onchange=e=>{quantity.value=e.target.value;if(view!=='names'
 $('#stageReload').onclick=redrawStage;
 for(const b of $$('[data-stage-layout],[data-stage-style]'))b.onclick=()=>{
   const {stageLayout,stageStyle}=b.dataset;
+  if(stageStyle)big.classList.toggle('night',stageStyle==='dark');
   const target=stageLayout?'[data-layout='+stageLayout+']':'[data-style='+stageStyle+']';
   if($(target).classList.contains('selected'))return;
   $(target).click();renderStage();
@@ -163,11 +162,13 @@ function setStageFocus(on){
 }
 $('#stageFocus').onclick=()=>setStageFocus(!big.classList.contains('focusArt'));
 $('#stageClose').onclick=()=>big.close();
-$('#nativeImage').onclick=openStage;
+$('#nativeImage').onclick=()=>openStage();
 $('#nativeImage').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openStage();}};
 big.onclose=()=>{
+  // close 事件可能在下一次打开之后才到达，不能清掉新大图。
+  if(big.open)return;
   ++stageRevision;
-  stageWindow=-1;
+  stageToolbar=false;
   setStageFocus(false);
   big.style.removeProperty('--hue');
   stageImage.removeAttribute('src');

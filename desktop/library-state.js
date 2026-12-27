@@ -1,6 +1,6 @@
 import { $, $$ } from './dom.js';
 import {
-  hasLocal, hasShelf, isFinal, licenseFields, licenseInfo, licenseTitle, stageClasses, stageRules, when
+  hasLocal, hasShelf, isFinal, licenseFields, licenseInfo, licenseTitle, stageClasses, stageRules, unknownStageName, when
 } from './theme-info.js';
 
 // 主题库、详情和试打共用这一份主题数据和选择。控件的当前值直接从页面读取，不再保留副本。
@@ -32,6 +32,7 @@ export const themeComparators={
 };
 
 export const authorKey=t=>'a:'+(t.author||'').trim().toLowerCase();
+export const seriesKey=t=>'s:'+(t.series||'');
 
 export function themeOrder(group,mode){
   if(!group||mode!=='custom')return themeComparators[mode]||themeComparators.updated;
@@ -71,7 +72,7 @@ export function syncStageFilter(settings){
       option.className=stageClasses({stage:id});
       options.push(option);
     }
-    options.push(new Option('未分类','unknown'),new Option('内置与其他','other'));
+    options.push(new Option(unknownStageName,'unknown'),new Option('内置与其他','other'));
   }
   stage.replaceChildren(...options);
   stage.value=options.some(o=>o.value===current)?current:'all';
@@ -170,7 +171,7 @@ export const libraryState=(()=>{
     if(scope==='recent')scope='all'; // 兼容旧预览窗口恢复的浏览位置。
     if((scope==='mine'&&!data.settings.themeSources.mine)||(!creator&&['local','shelf'].includes(scope)))scope='all';
     if(scope.startsWith('g:')&&!activeGroup()||(scope==='local'&&!hasLocal(data.settings))||(scope==='shelf'&&!hasShelf(data.items)))scope='all';
-    if(scope.startsWith('s:')&&!data.items.some(t=>t.series&&'s:'+t.series===scope))scope='all';
+    if(scope.startsWith('s:')&&!data.items.some(t=>seriesKey(t)===scope))scope='all';
     if(scope.startsWith('a:')&&!data.items.some(t=>authorKey(t)===scope))scope='all';
   }
   function buildLicenseFilter(items){
@@ -224,7 +225,7 @@ export const libraryState=(()=>{
     return data.items.filter(t=>{
       if(scope==='fav'&&!fav(t)||scope==='mine'&&!t.mine) return false;
       if(scope==='local'&&t.installed!==false||scope==='shelf'&&!t.project?.shelved)return false;
-      if(scope.startsWith('s:')&&t.series!==scope.slice(2))return false;
+      if(scope.startsWith('s:')&&seriesKey(t)!==scope)return false;
       if(scope.startsWith('a:')&&authorKey(t)!==scope)return false;
       return !group||owns(group,t.id);
     });
@@ -268,7 +269,7 @@ export const libraryState=(()=>{
     if(byId.has(position.selected))selected=position.selected;
     else if(!keepSelectionIfMissing)selected=defaultSelection();
     paneOpen=position.paneOpen;
-    layout=position.layout;
+    layout=$$('.previewLayout [data-layout]').some(b=>b.dataset.layout===position.layout)?position.layout:'horizontal';
     style=position.style;
     quantity.value=position.quantity;
     for(const button of $$('.tabs button[data-layout],.tabs button[data-style]')){

@@ -26,13 +26,17 @@ internal interface IBackendEvents : IWindowReplies
 
 // The STA consumer exclusively owns Manager, including initialization and disposal.
 // A shutdown request may be cancelled by the user. Only Stop closes the queue.
-internal sealed class BackendDispatcher(IBackendEvents events)
+internal sealed partial class BackendDispatcher(IBackendEvents events)
 {
     private readonly BlockingCollection<Action<Manager>> _queue = new();
     private volatile bool _accepting = true;
     private Thread? _worker;
     // Only the queue consumer reads or writes this flag, including the fetch completion.
     private bool _checkingMarket;
+
+    // Optional desktop integrations share the backend thread and its lifetime.
+    partial void HandleRequest(Manager manager, int id, string op, Dictionary<string, object?> args, ref bool handled);
+    partial void ReleaseResources();
 
     internal bool IsRunning => _worker?.IsAlive == true;
     internal bool Accepting => _accepting;
@@ -114,6 +118,7 @@ internal sealed class BackendDispatcher(IBackendEvents events)
             // join does not mean its SQLite or trial operations have ended.
             StopQueue();
             _checkingMarket = false;
+            ReleaseResources();
             try { manager?.Dispose(); }
             catch (Exception ex) { Trace.WriteLine(ex); }
             _queue.Dispose();
@@ -127,6 +132,9 @@ internal sealed class BackendDispatcher(IBackendEvents events)
         var reply = new Dictionary<string, object?> { ["id"] = id };
         try
         {
+            bool handled = false;
+            HandleRequest(manager, id, op, args, ref handled);
+            if (handled) return;
             // These operations send their own replies when their work finishes.
             switch (op)
             {
@@ -135,9 +143,6 @@ internal sealed class BackendDispatcher(IBackendEvents events)
                     return;
                 case "checkUpdate":
                     CheckRelease(id, Json.GetString(args, "version") ?? WtmInfo.Version);
-                    return;
-                case "examples" or "sampleWindows":
-                    manager.Media.StartExternalPreview(id, op, args, frame => events.PostReply(id, frame));
                     return;
             }
 

@@ -9,7 +9,7 @@ import { cancelPendingExit, guardWindowClose } from './editor-drafts.js';
 import { bindGallery, favorite, restoreLibrary, stepTheme } from './gallery.js';
 import { cancelGroupDrag, groupDrag, openGroupPhrase } from './group.js';
 import { lastScan, refresh, scan } from './library-refresh.js';
-import { bindStage, stageAuxImage, stageNativeImage } from './mode.js';
+import { bindStage, stageToolbarImage, stageNativeImage } from './mode.js';
 import { navDrag } from './navigation.js';
 import { initNavigationHistory } from './navigation-history.js';
 import { applyPosition, capturePosition, navigateHistory } from './navigation-position.js';
@@ -44,7 +44,7 @@ host.onMessage(message=>{
 // 初始化只接通窗口内的操作。所有工作区接好之后才发出首次读取请求。
 initNavigationHistory({capture:capturePosition,applyPosition,navigate:navigateHistory});
 initReader({refresh,scan,showMetadata,hasAlbumPhoto,showAlbum});
-initThemePreview({stageNativeImage,stageAuxImage,savedScene});
+initThemePreview({stageNativeImage,stageToolbarImage,savedScene});
 bindGallery();
 const runShortcut=e=>routeShortcut(e,workspaceRouter.go);
 bindStage({favorite,stepTheme,runShortcut});

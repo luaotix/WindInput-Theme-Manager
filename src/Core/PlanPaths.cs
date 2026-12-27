@@ -63,11 +63,11 @@ internal sealed class PlanPaths(string? program)
         foreach (var entry in selected)
         {
             CheckPath(entry, plans);
-            store.CheckOriginal(entry.Original);
+            store.CheckOriginal(entry.Original, entry.Library);
         }
 
         // Finish and verify all backups before the first write, including disabled phrases.
-        var backups = selected.Select(e => store.Backup(e.Original)).ToList();
+        var backups = selected.Select(e => store.Backup(e.Original, e.Library)).ToList();
         var errors = new List<string>();
         for (int i = 0; i < selected.Count; ++i)
         {
@@ -84,11 +84,12 @@ internal sealed class PlanPaths(string? program)
                     ["code"] = old["code"], ["enabled"] = old["enabled"],
                     ["weight"] = old["weight"], ["position"] = old["position"]
                 };
-                store.WriteChange(old, updated, backups[i]);
+                store.WriteChange(old, updated, backups[i], entry.Library, entry.Library);
             }
             catch (Exception ex)
             {
-                errors.Add($"{Value(old,"code")} · {entry.Parsed.Name}　{ex.Message}");
+                var location = entry.Library == "" ? "主词库" : entry.Library;
+                errors.Add($"{location} · {Value(old,"code")} · {entry.Parsed.Name}　{ex.Message}");
             }
         }
         return new Row { ["updated"] = selected.Count - errors.Count, ["errors"] = errors,

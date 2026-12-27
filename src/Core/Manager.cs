@@ -18,7 +18,7 @@ public sealed class Manager : IDisposable
 
     public static readonly string[] MainNav = ["all", "openRoom", "allPhotos", "fav", "mine", "local", "shelf", "themePhrases", "themePlans", "openDictionary"];
     public static readonly string[] SearchScopes = ["themes", "photos", "room"];
-    public static readonly string[] UiThemes = ["nord", "nord-dark", "green", "cartridge"];
+    public static readonly string[] UiThemes = ["nord", "nord-dark", "green", "cartridge", "observatory"];
 
     public static readonly Dictionary<string, string> ProjectLinks = new(StringComparer.Ordinal)
     {
@@ -75,7 +75,6 @@ public sealed class Manager : IDisposable
     public PhraseService Phrase { get; }
     public ThemePlans Plans { get; }
     public TrialRoom Room { get; }
-    public ExternalPreview ExternalPreviews { get; } = new();
     public PreviewCache Previews { get; }
 
     // Always read the active session. Saving settings or rescanning can replace these objects.
@@ -143,7 +142,6 @@ public sealed class Manager : IDisposable
         }
         catch { /* The next foreground session will retry the persisted journal. */ }
         finally { Room.ReleaseLease(); }
-        ExternalPreviews.Dispose();
         Previews.Dispose();
         Media.Dispose();
         Db.Dispose();
@@ -174,7 +172,7 @@ public sealed class Manager : IDisposable
 
     internal Row Configure(Row args)
     {
-        bool trimmed = Preferences.Save(args, Plans, Previews, ExternalPreviews);
+        bool trimmed = Preferences.Save(args, Plans, Previews);
         var state = RecoverTrialAndRefreshLibrary();
         if (!trimmed) state["previewTrimPending"] = true;
         return state;

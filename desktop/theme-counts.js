@@ -3,7 +3,7 @@ import { send } from './host.js';
 
 let themeCounts={},countRequest=0;
 export function rememberLaunchPhrase(first){
-  themeCounts.launch=first&&{code:first.code,enabled:first.enabled,current:first.current};
+  themeCounts.launch=first&&{code:first.code,enabled:first.enabled,current:first.current,library:first.library,libraryEnabled:first.libraryEnabled};
 }
 export function renderThemeCounts(counts=themeCounts){
   themeCounts=counts;

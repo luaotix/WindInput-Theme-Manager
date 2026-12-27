@@ -196,7 +196,7 @@ internal sealed class LibrarySettings
         foreach (var row in _db.Query("""
             SELECT key,value FROM prefs WHERE key IN (
                 'opener','uiTheme','workspace','stageRules','unpublishedFrom','nav.authors','nav.series','searchLimit','searchHistory',
-                'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper',
+                'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper','observatoryMotion',
                 'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
                 'phraseExpanded','program','quantity','dictionaryEnabled')
             """))
@@ -240,15 +240,10 @@ internal sealed class LibrarySettings
             };
         }
 
-        bool hasTools = Creator && roles.Contains("projects")
-                        && Json.GetBool(_localConfig, "tools") == true
-                        && string.Equals(ProjectRoot, _defaultProject, StringComparison.OrdinalIgnoreCase)
-                        && File.Exists(Path.Combine(_defaultProject, "tools", "isolated_theme_test.py"))
-                        && File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sample_windows.py"));
-
         return new Row(StringComparer.Ordinal)
         {
             ["uiTheme"] = theme != null && Manager.UiThemes.Contains(theme, StringComparer.Ordinal) ? theme : Manager.UiThemes[0],
+            ["observatoryMotion"] = Pref("observatoryMotion") is not false,
             ["searchLimit"] = Json.AsLong(Pref("searchLimit")) ?? Manager.SearchLimitDefault,
             ["maxSearchLimit"] = Manager.MaxSearchLimit,
             ["activityPolicy"] = plans.Activity.Policy(),
@@ -293,8 +288,6 @@ internal sealed class LibrarySettings
             ["opener"] = opener,
             ["program"] = Pref("program") as string ?? "",
             ["detected"] = Wind.ProgramPath,
-            ["tools"] = hasTools,
-            ["windows"] = ExternalPreview.Available,
             ["quantity"] = Json.AsLong(Pref("quantity")) ?? 5,
             ["fileManager"] = !string.IsNullOrEmpty(opener) && File.Exists(opener) ? Path.GetFileNameWithoutExtension(opener) : "系统文件管理器"
         };
@@ -374,7 +367,7 @@ internal sealed class LibrarySettings
     }
 
     // The preview limit and settings must commit together. The caller refreshes only after success.
-    internal bool Save(Row args, ThemePlans plans, PreviewCache previews, ExternalPreview externalPreviews)
+    internal bool Save(Row args, ThemePlans plans, PreviewCache previews)
     {
         var creator = Json.GetBool(args, "creator");
         var count = Json.GetLong(args, "quantity");
@@ -397,7 +390,6 @@ internal sealed class LibrarySettings
         var (layout, project, savedPath) = ReadWorkspace(args, creator.Value);
         var program = PathUtil.InputPath(Json.GetString(args, "program"));
         var replacement = SelectProgram(program);
-        externalPreviews.Cancel();
 
         long? previewLimit = null;
         if (args.ContainsKey("previewLimitMB"))
@@ -423,6 +415,8 @@ internal sealed class LibrarySettings
             PutPref("opener", opener);
             PutPref("font", font);
             if (uiTheme != null) PutPref("uiTheme", uiTheme);
+            if (args.ContainsKey("observatoryMotion"))
+                PutPref("observatoryMotion", Json.GetBool(args, "observatoryMotion") ?? throw new ArgumentException("请选择是否启用星图观测站的动态背景。"));
             if (searchLimit.HasValue) SetSearchLimit(searchLimit.Value);
             if (args.TryGetValue("mainOrder", out var order))
                 PutPref("nav.main", ValidateMainOrder(order));

@@ -11,16 +11,34 @@ namespace Wtm.Core;
 // Storage operations always read the selected client. No page handles or pending edits live here.
 internal sealed class PhraseStore(LibrarySettings settings, string profile, BackupStorage storage)
 {
-    internal IEnumerable<Row> ReadRows(string prefix)
+    internal List<Row> Libraries()
+    {
+        var list = settings.Wind.Phrase("phraseLibs.list", new());
+        var rows = Json.AsArray(list.TryGetValue("items", out var items) ? items : null)
+            ?? throw new InvalidOperationException("清风短语分库列表无效，请刷新。");
+        var result = new List<Row> { new() { ["name"] = "", ["enabled"] = true } };
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var obj in rows)
+        {
+            var row = Json.AsDict(obj);
+            var name = Json.GetString(row, "name");
+            if (string.IsNullOrWhiteSpace(name) || !names.Add(name!) || Json.GetBool(row,"broken") is not bool broken)
+                throw new InvalidOperationException("清风短语分库信息不完整，请刷新。");
+            result.Add(new() { ["name"] = name, ["broken"] = broken, ["enabled"] = Json.GetBool(row,"enabled") == true,
+                ["restricted"] = row!.TryGetValue("offSchemas", out var off) && Json.AsArray(off)?.Length > 0 });
+        }
+        return result;
+    }
+
+    internal IEnumerable<Row> ReadRows(string prefix, string library = "")
     {
         int offset = 0;
         long? expected = null;
         while (true)
         {
-            var page = settings.Wind.Phrase("phrase.listUser", new()
-            {
-                ["prefix"] = prefix, ["offset"] = offset, ["limit"] = 100
-            });
+            var args = new Row { ["prefix"] = prefix, ["offset"] = offset, ["limit"] = 100 };
+            if (library != "") args["name"] = library;
+            var page = settings.Wind.Phrase(library == "" ? "phrase.listUser" : "phraseLibs.entries", args);
             var items = Json.AsArray(page.TryGetValue("items", out var rows) ? rows : null);
             var total = Json.GetLong(page, "total");
             if (items == null || total == null || total < 0 || (expected != null && total != expected)
@@ -34,7 +52,23 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         }
     }
 
-    internal List<Row> ReadCode(string code) => ReadRows(code).Where(x => Value(x, "code") == code).ToList();
+    internal static void RequireLibrary(IEnumerable<Row> libraries, string name)
+    {
+        if (!libraries.Any(x => Value(x, "name") == name && Json.GetBool(x, "broken") != true))
+            throw new InvalidOperationException("短语词库已变化或无法使用，请刷新后再操作。");
+    }
+
+    internal IEnumerable<(Row Library, Row Phrase)> ReadAll(IEnumerable<Row> libraries)
+    {
+        foreach (var library in libraries)
+        {
+            if (Json.GetBool(library, "broken") == true) continue;
+            foreach (var row in ReadRows("", Value(library, "name"))) yield return (library, row);
+        }
+    }
+
+    internal List<Row> ReadCode(string code, string library = "") =>
+        ReadRows(code, library).Where(x => Value(x, "code") == code).ToList();
 
     internal static bool SamePhrase(Row row, Row target) =>
         Json.GetString(row, "code") == Json.GetString(target, "code")
@@ -50,19 +84,19 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         return Json.Serialize(a) == Json.Serialize(b);
     }
 
-    internal void CheckOriginal(Row old)
+    internal void CheckOriginal(Row old, string library = "")
     {
-        var matches = ReadCode(Value(old, "code")).Where(r => Value(r, "text") == Value(old, "text")).ToArray();
+        var matches = ReadCode(Value(old, "code"), library).Where(r => Value(r, "text") == Value(old, "text")).ToArray();
         if (matches.Length != 1 || Protected(matches[0]) || !PhraseDictEquals(matches[0], old))
             throw new InvalidOperationException("清风中的原短语已变化，请刷新后再操作。");
     }
 
-    internal string Backup(Row old)
+    internal string Backup(Row old, string library = "")
     {
         var dir = Path.Combine(profile, "Backups", "Phrases");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, $"{BackupStorage.NewStamp()}-{Guid.NewGuid():N}.json");
-        var serialized = Json.Serialize(old);
+        var serialized = Json.Serialize(library == "" ? old : new Row(old) { ["library"] = library });
         using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             var bytes = new UTF8Encoding(false).GetBytes(serialized);
@@ -73,15 +107,20 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         return path;
     }
 
-    private static (string Method, Row Args) WriteRequest(Row? old, Row target)
+    private static (string Method, Row Args) WriteRequest(Row? old, Row target, string library)
     {
-        if (old == null || Value(old,"code") != Value(target,"code")) return ("phrase.add", new Row(target));
-        return ("phrase.update", new Row(target) { ["text"]=old["text"], ["newText"]=target["text"] });
+        var args = new Row(target);
+        if (library != "") args["name"] = library;
+        if (old == null || Value(old,"code") != Value(target,"code"))
+            return (library == "" ? "phrase.add" : "phraseLibs.add", args);
+        args["text"] = old["text"];
+        args["newText"] = target["text"];
+        return (library == "" ? "phrase.update" : "phraseLibs.update", args);
     }
 
-    internal static void CheckWriteSize(Row? old, Row target)
+    internal static void CheckWriteSize(Row? old, Row target, string library = "")
     {
-        var (method, args) = WriteRequest(old, target);
+        var (method, args) = WriteRequest(old, target, library);
         WindPipeTransport.EncodeRequest(method, args);
     }
 
@@ -91,64 +130,73 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         return matches.Count == 1 && !Protected(matches[0]) && SamePhrase(matches[0],target);
     }
 
-    private void WriteTarget(Row? old, Row target)
+    private void WriteTarget(Row? old, Row target, string library)
     {
-        var (method, args) = WriteRequest(old, target);
+        var (method, args) = WriteRequest(old, target, library);
         var result = settings.Wind.Phrase(method, args);
         string code = Value(target, "code");
-        var actual = ReadCode(code);
+        var actual = ReadCode(code, library);
         if (Json.GetBool(result, "ok") != true)
             throw new InvalidOperationException("清风未确认写入短语。");
         // In 0.136.0 phrase.add always enables a new entry. Only toggle the
         // exact, unprotected row we just verified. Newer servers may already
         // have honoured enabled=false, in which case no second write is needed.
-        if (method == "phrase.add" && target["enabled"] is false &&
+        if (method is "phrase.add" or "phraseLibs.add" && target["enabled"] is false &&
             Verified(actual, new Row(target) { ["enabled"]=true }))
         {
-            result = settings.Wind.Phrase("phrase.setEnabled", new()
-            {
-                ["code"]=code, ["text"]=target["text"], ["enabled"]=false
-            });
-            actual = ReadCode(code);
+            // phraseLibs.setEnabled toggles the entire library. Update only the verified entry.
+            result = library == ""
+                ? settings.Wind.Phrase("phrase.setEnabled", new() { ["code"]=code, ["text"]=target["text"], ["enabled"]=false })
+                : settings.Wind.Phrase("phraseLibs.update", WriteRequest(target, target, library).Args);
+            actual = ReadCode(code, library);
         }
         if (Json.GetBool(result, "ok") != true || !Verified(actual,target) ||
-            (method == "phrase.update" && Value(old!, "text") != Value(target, "text") &&
+            (method is "phrase.update" or "phraseLibs.update" && Value(old!, "text") != Value(target, "text") &&
                 actual.Any(r => Value(r, "text") == Value(old!, "text"))))
             throw new InvalidOperationException("写入后回读与预览不一致。");
     }
 
-    internal string? WriteChange(Row? old, Row? target, string? preparedBackup = null)
+    internal string? WriteChange(Row? old, Row? target, string? preparedBackup = null,
+        string source = "", string destination = "")
     {
-        if (old != null) CheckOriginal(old);
-        var move = old != null && target != null && Value(old, "code") != Value(target, "code");
+        if (source != "" || destination != "")
+        {
+            var libraries = Libraries();
+            RequireLibrary(libraries, source);
+            RequireLibrary(libraries, destination);
+        }
+        if (old != null) CheckOriginal(old, source);
+        var move = old != null && target != null && (source != destination || Value(old, "code") != Value(target, "code"));
         if (target != null)
         {
             var title = Unquote(Header.Match(Value(target, "text")).Groups[1].Value);
-            if (ReadCode(Value(target, "code")).Any(r =>
+            if (ReadCode(Value(target, "code"), destination).Any(r =>
                 (old == null || move || Value(r, "text") != Value(old, "text")) &&
                 (Value(r, "text") == Value(target, "text") || HasTitle(r, title))))
                 throw new InvalidOperationException(LaunchPath(target) != null
                     ? "该编码下已有「打开 WTM」，请换一个编码。"
                     : "该编码下已有同名短语，请更换名称或编码。");
         }
-        var backup = old == null ? null : preparedBackup ?? Backup(old);
+        var backup = old == null ? null : preparedBackup ?? Backup(old, source);
         try
         {
-            if (target != null) WriteTarget(old, target);
-            // Code is part of the key. Verify the new copy before retiring the old one.
+            if (target != null) WriteTarget(move ? null : old, target, destination);
+            // Both code and library are part of the key. Verify the new copy before retiring the old one.
             if (old != null && (move || target == null))
             {
-                CheckOriginal(old);
-                var result = settings.Wind.Phrase("phrase.remove", new() { ["code"] = old["code"], ["text"] = old["text"] });
+                CheckOriginal(old, source);
+                var args = new Row { ["code"] = old["code"], ["text"] = old["text"] };
+                if (source != "") args["name"] = source;
+                var result = settings.Wind.Phrase(source == "" ? "phrase.remove" : "phraseLibs.remove", args);
                 if (Json.GetBool(result, "ok") != true ||
-                    ReadCode(Value(old, "code")).Any(r => Value(r, "text") == Value(old, "text")))
+                    ReadCode(Value(old, "code"), source).Any(r => Value(r, "text") == Value(old, "text")))
                     throw new InvalidOperationException("未能确认原短语已删除。");
             }
         }
         catch (Exception ex)
         {
             string state = (old == null || move) && target?["enabled"] is false ? "新短语可能仍处于启用状态。" : "";
-            throw new InvalidOperationException((move ? "改码可能保留了两条短语，请刷新核对。" : "请刷新核对清风用户短语。")
+            throw new InvalidOperationException((move ? (source != destination ? "换库" : "改码") + "可能保留了两条短语，请刷新核对。" : "请刷新核对清风用户短语。")
                 + state + ex.Message + (backup != null ? $" 原短语备份在 {backup}" : ""), ex);
         }
         if (backup != null && preparedBackup == null) storage.Maintain("Phrases");

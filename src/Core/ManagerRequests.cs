@@ -35,7 +35,6 @@ internal sealed class ManagerRequests
                 var notice = _session.Room.Close();
                 return op == "roomExit" ? notice : true;
             case "roomOpen":
-                _session.ExternalPreviews.Cancel();
                 return _session.Room.Start();
             case "roomFocus" or "roomUpdate" or "roomReset" or "roomSync" or "roomRetry":
                 return _session.Room.Operate(op, args);
@@ -45,9 +44,6 @@ internal sealed class ManagerRequests
             case "addMembers":
                 return groups.AddMembers(Json.GetStringList(args, "keys"), Json.GetLong(args, "gid"),
                     Json.GetString(args, "name") ?? "", Json.GetLong(args, "parent"));
-            case "cancelExamples":
-                _session.ExternalPreviews.CancelChannel(Json.GetBool(args, "windows") == true);
-                return true;
             case "native": return media.NativePreview(key, args);
             case "preview": return media.GalleryPreview(key ?? "", args, binaryGallery);
             case "album": return media.Album(key);
@@ -109,11 +105,12 @@ internal sealed class ManagerRequests
             "executePlan" => plans.ExecuteFromPage(Text("id")),
 
             "themeCounts" => phrase.ReadPhraseCounts(),
+            "phraseLibraries" => phrase.Libraries(),
             "launchPhrases" => phrase.LaunchPhrases(),
-            "changeLaunchPhrase" => phrase.ChangeLaunchPhrase(Text("id"), Text("action"), Text("code")),
+            "changeLaunchPhrase" => phrase.ChangeLaunchPhrase(Text("id"), Text("action"), Text("code"), Json.GetString(args, "library")),
             "planLinks" => PlanLinks(),
             "repairPlanPaths" => phrase.RepairPlanPaths(Json.GetStringList(args, "ids")),
-            "linkPlan" => phrase.LinkPlan(Text("id"), Text("code"), Text("revision"), Json.GetString(args, "name")),
+            "linkPlan" => phrase.LinkPlan(Text("id"), Text("code"), Text("revision"), Json.GetString(args, "name"), Text("library")),
             "themePhrases" => ThemePhrases(),
             "previewNewPhrase" or "previewPhraseEdit" => PreviewPhrase(op == "previewNewPhrase" ? null : Text("id"), args),
             "savePhraseEdit" => phrase.SaveEdit(Text("token")),
@@ -172,13 +169,13 @@ internal sealed class ManagerRequests
     private Row PlanLinks()
     {
         var (links, counts) = _session.Phrase.ReadPlanLinks();
-        return new Row { ["items"] = links, ["counts"] = counts, ["program"] = _session.Phrase.CurrentProgram };
+        return new Row { ["items"] = links, ["counts"] = counts, ["libraries"] = _session.Phrase.PageLibraries, ["program"] = _session.Phrase.CurrentProgram };
     }
 
     private Row ThemePhrases()
     {
         var (phrases, counts) = _session.Phrase.ReadNativePhrases();
-        return new Row { ["items"] = phrases, ["counts"] = counts };
+        return new Row { ["items"] = phrases, ["counts"] = counts, ["libraries"] = _session.Phrase.PageLibraries };
     }
 
     private Row PreviewPhrase(string? id, Row args) =>
@@ -186,7 +183,8 @@ internal sealed class ManagerRequests
             Json.GetString(args, "code") ?? "", Json.GetString(args, "mode") ?? "",
             Json.GetStringList(args, "keys"), Json.GetBool(args, "enabled") ?? throw new ArgumentException("请选择启用状态。"),
             PhraseNumber(args, "weight"), PhraseNumber(args, "position"),
-            args.TryGetValue("labels", out var labels) ? Json.AsDict(labels) ?? throw new ArgumentException("候选名称无效。") : null);
+            args.TryGetValue("labels", out var labels) ? Json.AsDict(labels) ?? throw new ArgumentException("候选名称无效。") : null,
+            Json.GetString(args, "library"));
 
     private Row PreparePhrase(Row args)
     {
@@ -200,7 +198,7 @@ internal sealed class ManagerRequests
             Json.GetLong(args, "gid") ?? -1, Json.GetStringList(args, "keys"),
             Json.GetString(args, "name") ?? "", Json.GetString(args, "code") ?? "",
             PhraseNumber(args, "weight"), PhraseNumber(args, "position"),
-            Json.GetString(args, "sequence") ?? "current", recursive, Json.GetString(args, "mode") ?? "cycle");
+            Json.GetString(args, "sequence") ?? "current", recursive, Json.GetString(args, "mode") ?? "cycle", Json.GetString(args, "library") ?? "");
     }
 
     private static int PhraseNumber(Row args, string field)

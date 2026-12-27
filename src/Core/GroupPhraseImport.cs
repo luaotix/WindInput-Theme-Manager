@@ -16,6 +16,7 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
         long Gid,
         List<string> Keys,
         string Name,
+        string Library,
         Row Prefs,
         Row? Old,
         Row Target,
@@ -23,9 +24,10 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
         bool Recursive,
         List<long> Branch);
 
-    private (Row? Old, int Others) Target(string code, string name)
+    private (Row? Old, int Others) Target(string code, string name, string library)
     {
-        var rows = store.ReadCode(code);
+        if (library != "") RequireLibrary(store.Libraries(), library);
+        var rows = store.ReadCode(code, library);
         var matches = rows.Where(r => HasTitle(r, name)).ToList();
         if (matches.Count > 0)
         {
@@ -57,7 +59,7 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
     }
 
     internal Row Prepare(long gid, List<string> keys, string name, string code,
-        int weight, int position, string sequence, bool recursive = false, string mode = "cycle")
+        int weight, int position, string sequence, bool recursive = false, string mode = "cycle", string library = "")
     {
         _pendingImport = null;
         code = code.Trim();
@@ -68,7 +70,7 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
 
         var (_, branch) = CheckMembers(gid, keys, recursive);
         var text = Command(name, keys, mode);
-        var (old, others) = Target(code, name);
+        var (old, others) = Target(code, name, library);
         var target = new Row(StringComparer.Ordinal)
         {
             ["code"] = code,
@@ -79,7 +81,19 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
         };
         var action = old == null ? "add"
             : SamePhrase(old, target) ? "same" : "update";
-        if (action != "same") CheckWriteSize(old, target);
+        if (action != "same") CheckWriteSize(old, target, library);
+        // A group has no persistent link to a generated phrase. Warn before adding
+        // a second copy, but never redirect an import based on the title alone.
+        var otherLibraries = new List<string>();
+        if (old == null)
+        {
+            foreach (var book in store.Libraries())
+            {
+                var other = Value(book, "name");
+                if (other == library || Json.GetBool(book, "broken") == true) continue;
+                if (store.ReadCode(code, other).Any(r => HasTitle(r, name))) otherLibraries.Add(other);
+            }
+        }
 
         var token = OperationToken.Create();
         var prefs = new Row(StringComparer.Ordinal)
@@ -90,12 +104,13 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
             ["sequence"] = sequence,
             ["mode"] = mode
         };
-        _pendingImport = new PendingGroupImport(token, gid, keys, name, prefs, old, target, action, recursive, branch);
+        _pendingImport = new PendingGroupImport(token, gid, keys, name, library, prefs, old, target, action, recursive, branch);
         return new Row(StringComparer.Ordinal)
         {
             ["token"] = token,
             ["action"] = action,
             ["text"] = text,
+            ["otherLibraries"] = otherLibraries,
             ["others"] = others
         };
     }
@@ -116,11 +131,12 @@ internal sealed class GroupPhraseImport(Manager lib, PhraseStore store)
         if (!inter.SetEquals(pending.Keys))
             throw new InvalidOperationException("清风的安装列表已变化，请先刷新分组。");
 
-        var currentOld = Target(code, pending.Name).Old;
+        var currentOld = Target(code, pending.Name, pending.Library).Old;
         if (!PhraseDictEquals(pending.Old, currentOld))
             throw new InvalidOperationException("清风中的同名短语已变化，请重新确认。");
 
-        var backup = pending.Action == "same" ? null : store.WriteChange(pending.Old, pending.Target);
+        var backup = pending.Action == "same" ? null : store.WriteChange(pending.Old, pending.Target,
+            source: pending.Library, destination: pending.Library);
 
         if (remember)
             lib.Db.RunInTransaction(() => lib.PutPref("phraseDefaults", pending.Prefs));
