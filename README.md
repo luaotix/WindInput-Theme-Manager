@@ -1,82 +1,47 @@
-<p align="center">
-  <img src="desktop/brand.png" width="88" alt="WTM">
-</p>
-
-<h1 align="center">清风输入法主题管理器</h1>
-
-<p align="center">
-  <img src="docs/wordmark.svg" width="540" alt="WTM · WindInput Theme Manager">
-</p>
+<h1 align="center">
+  <img src="desktop/brand.png" width="72" alt="WTM"><br>
+  清风输入法主题管理器
+</h1>
 
 <p align="center">
-  WTM 是一款独立开发的 Windows 桌面工具，用于预览、试打、管理和制作<a href="https://github.com/huanfeng/WindInput">清风输入法</a>主题，也可按需开启<a href="#词库管理">词库管理</a>。
+  <img src="docs/wordmark.svg" width="460" alt="WTM · WindInput Theme Manager"><br>
+  为<a href="https://github.com/huanfeng/WindInput">清风输入法</a>挑选、试打和制作主题。
 </p>
 
 <p align="center">
-  <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases/latest">下载最新版</a>　·　<a href="docs/guide.md#快速上手">使用手册</a>　·　<a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a>　·　<a href="docs/路线规划.md">路线规划</a>
+  <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases/latest"><strong>下载便携版</strong></a> · <a href="docs/guide.md#快速上手">使用手册</a> · <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a> · <a href="docs/路线规划.md">路线规划</a>
 </p>
 
-<img src="docs/gallery.png" alt="WTM 0.10.0 主题库，左侧已开启词库管理，画廊上方可按协议筛选，右侧预览「丹青·飞天琵琶」">
+<p align="center"><sub>启动清风，完整解压 <code>*-windows-x64.zip</code> 后运行主题管理器。</sub></p>
 
-<p align="center"><sub>主题库　·　Nord 浅色与深色　·　丹青·飞天琵琶</sub></p>
+![WTM 0.12.0 主题库，左侧按分组和系列浏览，中间并排展示六款主题，右侧预览「丹青·飞天琵琶」](docs/gallery.png)
+
+<p align="center"><sub>主题库　·　Nord 明暗对照</sub></p>
 
 ## 挑选与试打
 
-按作者、系列或分组浏览主题。未识别出系列的主题都在「无系列」里。想找浅色的动态主题，在顶部同时勾选「浅色」和「动态」即可。还可以按协议筛选，点击卡片上的协议图标，在右侧查看作者的说明。
+双击主题放大，用 <kbd>←</kbd> <kbd>→</kbd> 逐款翻看。按 <kbd>Ctrl</kbd> + <kbd>T</kbd> 进入[试打室](docs/guide.md#试打室)，用同一段话试几款主题，退出时恢复日用设置。
 
-双击主题放大预览，用左右键逐款翻看，切换横竖排和明暗配色。清风在线时，还可以在详情里[对照编码位置、放大查看工具栏](docs/guide.md#候选窗编码对照与工具栏)。
+<p align="center">
+  <img src="docs/stage.png" width="600" alt="大图浏览中的「RoséPine·浮光」，深色横排显示八个候选"><br>
+  <sub>大图浏览　·　RoséPine·浮光　·　横排 8 个候选</sub>
+</p>
 
-在「设置 → 外观」选择「星图观测站」，让主题卡片背后透出雪山和极光。喜欢静态背景时，可以单独关闭极光动画。
-
-<img src="docs/stage.png" alt="大图浏览中的「RoséPine·浮光」，深色横排候选窗显示八个候选">
-
-<p align="center"><sub>大图浏览　·　RoséPine·浮光　·　横排 8 个候选</sub></p>
-
-按 `Ctrl+T` 进入[试打室](docs/guide.md#试打室)，用同一段话对比几款主题。字号、候选数和编码位置都能临时调整，退出时恢复日用设置。
-
-## 收藏、分组与更新
-
-给常用主题加星标，在分组内拖动卡片排序。支持批量安装、备份和卸载，安装时可直接拖入多个 `.wtheme` 文件。
-
-WTM 默认离线。手动[检查更新](docs/guide.md#检查主题更新)后，可查看清风主题市场的版本说明，勾选多款一起更新。覆盖前自动备份原版。
-
-自己安装的主题，即使版号没变，也可以从详情栏[重装](docs/guide.md#安装备份与卸载)。制作模式下，如果主题关联了可编辑的工程，WTM 会用已保存的配置和素材重装，省去手动打包和导入。
+拖入 `.wtheme` 文件可[批量安装](docs/guide.md#安装备份与卸载)。WTM 默认离线，手动[检查主题更新](docs/guide.md#检查主题更新)后可勾选多款一起更新，覆盖前自动备份。
 
 ## 用短语换主题
 
-**主题短语**　把常用的几款主题存成一条清风短语，输入编码后可按顺序轮换、随机切换，或从候选列表中手动挑选。
+把喜欢的几款主题存成一条[主题短语](docs/guide.md#分组排序与主题短语)，每次选中时按顺序轮换，或随机换一款。
 
-**主题方案**　每次执行时按最新的收藏、分组或标签选择主题。分组增减了成员，无需重写关联短语。
-
-主题短语、方案关联短语和启动短语都可以选择存放词库，也能在主词库和短语分库之间移动。
-
-> 例如，给「晨昏」方案关联一条短语。白天选中它，从浅色分组里随机挑一款，一轮内不重复。夜间选中它，从深色分组里每晚选一款。
-
-保存前可[模拟 100 次切换](docs/guide.md#随机试算)，查看概率和出场顺序。试算不改变当前主题和轮换进度。选中关联短语时，清风按需调用 WTM 执行方案，无需常驻。
-
-[本地 AI 助手](docs/guide.md#让本地-ai-配置主题方案)可通过 `--ai` 读取主题库，按文字描述创建方案、试算并关联短语。
+[主题方案](docs/guide.md#主题方案)的名单随分组更新，也能[按时段选组](docs/guide.md#一条短语按时间执行不同方案)。比如选中「晨昏」时，白天从浅色组里挑，晚上从深色组里挑。
 
 ## 制作模式
 
-在「设置 → 常规」选择制作模式，[配置工作区](docs/guide.md#配置工作区)后，清风在线时可以直接预览尚未安装的主题工程。还可在详情中对照工程版与已安装版本，在[图片库](docs/guide.md#图片库)翻看原稿、工程素材和历次预览。
+在「设置 → 常规」切换到制作模式，[选好工程目录](docs/guide.md#配置工作区)后可[编辑 `theme.toml`](docs/guide.md#查看和编辑-toml)，也可在[图片库](docs/guide.md#图片库)翻看原稿。
 
-**标记作品阶段**　在「设置 → 工作区 → 作品阶段」按版本号自定义规则。例如，把 `0.1.*` 标成「试作」，把 `>=1.0.0` 标成「定稿」。各阶段可单独配色，也可以在主题库里筛选。
+清风运行时，无需安装主题就能预览横竖排候选窗、[对照编码位置](docs/guide.md#候选窗编码对照与工具栏)和查看工具栏。
 
-**编辑主题**　在「作品介绍」里修改描述、标签和协议，或直接[编辑 `theme.toml`](docs/guide.md#查看和编辑-toml)。文案、字体和原文共用一份草稿，保存前会检查语法并备份原文件。
-
-**同步成品包**　默认只保存本地工程。在「作品介绍」勾选「同步到同版成品包」后，WTM 会先备份原包，再将描述、标签和协议写入对应的 `.wtheme`，保留包内原有的图片、字体和其他配置。
-
-## 词库管理
-
-在「设置 → 常规」开启[词库管理](docs/guide.md#词库管理)并保存，左侧就会出现同名入口。输入词语或编码，可以查到哪些分库收录了这个词、用的是什么编码。还可以给同一个词补充多个编码，或对比两个分库，找出重复收录和编码不同的词条。
-
-在「短语」里可以用模板创建常用回复、日期和配对符号。列表底部的「自动换行」可分别为词条和短语开启。
-
-词库管理默认关闭，需要清风 **0.137.0-beta.2 或更高版本**。WTM 0.12.0 随附 WDM 0.2.9 词库组件，无需另装 [WDM 独立版](https://github.com/luaotix/WindInput-Dictionary-Manager)。
-
-## 开始使用
-
-先安装并启动[清风输入法](https://github.com/huanfeng/WindInput)，从 [GitHub Releases](https://github.com/luaotix/WindInput-Theme-Manager/releases/latest) 下载文件名以 `-windows-x64.zip` 结尾的压缩包。完整解压后，双击「清风输入法主题管理器.exe」。
+<sub><a name="词库管理"></a>两种模式都可在「设置 → 常规」开启<a href="docs/guide.md#词库管理">词库管理</a>。</sub>
 
 ## 清风输入法辅助工具系列
 
