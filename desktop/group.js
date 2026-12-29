@@ -2,7 +2,8 @@ import { $, esc, gallery, icon, modal, show, toast } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
 import { busy, run, savePreference } from './tasks.js';
-import { activeGroup, byId, data, libraryState, pane, sort, view } from './library-state.js';
+import { activeGroup, byId, data, libraryState, pane, regularSort, sort, view } from './library-state.js';
+import { isSeriesSort } from './series-order.js';
 import { titleOf } from './theme-info.js';
 import { hideDrop } from './drop-hint.js';
 import {
@@ -91,7 +92,7 @@ function moveGroupTheme(from,to){
   visible.splice(to,0,visible.splice(from,1)[0]);
   // Only shuffle visible slots. Keep hidden members and unavailable projects.
   let i=0,j=0;
-  const ordered=orderedMembers(group,sort.value).map(t=>shown.has(t.id)?visible[i++]:t.id);
+  const ordered=orderedMembers(group,regularSort()).map(t=>shown.has(t.id)?visible[i++]:t.id);
   changeGroupOrder('custom',group.members.map(key=>byId.has(key)?ordered[j++]:key));
 }
 const groupScroll=$('#scroll');
@@ -128,9 +129,11 @@ function liftGroupTheme(d){
   d.grabY=d.y-rect.top;
   d.lift=document.createElement('div');
   d.lift.className='themeLift '+view;
+  d.lift.classList.toggle('portrait',gallery.classList.contains('portrait'));
   d.lift.inert=true;
   d.lift.style.width=$('.library').clientWidth+'px';
   const card=d.row.cloneNode(true);
+  if(d.lift.classList.contains('portrait'))card.style.padding=getComputedStyle(d.row).padding;
   card.style.width=rect.width+'px';
   card.style.height=rect.height+'px';
   d.lift.append(card);
@@ -259,7 +262,7 @@ export function openGroupPhrase(go){
   const scopeInput=`<div class="phraseScope" hidden><strong>导入范围</strong>
     <div><label><input type="radio" name="phScope" id="phOwn"><span></span></label>
     <label><input type="radio" name="phScope" id="phNested"><span></span></label></div></div>`;
-  const choices=[...sort.options].map(o=>'<option value="'+o.value+'">'+o.textContent+'</option>').join('');
+  const choices=[...sort.options].filter(o=>!isSeriesSort(o.value)).map(o=>'<option value="'+o.value+'">'+o.textContent+'</option>').join('');
   const groupId=initialGroup.id;
   panel.dataset.gid=String(groupId);
   const getGroup=()=>groupById(groupId);
@@ -301,8 +304,35 @@ export function openGroupPhrase(go){
     nameField.value=query('#phRandom')?.checked?base+'·随机':group.name;
   }
   for(const field of panel.querySelectorAll('[name="phMode"]'))field.addEventListener('input',suggestName);
-  let plan=null;
-  const validation=createLatestAsync(accept,180);
+  let plan=null,preferred='';
+  const validation=createLatestAsync(accept,180),libraryReads=createLatestAsync(library);
+  function reportError(message){
+    const retry=document.createElement('button');
+    retry.id='phRetry';
+    retry.textContent='重新读取';
+    retry.onclick=()=>loadLibraries();
+    status.replaceChildren(message+' ',retry);
+    status.classList.add('error');
+  }
+  async function loadLibraries(failure=''){
+    const current=libraryReads.begin();
+    library.disabled=true;
+    status.classList.remove('error');
+    status.textContent='正在读取清风词库……';
+    previewPhrase();
+    try{
+      const books=await send('phraseLibraries');
+      if(!current())return;
+      bindLibrary(library,books,undefined,()=>{
+        preferred=library.value;
+        previewPhrase();
+      },preferred);
+      if(failure)reportError(failure);
+      else previewPhrase();
+    }catch(err){
+      if(current())reportError(failure?failure+' '+err.message:err.message);
+    }
+  }
   function previewPhrase(){
     const group=getGroup();
     validation.cancel();
@@ -311,7 +341,8 @@ export function openGroupPhrase(go){
     const recursive=!!query('#phNested')?.checked;
     const random=!!query('#phRandom')?.checked;
     sequence.parentElement.hidden=random;
-    sequence.options[0].textContent=recursive?'按文件夹各自的顺序':'沿用当前顺序（'+sort.selectedOptions[0].textContent+'）';
+    const orderLabel=[...sort.options].find(o=>o.value===regularSort()).textContent;
+    sequence.options[0].textContent=recursive?'按文件夹各自的顺序':'沿用分组顺序（'+orderLabel+'）';
     const {rows,skipped,duplicates,fromChildren}=phraseThemes(group,recursive,random?'current':sequence.value);
     query('#phList').innerHTML=rows.map((t,i)=>'<span title="'+esc(t.id)+'"><small>'+(i+1)+'</small>'+esc(titleOf(t))+'</span>').join('');
     const own=recursive?phraseThemes(group,false,'current').rows:rows;
@@ -320,6 +351,11 @@ export function openGroupPhrase(go){
       (filtered?'，含本组筛选外的 '+filtered+' 款':'')+'。'+(duplicates?'已去除 '+duplicates+' 个重复项。':'')+
       (skipped?'已跳过 '+skipped+' 款未安装或不可用主题。':'')+
       (rows.length===1?'只有一款，直接切换到该主题。':random?'排除当前主题。随机短语会写入两份名单，名单较长时可创建动态方案。':'当前主题不在组内或已到末尾时，从第一款开始。');
+    if(library.disabled)return;
+    if(library.selectedIndex<0||library.selectedOptions[0].disabled){
+      reportError('原词库已不可用，请重新选择存放词库。');
+      return;
+    }
     if(!rows.length){
       status.textContent='本文件夹没有已安装的主题，请选择「包含子文件夹」。';
       status.classList.remove('error');
@@ -328,7 +364,6 @@ export function openGroupPhrase(go){
     }
     status.textContent='正在核对清风用户短语……';
     status.classList.remove('error');
-    if(library.disabled)return;
     const args={gid:group.id,library:library.value,recursive,keys:rows.map(t=>t.id),sequence:sequence.value,name:nameField.value,code:query('#phCode').value,
       weight:query('#phWeight').valueAsNumber,position:query('#phPosition').valueAsNumber};
     if(random)args.mode='random';
@@ -343,7 +378,7 @@ export function openGroupPhrase(go){
           (result.others?'同编码的其他 '+result.others+' 条短语将保留。':'');
         accept.disabled=false;
       }catch(err){
-        if(current()){status.textContent=err.message;status.classList.add('error');}
+        if(current())reportError(err.message);
       }
     });
   }
@@ -367,9 +402,9 @@ export function openGroupPhrase(go){
       closeGroupPhrase();
       toast(({add:'已导入清风用户短语',update:'已备份并更新用户短语',same:'用户短语已是最新'})[result.action]);
     }catch(err){
-      plan=null;status.textContent=err.message;status.classList.add('error');
-    }finally{
-      controls.forEach(el=>el.disabled=false);accept.disabled=!plan;
+      if(!accept.isConnected)return;
+      controls.forEach(el=>el.disabled=false);
+      loadLibraries(err.message);
     }
   });
   panel.refreshGroup=()=>{
@@ -386,14 +421,7 @@ export function openGroupPhrase(go){
     own.nextElementSibling.textContent='仅本文件夹 · '+count;
     if(hasChildren)nested.nextElementSibling.textContent='包含子文件夹 · '+phraseThemes(group,true,'current').rows.length;
     suggestName();
-    previewPhrase();
+    loadLibraries();
   };
   panel.refreshGroup();
-  send('phraseLibraries').then(books=>{
-    if(!library.isConnected)return;
-    bindLibrary(library,books,undefined,previewPhrase);
-    previewPhrase();
-  }).catch(err=>{
-    if(library.isConnected){status.textContent=err.message;status.classList.add('error');}
-  });
 }

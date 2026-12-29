@@ -166,9 +166,7 @@ body.reordering,body.reordering *{cursor:grabbing!important}
 .phTools input{flex:1;min-width:0;padding:0}
 .phTools select,.phTools input{height:2.7em;font-size:var(--type-control)}
 .phTools svg{width:var(--icon-small)}
-/* Allow eight full-width characters for 名称、编码或主题, keeping typed text at the user's size. */
 .phTools input:placeholder-shown::-webkit-search-cancel-button{display:none}
-.phTools:has(select) input::placeholder{font-size:min(1em,calc((100cqi - var(--icon-small) - var(--search-gap) - 3px)/8))}
 #pmRows{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
 .pmRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:13px 14px;text-align:left;width:100%;margin-block:3px}
 .pmRow strong{font-size:1.02rem;font-weight:var(--weight-selected)}

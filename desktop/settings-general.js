@@ -2,7 +2,7 @@ import { $, esc, icon, nav, settingsPane, toast, workspaceMark } from './dom.js'
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
 import { busy, run } from './tasks.js';
-import { countOptions } from './library-state.js';
+import { countOptions, defaultPreviewLayout } from './library-state.js';
 import { previewMainOrder } from './navigation.js';
 import { bindPathPicker } from './path-picker.js';
 import { rememberLaunchPhrase, themeCounts } from './theme-counts.js';
@@ -53,7 +53,11 @@ export function generalSettingsMarkup(s){
             ${Array.from({length:s.maxSearchLimit},(_,i)=>`<option value="${i+1}">${i+1} 条</option>`).join('')}
           </select>
         </div>
-        <div class="settingRow">
+        <div class="settingRow previewSetting">
+          <label for="defaultLayout" title="用于画廊、详情和大图预览，不改变清风的输入设置。">${icon('grid')}默认预览排列</label>
+          <select id="defaultLayout"><option value="horizontal">横排</option><option value="vertical">竖排</option></select>
+        </div>
+        <div class="settingRow previewSetting">
           <label for="defaultCount">${icon('keyboard')}默认候选数</label>
           <select id="defaultCount">${countOptions}</select>
         </div>
@@ -99,6 +103,7 @@ export function setupGeneralPreferences(s){
   $('#reader').onclick=()=>mode(false);
   $('#creator').onclick=()=>mode(true);
   mode(enabled);
+  $('#defaultLayout').value=defaultPreviewLayout(s);
   $('#defaultCount').value=s.quantity;
   $('#searchLimit').value=s.searchLimit??0;
   const history=$('#searchLimit');
@@ -115,7 +120,7 @@ export function setupGeneralPreferences(s){
   $('#resetManager').onclick=()=>{opener.value='';};
   function draft(){
     return {
-      creator:enabled,quantity:$('#defaultCount').value,searchLimit:$('#searchLimit').value,
+      creator:enabled,previewLayout:$('#defaultLayout').value,quantity:$('#defaultCount').value,searchLimit:$('#searchLimit').value,
       planNotices:$('#planNotices').value,dictionaryEnabled:$('#dictionaryEnabled').value,
       program:exe.value,opener:opener.value
     };
@@ -123,7 +128,7 @@ export function setupGeneralPreferences(s){
   function readForSave(){
     const v=draft();
     return {
-      creator:v.creator,quantity:+v.quantity,...(s.maxSearchLimit?{searchLimit:+v.searchLimit}:{}),
+      creator:v.creator,previewLayout:v.previewLayout,quantity:+v.quantity,...(s.maxSearchLimit?{searchLimit:+v.searchLimit}:{}),
       planNotices:v.planNotices==='on',dictionaryEnabled:v.dictionaryEnabled==='on',
       program:v.program,opener:v.opener
     };
@@ -141,7 +146,8 @@ export function setupLaunchPhrase(closeSettings){
   let snapshot,entry,loading=false;
   function summary(item){
     const code='<b>'+esc(item?.code||'wtm')+'</b>';
-    $('#launchCompact').textContent=(!item?'默认编码 ':!item.current?'其他位置 · ':item.enabled?'编码 ':'已停用 · ')+(item?.code||'wtm');
+    $('#launchCompact').textContent=(!item?'默认编码 ':!item.current?'其他位置 · ':!item.enabled?'已停用 · ':
+      item.libraryEnabled===false?'分库已停用 · ':'编码 ')+(item?.code||'wtm');
     hint.innerHTML=item&&!item.current?'编码 '+code+' 指向另一处 WTM，可在这里核对程序位置。':
       item&&(!item.enabled||item.libraryEnabled===false)?'编码 '+code+' '+(!item.enabled?'已在清风中停用。':'所在的分库已停用。'):
       (item?'':'添加后，')+'在清风输入 '+code+'，选中「打开 WTM」即可启动或唤回窗口。';

@@ -3,6 +3,7 @@ import {
 } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { bridge, send } from './host.js';
+import { formatBytes } from './byte-size.js';
 import { busy, run, runBatch, runRead } from './tasks.js';
 import {
   byId, creator, data, hasUpgrade, installFilter, isUnpublished, libraryState, marketFor, pane, removable,
@@ -196,7 +197,7 @@ function prepareReinstall(t){
       let result,error=false;
       try{result=await send('executeBatchItem',{token:entry.token,overwrite:true});}
       catch(err){error=true;result=err.message;}
-      themePreview.afterReinstall(t.id);
+      themePreview.invalidateTheme(t.id);
       try{await scan();}catch(err){error=true;result+='\n刷新失败。'+err.message;}
       if(selected===t.id&&!pane.hidden&&!reading.active&&settingsPane.hidden){
         closeReinstall();reinstallPanel(result,error);
@@ -338,7 +339,7 @@ function prepareThemes(action,keys,files=null){
         accept.disabled=!count;
         if(updating){
           const bytes=batch.entries.reduce((sum,x)=>sum+(selection.has(x.token)?x.bytes:0),0);
-          $('#downloadTotal').textContent=bytes?'预计下载 '+(bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':Math.ceil(bytes/1024)+' KiB'):'';
+          $('#downloadTotal').textContent=bytes?'预计下载 '+formatBytes(bytes,'theme'):'';
           accept.textContent=count?'确认更新 '+count+' 款':'请选择要更新的主题';
           return;
         }

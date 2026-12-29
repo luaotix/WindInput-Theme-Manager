@@ -68,11 +68,7 @@ stageImage.onload=()=>{
   const hue=Math.hypot(x,y)>1000?Math.round(Math.atan2(y,x)*180/Math.PI):164;
   big.style.setProperty('--hue',hue);
 };
-let stageRevision=0,stageToolbar=false,stageIndex=0;
-scenes.windows.forEach(({button,switcher},index)=>{
-  button.onclick=()=>openStage(true,index);
-  if(switcher)switcher.onclick=()=>{stageIndex=index;renderStage();};
-});
+let stageRevision=0,stageWindow=null;
 
 function showStageImage(box){
   const panel=$('#large'),src=box.querySelector('img').getAttribute('src');
@@ -83,11 +79,11 @@ function showStageImage(box){
     panel.classList.add(box.classList.contains('missing')?'missing':'waiting');
   }
 }
-export function stageNativeImage(url){
-  if(big.open&&!stageToolbar)paint($('#large'),url);
+export function stageNativeImage(){
+  if(big.open&&!stageWindow)showStageImage($('#nativeImage'));
 }
-export function stageToolbarImage(index=stageIndex){
-  if(big.open&&stageToolbar&&index===stageIndex)showStageImage(scenes.windows[index].box);
+export function stageWindowImage(key=stageWindow){
+  if(big.open&&stageWindow&&key===stageWindow)showStageImage(themePreview.controls.windows.get(key).box);
 }
 export function renderStage(){
   const t=byId.get(selected);
@@ -96,27 +92,28 @@ export function renderStage(){
   const local=t.installed===false;
   updateSteps();
   big.classList.toggle('artwork',local);
-  big.classList.toggle('toolbarPreview',stageToolbar);
+  const {layouts,stageLayout,windows,switches}=themePreview.controls;
+  big.classList.toggle('toolbarPreview',!!stageWindow);
   $('#stageTitle').textContent=$('#stageTitle').title=titleOf(t);
-  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',stageToolbar?scenes.windows[stageIndex].name:''].filter(Boolean).join('  ·  ');
+  $('#stageByline').textContent=[t.author,t.version?'v'+t.version:'',local?'工程预览':!data.current?'离线预览':'',windows.get(stageWindow)?.name].filter(Boolean).join('  ·  ');
   $('#stageDesc').textContent=t.description;
   $('#stageTags').innerHTML=t.tags.map(name=>themeTag(name,tags)).join('');
   $('#stageInfo').hidden=!t.description&&!t.tags.length;$('#stageInfo').scrollTop=0;
   $('#stageLike').classList.toggle('liked',fav(t));
   $('#stageLike').title=fav(t)?'取消收藏':'收藏';
-  for(const b of $$('[data-stage-layout]'))b.setAttribute('aria-pressed',b.dataset.stageLayout===layout);
+  layouts.forEach(({switcher},key)=>switcher.setAttribute('aria-pressed',key===layout));
   for(const b of $$('[data-stage-style]'))b.setAttribute('aria-pressed',b.dataset.stageStyle===style);
   $('.stageControls').hidden=!scenes.available(data.current);
-  $('[data-stage-layout]').parentElement.hidden=stageToolbar;
-  if(scenes.switches){
-    scenes.switches.hidden=!stageToolbar;
-    scenes.windows.forEach(({switcher},i)=>switcher.setAttribute('aria-pressed',String(i===stageIndex)));
+  stageLayout.hidden=!!stageWindow;
+  if(switches){
+    switches.hidden=!stageWindow;
+    windows.forEach(({switcher},key)=>switcher.setAttribute('aria-pressed',key===stageWindow));
   }
-  $('#stageQuantity').hidden=stageToolbar;
+  $('#stageQuantity').hidden=!!stageWindow;
   $('#stageQuantity').value=quantity.value;
   const panel=$('#large');
   panel.className='preview '+style;
-  if(stageToolbar){stageToolbarImage();return;}
+  if(stageWindow){stageWindowImage();return;}
   if(local&&!scenes.available(data.current)){
     if(view==='names')themePreview.clearFrames();
     stageImage.removeAttribute('src');
@@ -130,11 +127,10 @@ export function renderStage(){
   if(view==='names')themePreview.drawNative(t);
   showStageImage($('#nativeImage'));
 }
-export function openStage(toolbar=false,index=0){
+export function openStage(key=null){
   if(!selected||big.open)return;
-  stageToolbar=toolbar;
-  stageIndex=index;
-  if(!stageToolbar)themePreview.leaveComparison();
+  stageWindow=key;
+  if(!stageWindow)themePreview.leaveComparison();
   // 深色界面进入时只调暗背景，保留正在看的候选窗。翻页和重绘不重置本次选择。
   big.classList.toggle('night',darkUi()||style==='dark');
   navigationHistory.remember();big.showModal();renderStage();
@@ -146,13 +142,6 @@ function redrawStage(){
 }
 $('#stageQuantity').onchange=e=>{quantity.value=e.target.value;if(view!=='names')themePreview.render();renderStage();big.focus({preventScroll:true});};
 $('#stageReload').onclick=redrawStage;
-for(const b of $$('[data-stage-layout],[data-stage-style]'))b.onclick=()=>{
-  const {stageLayout,stageStyle}=b.dataset;
-  if(stageStyle)big.classList.toggle('night',stageStyle==='dark');
-  const target=stageLayout?'[data-layout='+stageLayout+']':'[data-style='+stageStyle+']';
-  if($(target).classList.contains('selected'))return;
-  $(target).click();renderStage();
-};
 function setStageFocus(on){
   big.classList.toggle('focusArt',on);
   const button=$('#stageFocus');
@@ -168,7 +157,7 @@ big.onclose=()=>{
   // close 事件可能在下一次打开之后才到达，不能清掉新大图。
   if(big.open)return;
   ++stageRevision;
-  stageToolbar=false;
+  stageWindow=null;
   setStageFocus(false);
   big.style.removeProperty('--hue');
   stageImage.removeAttribute('src');
@@ -178,6 +167,21 @@ big.onclose=()=>{
 big.onclick=e=>{if(e.target===big)big.close();};
 
 export function bindStage({favorite,stepTheme,runShortcut}){
+  const {windows,layouts}=themePreview.controls;
+  windows.forEach(({button,switcher},key)=>{
+    button.onclick=()=>openStage(key);
+    if(switcher)switcher.onclick=()=>{stageWindow=key;renderStage();};
+  });
+  function select(button){
+    if(button.classList.contains('selected'))return;
+    button.click();renderStage();
+  }
+  layouts.forEach(({button,switcher})=>{switcher.onclick=()=>select(button);});
+  for(const b of $$('[data-stage-style]'))b.onclick=()=>{
+    const {stageStyle}=b.dataset;
+    big.classList.toggle('night',stageStyle==='dark');
+    select($('[data-style='+stageStyle+']'));
+  };
   $('#stageLike').onclick=async()=>{await favorite(byId.get(selected));renderStage();};
   $('#stagePrev').onclick=$('#prevTheme').onclick=()=>stepTheme(-1);
   $('#stageNext').onclick=$('#nextTheme').onclick=()=>stepTheme(1);

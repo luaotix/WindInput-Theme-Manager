@@ -111,11 +111,17 @@
   </header>
   <div class="workspace">
   <section class="library">
-  <section class="now" hidden>
-    <span data-icon="check"></span><span id="activeLabel">正在使用</span>
-    <button id="active" title="查看当前主题"></button>
-    <button id="marketToggle" aria-expanded="false" aria-controls="marketPanel">主题更新<small hidden></small><span data-icon="down"></span></button>
-  </section>
+  <div class="libraryHeader">
+    <div class="libraryTitle">
+      <h1 id="heading">全部主题</h1><span id="count"></span>
+      <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
+    </div>
+    <section class="now" hidden>
+      <span data-icon="check"></span><span id="activeLabel">正在使用</span>
+      <button id="active" title="查看当前主题"></button>
+      <button id="marketToggle" aria-expanded="false" aria-controls="marketPanel">主题更新<small hidden></small><span data-icon="down"></span></button>
+    </section>
+  </div>
   <section id="notice" hidden></section>
   <section id="marketPanel" aria-label="主题更新" hidden>
     <div role="status"><strong id="marketSummary"></strong><button id="pendingFilter" hidden></button><span id="marketTime"></span><span id="marketError" hidden></span></div>
@@ -123,26 +129,33 @@
     <button id="marketUpdateAll" class="primary" hidden title="更新全部有新版的已安装主题，可在确认时取消勾选">全部更新</button>
     <button id="marketCheck" class="secondary" title="联网查询清风主题市场，核对主题名称和版本号">检查更新</button>
   </section>
-  <div class="toolbar">
-    <h1 id="heading">全部主题</h1><span id="count"></span>
-    <div id="manage" hidden><button class="icon" data-icon="phrase" id="phrase" title="导入用户短语" aria-label="导入用户短语"></button><button class="icon" data-icon="trash" id="remove" title="删除分组"></button></div>
-    <div class="space"></div>
-    <button class="icon" id="random" title="从筛选结果中随机查看一款" data-icon="shuffle"></button>
-    <select id="stage" aria-label="作品阶段" title="按个人作品版本筛选" hidden><option value="all">全部状态</option></select>
-    <select id="licenseFilter" aria-label="按主题协议筛选"><option value="all">全部协议</option></select>
-    <select id="sort" aria-label="主题排序">
-      <option value="custom" hidden disabled>自定义</option>
-      <option value="updated" selected>最近更新</option>
-      <option value="name">名称顺序</option>
-      <option value="series">系列顺序</option>
-      <option value="version">版本从高到低</option>
-      <option value="recent">最近使用</option>
-      <option value="used">使用次数</option>
-    </select>
-    <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button><button class="icon" id="names" data-icon="checks" aria-label="极简视图" title="极简视图 · 仅显示名称，可批量管理"></button></div>
-    <button class="icon" id="togglePane" data-icon="panel" title="展开或收起右侧预览"></button>
+  <div class="libraryControls">
+    <div class="toolbar">
+      <div class="libraryFilters" role="group" aria-label="筛选与排序">
+        <select id="stage" aria-label="作品阶段" title="按个人作品版本筛选" hidden><option value="all">全部状态</option></select>
+        <select id="licenseFilter" aria-label="按主题协议筛选"><option value="all">全部协议</option></select>
+        <select id="sort" aria-label="主题排序">
+          <option value="custom" hidden disabled>自定义</option>
+          <option value="updated" selected>最近更新</option>
+          <option value="name">名称顺序</option>
+          <option value="series">系列名称</option>
+          <option value="seriesAsc" hidden disabled>系列顺序 ↑ 升序</option>
+          <option value="seriesDesc" hidden disabled>系列顺序 ↓ 降序</option>
+          <option value="version">版本从高到低</option>
+          <option value="recent">最近使用</option>
+          <option value="used">使用次数</option>
+        </select>
+      </div>
+      <div class="libraryDisplay" role="group" aria-label="浏览与视图">
+        <div class="randomAction">
+          <button id="random" title="从筛选结果中随机查看一款" aria-label="随机查看"><span data-icon="shuffle"></span><span>随机查看</span></button>
+        </div>
+        <div class="views"><button class="icon" id="grid" data-icon="grid" title="大图画廊"></button><button class="icon" id="compact" data-icon="compact" title="紧凑画廊"></button><button class="icon" id="list" data-icon="list" title="列表"></button><button class="icon" id="names" data-icon="checks" aria-label="极简视图" title="极简视图 · 仅显示名称，可批量管理"></button></div>
+        <button class="icon" id="togglePane" data-icon="panel" title="展开或收起右侧预览"></button>
+      </div>
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="主题筛选，可多选"></div>
   </div>
-  <div class="filters" id="filters" role="group" aria-label="主题筛选，可多选"></div>
   <div id="batchBar" hidden>
     <label><input type="checkbox" id="allNames">全选</label>
     <select id="installFilter" aria-label="按安装状态筛选">
@@ -154,7 +167,10 @@
     <button id="batchGroup" disabled><span data-icon="folder"></span>批量加入分组</button>
     <button data-batch="install">安装</button><button data-batch="backup">备份到……</button><button data-batch="remove">卸载</button>
   </div>
-  <div class="scroll" id="scroll"><div id="gallery"></div><section id="empty" hidden></section></div>
+  <div class="scroll" id="scroll">
+    <div id="seriesNotes" role="status" hidden></div>
+    <div id="gallery"></div><section id="empty" hidden></section>
+  </div>
   </section>
   <section id="pane" aria-label="右侧预览" hidden>
     <div id="paneSplit" role="separator" aria-label="主题详情栏宽度" aria-controls="paneBody" aria-orientation="vertical" tabindex="0" title="拖动调整详情栏宽度，双击恢复自动宽度"></div>
@@ -207,15 +223,15 @@
         </div>
         <div class="preview" id="nativeImage" role="button" tabindex="0" title="放大预览"><img alt="清风原生候选窗"></div>
       <div hidden id="examples" aria-label="编码位置对照">
-        <figure><figcaption>候选上方</figcaption><div class="detail preview"><img alt="编码在候选上方"></div></figure>
-        <figure><figcaption>候选同行</figcaption><div class="detail preview"><img alt="编码与候选同行"></div></figure>
+        <figure data-comparison="candidate_top"><figcaption>候选上方</figcaption><div class="detail preview"><img alt="编码在候选上方"></div></figure>
+        <figure data-comparison="candidate_inline"><figcaption>候选同行</figcaption><div class="detail preview"><img alt="编码与候选同行"></div></figure>
       </div>
       <div id="sampleStatus" role="status" hidden><span></span><button id="retry" hidden>重试</button></div>
       <div id="stepper"><button id="prevTheme" title="上一款（←）"><span data-icon="left"></span>上一款</button>
       <span id="position"></span><button id="nextTheme" title="下一款（→）">下一款<span data-icon="right"></span></button></div>
-      <details id="toolbarPreview" hidden>
+      <details id="toolbarPreview" class="previewWindows" hidden>
         <summary>工具栏预览</summary>
-        <button id="toolbarImage" class="preview" title="放大查看工具栏" disabled><img alt="清风工具栏"></button>
+        <button id="toolbarImage" data-window="toolbar" class="preview" title="放大查看工具栏" disabled><img alt="清风工具栏"></button>
         <div id="toolbarStatus" role="status" hidden><span></span><button id="toolbarRetry" hidden>重试</button></div>
       </details>
       </div>
@@ -437,7 +453,7 @@
     <button class="icon" id="stageNext" data-icon="right" title="下一款"></button></div>
   <div id="stageInfo"><p id="stageDesc"></p><div id="stageTags" class="tags"></div></div>
   <div class="stageControls">
-    <div class="stageSwitch" role="group" aria-label="候选排列">
+    <div id="stageLayout" class="stageSwitch" role="group" aria-label="候选排列">
       <button data-stage-layout="horizontal" title="横排"><span data-icon="rowView"></span>横排</button>
       <button data-stage-layout="vertical" title="竖排"><span data-icon="colView"></span>竖排</button>
     </div>

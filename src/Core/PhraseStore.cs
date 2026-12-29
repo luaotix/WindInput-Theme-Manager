@@ -8,6 +8,10 @@ using static Wtm.Core.PhraseCommands;
 
 namespace Wtm.Core;
 
+// At least one mutating request was attempted. The client may already have
+// applied it even if a later verification or removal failed.
+internal sealed class PhraseWriteException(string message, Exception cause) : InvalidOperationException(message, cause);
+
 // Storage operations always read the selected client. No page handles or pending edits live here.
 internal sealed class PhraseStore(LibrarySettings settings, string profile, BackupStorage storage)
 {
@@ -118,10 +122,22 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         return (library == "" ? "phrase.update" : "phraseLibs.update", args);
     }
 
+    private static (string Method, Row Args) DisableRequest(Row target, string library) =>
+        library == ""
+            ? ("phrase.setEnabled", new Row { ["code"]=target["code"], ["text"]=target["text"], ["enabled"]=false })
+            : WriteRequest(target, target, library);
+
     internal static void CheckWriteSize(Row? old, Row target, string library = "")
     {
         var (method, args) = WriteRequest(old, target, library);
         WindPipeTransport.EncodeRequest(method, args);
+        if (method is "phrase.add" or "phraseLibs.add" && target["enabled"] is false)
+        {
+            // Older clients add an enabled copy first. The sub-library update
+            // carries both text and newText and can exceed the frame limit.
+            var disable = DisableRequest(target, library);
+            WindPipeTransport.EncodeRequest(disable.Method, disable.Args);
+        }
     }
 
     private static bool Verified(List<Row> rows, Row target)
@@ -145,9 +161,8 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
             Verified(actual, new Row(target) { ["enabled"]=true }))
         {
             // phraseLibs.setEnabled toggles the entire library. Update only the verified entry.
-            result = library == ""
-                ? settings.Wind.Phrase("phrase.setEnabled", new() { ["code"]=code, ["text"]=target["text"], ["enabled"]=false })
-                : settings.Wind.Phrase("phraseLibs.update", WriteRequest(target, target, library).Args);
+            var disable = DisableRequest(target, library);
+            result = settings.Wind.Phrase(disable.Method, disable.Args);
             actual = ReadCode(code, library);
         }
         if (Json.GetBool(result, "ok") != true || !Verified(actual,target) ||
@@ -169,6 +184,7 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         var move = old != null && target != null && (source != destination || Value(old, "code") != Value(target, "code"));
         if (target != null)
         {
+            CheckWriteSize(move ? null : old, target, destination);
             var title = Unquote(Header.Match(Value(target, "text")).Groups[1].Value);
             if (ReadCode(Value(target, "code"), destination).Any(r =>
                 (old == null || move || Value(r, "text") != Value(old, "text")) &&
@@ -178,9 +194,14 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
                     : "该编码下已有同名短语，请更换名称或编码。");
         }
         var backup = old == null ? null : preparedBackup ?? Backup(old, source);
+        bool verified = false;
         try
         {
-            if (target != null) WriteTarget(move ? null : old, target, destination);
+            if (target != null)
+            {
+                WriteTarget(move ? null : old, target, destination);
+                verified = true;
+            }
             // Both code and library are part of the key. Verify the new copy before retiring the old one.
             if (old != null && (move || target == null))
             {
@@ -195,8 +216,8 @@ internal sealed class PhraseStore(LibrarySettings settings, string profile, Back
         }
         catch (Exception ex)
         {
-            string state = (old == null || move) && target?["enabled"] is false ? "新短语可能仍处于启用状态。" : "";
-            throw new InvalidOperationException((move ? (source != destination ? "换库" : "改码") + "可能保留了两条短语，请刷新核对。" : "请刷新核对清风用户短语。")
+            string state = !verified && (old == null || move) && target?["enabled"] is false ? "新短语可能仍处于启用状态。" : "";
+            throw new PhraseWriteException((move ? (source != destination ? "换库" : "改码") + "可能保留了两条短语，请刷新核对。" : "请刷新核对清风用户短语。")
                 + state + ex.Message + (backup != null ? $" 原短语备份在 {backup}" : ""), ex);
         }
         if (backup != null && preparedBackup == null) storage.Maintain("Phrases");

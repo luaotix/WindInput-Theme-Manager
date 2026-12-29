@@ -42,9 +42,11 @@ export function applySavedSettings(next){
   setState(next,modeChanged);
   lastScan=Date.now();
 }
-export async function scan(reset=false,savedConfig=null){
+export async function scan(reset=false,savedConfig=null,redraw=null){
   const doc=reading.snapshot();
-  const state=await send('refresh');
+  // Recovery must run even when a trial blocks ordinary preview operations.
+  const state=await send('refresh',redraw?{redraw}:{});
+  if(redraw&&state.errorCode!=='trialRecoveryPending')themePreview.invalidateTheme(redraw);
   libraryView.invalidatePhotoIndex();
   themePreview.retainInstalledThumbnails(state);
   lastScan=Date.now();
@@ -60,13 +62,13 @@ export function refresh(manual=false){
   refreshing=runRead(async()=>{
     $('#refresh').disabled=true;
     try{
-      if(manual){
-        themePreview.resetForRefresh();
-        if(selected&&byId.has(selected))await send('resetPreview',{key:selected});
-      }
-      await scan();
+      await scan(false,null,manual&&byId.has(selected)?selected:null);
       refreshThemeCounts();
-      if(manual)toast(data.current?'主题库已刷新':data.error||'未能连接清风',!data.current);
+      if(manual){
+        if(!data.current)toast(data.error||'未能连接清风',true);
+        else if(data.cacheWarning)toast((data.notice||'主题库已刷新。')+'部分旧预览暂时无法清理。',true);
+        else if(!data.notice)toast('主题库已刷新');
+      }
     }finally{$('#refresh').disabled=false;}
   }).finally(()=>{refreshing=null;});
   return refreshing;

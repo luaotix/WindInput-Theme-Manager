@@ -35,6 +35,7 @@ internal sealed class WindPipeTransport
         });
         if (payload.Length > MaxMessageSize)
             throw new InvalidDataException(method.StartsWith("phrase.", StringComparison.Ordinal)
+                || method.StartsWith("phraseLibs.", StringComparison.Ordinal)
                 ? "短语请求超过清风单次通信的 16 MiB 上限，请减少主题数量或改用主题方案。"
                 : "请求超过清风单次通信的 16 MiB 上限。");
         return payload;

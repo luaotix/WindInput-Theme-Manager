@@ -30,7 +30,7 @@ internal sealed class ManagerRequests
         // These requests also work during a trial, including a pending recovery.
         switch (op)
         {
-            case "refresh": return _session.RefreshFromPage();
+            case "refresh": return _session.RefreshFromPage(Json.GetString(args, "redraw"));
             case "shutdown" or "roomExit":
                 var notice = _session.Room.Close();
                 return op == "roomExit" ? notice : true;
@@ -157,7 +157,7 @@ internal sealed class ManagerRequests
     private int ResetPreview(string? key)
     {
         if (key == null || !_session.Themes.ContainsKey(key)) throw new ArgumentException("无效的主题。");
-        return _session.Media.ClearPreviews(key);
+        return _session.Media.InvalidatePreviews(key) ? 0 : 1;
     }
 
     private bool DiscardBatch(Row args)

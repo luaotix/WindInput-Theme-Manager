@@ -172,9 +172,10 @@ public sealed class Manager : IDisposable
 
     internal Row Configure(Row args)
     {
-        bool trimmed = Preferences.Save(args, Plans, Previews);
+        var limit = Preferences.Save(args, Plans, Previews);
         var state = RecoverTrialAndRefreshLibrary();
-        if (!trimmed) state["previewTrimPending"] = true;
+        if (limit == PreviewCache.LimitResult.KeptPrevious) state["previewLimitUnchanged"] = true;
+        if (limit == PreviewCache.LimitResult.TrimPending) state["previewTrimPending"] = true;
         return state;
     }
 
@@ -184,10 +185,13 @@ public sealed class Manager : IDisposable
     public Row BuildLibrarySnapshot() => Library.BuildLibrarySnapshot();
     internal void RecordSwitch(string key, string previous, bool manual) => Library.RecordSwitch(key, previous, manual);
 
-    internal Row RefreshFromPage()
+    internal Row RefreshFromPage(string? redraw)
     {
         var snapshot = RecoverTrialAndRefreshLibrary();
-        if (!_headless && !HasTrialOrRecovery) Storage.Maintain();
+        if (HasTrialOrRecovery) return snapshot;
+        if (redraw != null && Themes.ContainsKey(redraw) && !Media.InvalidatePreviews(redraw))
+            snapshot["cacheWarning"] = true;
+        if (!_headless) Storage.Maintain();
         return snapshot;
     }
 

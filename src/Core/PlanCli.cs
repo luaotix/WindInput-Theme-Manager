@@ -18,12 +18,14 @@ public static class PlanCli
             "library -> counts, groups [id,name,parent,direct,recursive], available scopes",
             "library all|fav|mine|group ID|author NAME|series NAME [--recursive] [--details] -> theme IDs, optional tags/usage",
             "plans | get ID -> list or editable plan | links [ID] | history ID [1..100]",
+            "phrase-libraries -> name (empty for main), enabled, broken, restricted. Broken libraries cannot be selected.",
             "preview [ID] [--at yyyy-MM-ddTHH:mm] [--draws 10|100] [--details] -> validate stdin or saved ID, warnings, counts. Details adds keys, chances (0..1), reasons and coverage",
             "rules -> selection math, periods and warnings"
         },
         write=new[] {
             "save [--link CODE [TITLE] [--library NAME]] -> id,revision. Create: omit id/revision. Replace: edit complete get result, keep id,revision and period slots. reset:true clears progress.",
-            "link ID CODE [TITLE] [--library NAME] -> add enabled phrase, CODE=1..64 ASCII letters. Omit --library for the main library. Same code may have multiple names. If saved:true but link fails, check links then retry link only.",
+            "link ID CODE [TITLE] [--library NAME] -> add enabled phrase, CODE=1..64 ASCII letters. Same code may have multiple names. If saved:true but link fails, check links then retry link only.",
+            "link and save --link return library (empty for main). Place --library NAME anywhere after the command or omit for main. An unknown or broken library stops save before commit.",
             "Preview before writing. Write only on user request. No command here switches themes. Existing --run-plan ID switches immediately."
         },
         plan="name (1..64 unique), mode=random|round|cycle, scope=all|fav|mine (creator only)|group|author|series, value=group ID string or exact author/series, recursive? (group), tags? string[] (AND), draw? (random/round)",
@@ -107,25 +109,26 @@ public static class PlanCli
         }
         if(command is "save" or "link")
         {
+            string library=Option("--library");
+            if(tail.Contains("--library") || command=="save"&&library!=""&&tail.Count==0)throw Usage();
             string? id=command=="link"?Id():null;
             string? code=null,title=null;
-            string library="";
             if(id!=null||tail.Count!=0)
             {
                 if(id==null&&Take()!="--link")throw Usage();
                 code=Take();
                 PhraseCommands.ValidateCode(code);
-                if(tail.Count!=0&&tail.Last()=="--library")throw Usage();
-                if(tail.Count>=2 && tail[tail.Count-2]=="--library")
-                {
-                    library=tail.Last();
-                    if(string.IsNullOrWhiteSpace(library))throw Usage();
-                    tail.RemoveRange(tail.Count-2,2);
-                }
                 if(tail.Count!=0){title=Take();PhraseCommands.ValidateTitle(title);}
             }
             End();
             var draft=id==null?Draft():null;
+            if(id==null && library!="")
+            {
+                // Do not commit a plan for a known unusable destination. The
+                // writer rechecks the live selection again at the RPC boundary.
+                using var check=open(false);
+                PhraseStore.RequireLibrary(check.Phrase.Libraries(),library);
+            }
             using var writer=open(id==null);
             var stored=id==null?writer.Plans.SaveFromCli(draft!):writer.Plans.Load(id);
             var result=new Row {["id"]=stored["id"],["name"]=stored["name"],["revision"]=stored["revision"]};
@@ -133,6 +136,7 @@ public static class PlanCli
             if(code!=null)
             {
                 result["code"]=code;
+                result["library"]=library;
                 try
                 {
                     writer.Phrase.LinkPlan((string)stored["id"]!,code,(string)stored["revision"]!,title,library);
@@ -170,6 +174,11 @@ public static class PlanCli
                 return lib.Plans.CliLibrary(scope,value,recursive,extra);
             case "plans":
                 End();return lib.Plans.CliPlans();
+            case "phrase-libraries":
+                End();return lib.Phrase.Libraries().Select(l=>new {
+                    name=l["name"], enabled=l["enabled"], broken=Json.GetBool(l,"broken")==true,
+                    restricted=Json.GetBool(l,"restricted")==true
+                }).ToArray();
             case "get":
                 var key=Id();End();return lib.Plans.CliGet(key);
             case "links":

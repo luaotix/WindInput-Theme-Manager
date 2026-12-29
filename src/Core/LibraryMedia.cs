@@ -14,18 +14,21 @@ internal sealed class LibraryMedia : IDisposable
     private readonly Manager _session;
     private readonly Dictionary<string, Works.AlbumResult> _albums = new(StringComparer.Ordinal);
     private Dictionary<(string Path, string Id), string?> _photoPaths = new();
+    private readonly HashSet<string> _pendingPackages = new(StringComparer.OrdinalIgnoreCase);
     private string? _dragDir;
 
     internal LibraryMedia(Manager session) => _session = session;
 
     internal void Invalidate()
     {
+        RetryPackageCleanup();
         _albums.Clear();
         _photoPaths.Clear();
     }
 
     public void Dispose()
     {
+        RetryPackageCleanup();
         if (_dragDir != null && Directory.Exists(_dragDir))
         {
             try { Directory.Delete(_dragDir, recursive: true); } catch { }
@@ -114,17 +117,9 @@ internal sealed class LibraryMedia : IDisposable
     private byte[][] NativePngs(ThemeItem item, string kind, string layout, string style, int? count, bool force)
     {
         var wind = _session.Wind;
-        var source = wind.UserThemesDir;
-        bool package = item.Installed == false;
-        if (package)
-        {
-            if (!_session.Creator || item.Project is not { } project)
-                throw new InvalidOperationException("请在制作模式下选择主题工程。");
-            var path = project.Shelved && !project.Editable.HasValue
-                ? project.Packages.FirstOrDefault(p => p.Version == project.Version)?.Path ?? project.Path
-                : project.Path;
-            source = _session.Layout.Resolve(path, "projects", "archive", "packages");
-        }
+        var project = PreviewProject(item);
+        var source = project?.Path ?? wind.UserThemesDir;
+        bool package = project != null;
 
         string[]? positions = kind == "comparison" ? ["candidate_top", "candidate_inline"] : null;
         var entry = _session.Previews.KeyFor(item, wind.EngineStamp, source, new(
@@ -143,14 +138,27 @@ internal sealed class LibraryMedia : IDisposable
         }
 
         var frames = package ? WithPreviewPackage(source, Render) : Render(item.Id);
-        _session.Previews.WritePng(entry, frames);
+        project?.Verify();
+        if (!_session.HasTrialOrRecovery) _session.Previews.WritePng(entry, frames);
         return frames;
+    }
+
+    internal ThemeScanner.ProjectPreview? PreviewProject(ThemeItem item)
+    {
+        if (item.Installed != false) return null;
+        if (!_session.Creator || item.Project is not { } project)
+            throw new InvalidOperationException("请在制作模式下选择主题工程。");
+        var source = new ThemeScanner.ProjectPreview(project.PreviewPath(_session.Layout), item.Id,
+            project.Version, _session.Wind.EngineStamp, item.Revision);
+        source.Verify();
+        return source;
     }
 
     // Only send indexed theme packages to the running input method. An editable
     // project gets one temporary archive for the entire request, including both views.
-    private static byte[][] WithPreviewPackage(string source, Func<string, byte[][]> render)
+    private byte[][] WithPreviewPackage(string source, Func<string, byte[][]> render)
     {
+        RetryPackageCleanup();
         if (!Directory.Exists(source))
         {
             if (File.Exists(source) && source.EndsWith(".wtheme", StringComparison.OrdinalIgnoreCase)) return render(source);
@@ -164,10 +172,18 @@ internal sealed class LibraryMedia : IDisposable
             ThemeArchive.BuildProject(source, package);
             return render(package);
         }
-        finally
-        {
-            if (PathUtil.IsDirectPath(package)) File.Delete(package);
-        }
+        finally { if (!TryDeletePackage(package)) _pendingPackages.Add(package); }
+    }
+
+    // A timed-out reader can still hold a handle. Retry only our own temporary
+    // files on the next preview, refresh or exit, preserving the render result.
+    private void RetryPackageCleanup() => _pendingPackages.RemoveWhere(TryDeletePackage);
+
+    private static bool TryDeletePackage(string package)
+    {
+        if (!PathUtil.IsDirectPath(package)) return false;
+        try { File.Delete(package); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static string ImageData(byte[] png) => PreviewCache.Prefix + Convert.ToBase64String(png);
@@ -182,6 +198,13 @@ internal sealed class LibraryMedia : IDisposable
         if (!_session.IsInstalled(key))
         {
             var images = (List<Row>)AlbumFor(key).Payload["images"]!;
+            // 未安装工程的卡片只读留存图，优先同版同排列，其次是不带版号的同排列预览。
+            var name = layout == "vertical" ? "竖排" : "横排";
+            var version = _session.Themes[key].Version;
+            var matching = images.Where(e => e["category"] is "预览" && e["name"] is string label
+                && label.StartsWith(name, StringComparison.Ordinal) && (Equals(e["version"], version) || e["version"] is ""))
+                .OrderByDescending(e => Equals(e["version"], version)).FirstOrDefault();
+            if (matching != null) return matching["url"]?.ToString();
             foreach (var cat in new[] { "预览", "过程", "原稿" })
             {
                 var found = images.FirstOrDefault(e => e["category"]?.ToString() == cat);

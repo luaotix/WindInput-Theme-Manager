@@ -2,7 +2,7 @@
    限定根节点，外观页内嵌的其他配色样张不参与布局。 */
 @media (forced-colors:none){
 :root[data-ui-theme="cartridge"]{
-  --radius-small:5px;--radius-control:8px;--radius-panel:12px;
+  --radius-small:5px;--radius-control:8px;--radius-panel:12px;--radius-overlay:14px;
   --blue:#2453ed;--coral:#ff645b;--yellow:#ffca38;
   --case:linear-gradient(150deg,#fefeff,#f4f6ff 58%,#e4e8f6);
   --key:linear-gradient(#fdfdff,#f1f3fc);
@@ -23,11 +23,13 @@
   & .workspaceMark{color:var(--blue)}
   & .workspaceMark path:nth-child(2){fill:var(--coral)}
   & .workspaceMark path:last-child{fill:var(--yellow)}
-  & #mainNav .navItem{
-    --badge:#4165df;border-radius:9px;
-    background:linear-gradient(100deg,#fdfdff,#eff3ff);
-    box-shadow:inset 0 0 0 1px #687fc128
+  & #mainNav{
+    --nav-fill:linear-gradient(100deg,#fdfdff,#eff3ff);--nav-shadow:inset 0 0 0 1px #687fc128;
+    --nav-highlight:var(--hover);--nav-hover-shadow:inset 0 0 0 1px var(--edge-accent);
+    --nav-selected-fill:var(--blue);--nav-selected-ink:var(--on-accent);
+    --nav-selected-shadow:inset 0 -1px #0d2db95c
   }
+  & #mainNav .navItem{--badge:#4165df;border-radius:9px}
   & #mainNav #openRoom{--badge:#6266d7}
   & #mainNav [data-scope="fav"]{--badge:#cf7e00}
   & #mainNav #themePhrases{--badge:#0ea187}
@@ -37,20 +39,14 @@
   & #mainNav [data-scope="mine"]{--badge:#df6741}
   & #mainNav [data-scope="local"]{--badge:#417d76}
   & #mainNav [data-scope="shelf"]{--badge:#647190}
-  & #mainNav .navItem>svg{
+  & :where(#mainNav .navItem>svg){
     background:var(--badge);color:var(--on-accent);border-radius:5px;
     outline:2px solid var(--badge);padding:1px;stroke-width:2
   }
   @container (max-width:120px){
-    & #mainNav .navItem>svg{outline-width:1px;border-radius:3px;padding:0}
+    & :where(#mainNav .navItem>svg){outline-width:1px;border-radius:3px;padding:0}
   }
-  & #mainNav .navItem:is(:hover,.moving){background:var(--hover);box-shadow:inset 0 0 0 1px var(--edge-accent)}
   & #mainNav .navItem.moving{opacity:.68}
-  & aside:not(:has(#settings[aria-expanded=true])) #mainNav .selected:is(body:not(.dictionaryOpen) *,#openDictionary){
-    background:var(--blue);color:var(--on-accent);box-shadow:inset 0 -1px #0d2db95c;
-    & small{color:inherit}
-    & >svg{background:none;outline:none;color:inherit}
-  }
   & .connection{background:var(--panel)}
   & .online .connection i{background:#22bd7d;box-shadow:0 0 0 2px #16a36b21,inset 0 -1px #08704e73}
   /* 顶部工具与外观设置 */
@@ -72,20 +68,20 @@
   & #themeChoices span{gap:.45em;padding:.6em .75em;white-space:nowrap}
   & .library{background:linear-gradient(155deg,#edf2ff99,#d9e2ff55);box-shadow:inset 0 2px 5px #31457c14;border-radius:14px 14px 0 0}
   & .filters{--tag-gap:4px}
-  & .filters>.filter{
+  & .primaryTags>.filter{
     box-shadow:inset 0 0 0 1px var(--line),inset 0 -2px #334b811a;
     background:var(--key);border-radius:9px
   }
-  & .filters>.filter:hover{background:var(--pale)}
-  & .filters>.filter.selected{background:var(--selected);box-shadow:inset 0 0 0 1px var(--edge-accent)}
+  & .primaryTags>.filter:hover{background:var(--pale)}
+  & .primaryTags>.filter.selected{background:var(--selected);box-shadow:inset 0 0 0 1px var(--edge-accent)}
   & #clearTags.selected{background:var(--blue);color:var(--on-accent)}
   & #clearTags.selected small{color:inherit}
-  & .filters>.filter svg{display:none}
-  & .filters>.filter:not(#clearTags)::before{
+  & .primaryTags>.filter svg{display:none}
+  & .primaryTags>.filter:not(#clearTags)::before{
     content:"";width:1.55em;height:.91em;flex:none;border-radius:1em;box-shadow:var(--well);
     background:radial-gradient(circle at .47em 50%,#fff 0 .32em,#a5afc7 .36em,transparent .42em),#d5daea
   }
-  & .filters>.filter.selected::before{
+  & .primaryTags>.filter.selected::before{
     background:radial-gradient(circle at calc(100% - .47em) 50%,#fff 0 .33em,#adbeff .37em,transparent .42em),var(--blue)
   }
   /* 序号随画廊的实际显示顺序变化，卡匣色签不改变主题自身的分类。 */
@@ -106,11 +102,13 @@
   }
   & #gallery:is(.grid,.compact) article{
     --cap:clamp(22px,1.72rem,30px);
-    border-radius:16px 16px 13px 13px;border-color:var(--rim);
-    background-image:var(--shell);padding:calc(var(--cap) + 6px) 6px 8px;
-    box-shadow:inset 0 1px 2px #fff9,inset 0 -3px 1px #25366429,0 3px 5px #303e702b
+    border-radius:16px 16px 13px 13px;padding:calc(var(--cap) + 6px) 6px 8px;
+    &:where(:not(.groupSlot)){
+      border-color:var(--rim);background-image:var(--shell);
+      box-shadow:inset 0 1px 2px #fff9,inset 0 -3px 1px #25366429,0 3px 5px #303e702b
+    }
   }
-  & #gallery:is(.grid,.compact) article::before{
+  & #gallery:is(.grid,.compact) article:where(:not(.groupSlot))::before{
     content:counter(slot,decimal-leading-zero) / "";position:absolute;inset:0 0 auto;
     height:var(--cap);line-height:var(--cap);color:var(--tag-ink);padding-left:1.1em;
     font-variant-numeric:tabular-nums;font-size:var(--type-meta);font-weight:var(--weight-strong);
@@ -119,11 +117,11 @@
       linear-gradient(165deg,#ffffff38,transparent),var(--cap-color,var(--spine));
     box-shadow:inset 0 2px 2px #ffffff80,inset 0 -1px #24325821,0 1px 1px #27367724
   }
-  & #gallery.grid article::after{
+  & #gallery.grid article:where(:not(.groupSlot))::after{
     content:"";height:5px;position:absolute;inset:auto 8% 0;border-radius:3px 3px 0 0;
     background:linear-gradient(90deg,#fff5 14%,#21346c30 14% 86%,#fff5 86%);box-shadow:inset 0 1px #132c6326
   }
-  & #gallery:is(.grid,.compact) article:hover{border-color:var(--blue);box-shadow:inset 0 -3px #21378626,0 3px 6px #1b388047}
+  & #gallery:is(.grid,.compact) article:where(:not(.groupSlot)):hover{border-color:var(--blue);box-shadow:inset 0 -3px #21378626,0 3px 6px #1b388047}
   & #gallery:is(.grid,.compact) .preview{
     --preview-paper:linear-gradient(150deg,color-mix(in srgb,var(--spine) 17%,var(--card)),color-mix(in srgb,var(--spine) 21%,var(--preview-start)));
     border-radius:10px;box-shadow:var(--well);margin-bottom:5px
@@ -141,25 +139,20 @@
   & #gallery.compact article{--cap:14px;padding:17px 3px 4px;border-radius:10px}
   & #gallery.compact article::before{font-size:10px;background-size:23px 7px,auto,auto,auto}
   & #gallery.compact .preview{height:clamp(54px,calc(min(8cqw,8vh) - 12px),68px);margin-bottom:2px;border-radius:7px}
-  & #gallery.list article{box-shadow:var(--lip)}
-  & #gallery.list article.focused{border-color:var(--blue);background:var(--pale)}
+  & #gallery.list article:where(:not(.groupSlot)){box-shadow:var(--lip)}
+  & #gallery.list article.focused:where(:not(.groupSlot)){border-color:var(--blue);background:var(--pale)}
 
   /* 控制台外壳向详情栏留白扩展，不占用候选窗的可用宽度。 */
   & #pane{border-radius:16px 0 0 16px;box-shadow:-2px 1px 6px #31417812}
   & #currentPreview{
+    --preview-head-gap:6px;--preview-options-gap:9px;
     margin:0 -8px 14px;padding:7px 8px 12px;border:0;border-radius:20px;
     background:var(--case);
     box-shadow:inset 0 0 0 1px #bcc7df,inset 0 2px 3px #fff,inset 0 -4px 1px #24356326,0 3px 6px #27396026
   }
-  & #currentPreview:not(:has(#nativeImage[hidden])){
-    display:flex;flex-direction:column;container:preview / inline-size
-  }
-  /* display:contents 不生成盒子，宽度查询交给外壳，避免窄栏找不到预览容器。 */
-  & #currentPreview:not(:has(#nativeImage[hidden])) .previewControls{display:contents;container:none}
-  & #currentPreview .previewHead{order:-2;margin-bottom:6px}
   & #nativeImage{
-    order:-1;box-shadow:var(--well);border-radius:12px;
-    clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%);margin-bottom:9px
+    box-shadow:var(--well);border-radius:12px;
+    clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%);margin-bottom:4px
   }
   & #nativeImage:not(.dark){
     background:linear-gradient(155deg,#d3dbff,#eef1ff 53%,#d4defe)
@@ -172,7 +165,6 @@
   @container preview (max-width:350px){
     & .previewHead::after{display:none}
   }
-  & .detailBar{margin-bottom:4px}
   & .detailBar .tabs{background:none}
   & .detailBar .tabs button:not(.selected),& #quantity{background:var(--key);box-shadow:var(--lip);color:var(--ink)}
   & .detailBar .previewStyle .selected{color:var(--ink);box-shadow:var(--lip)}
@@ -180,7 +172,7 @@
   & .previewStyle [data-style=dark].selected{background:linear-gradient(#ece3ff,#c9b2ff)}
   & .detailBar .tabs button:not(.selected):hover{background:var(--pale)}
   & #stepper{justify-content:center;gap:clamp(7px,3cqw,16px);margin:4px 0 0;padding:3px 0;border:0}
-  & #pane #stepper button{
+  & #stepper button{
     border-radius:50%;font-size:0;width:32px;height:32px;padding:0;gap:0
   }
   & #stepper button:enabled:hover{background:var(--accent-hover)}
@@ -190,11 +182,11 @@
     min-width:0;text-align:center;width:34%;padding:3px 0;background:var(--inset);
     border-radius:20px;box-shadow:var(--well);color:var(--ink);white-space:nowrap
   }
-  & #toolbarPreview{padding-block:5px}
+  & .previewWindows{padding-block:5px}
   & #currentPreview:not([hidden])+#copySection{border-top:0;padding-top:0}
   & :is(#mainNav .navItem,.topActions button,#refresh,#stepper button,.detailBar button,
       .primary,.secondary,.views button,#gallery.grid .cardFoot button[data-do]):enabled:active{
-    box-shadow:inset 0 2px 4px #14296145;translate:0 1px
+    box-shadow:var(--nav-active-shadow,inset 0 2px 4px #14296145);translate:0 1px
   }
 }
 }

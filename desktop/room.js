@@ -5,9 +5,10 @@ import { byId, data, fav, libraryState, normalize, themeOrder } from './library-
 import { titleOf } from './theme-info.js';
 import { groupPath } from './group-model.js';
 import { refresh } from './library-refresh.js';
+import { themePreview } from './theme-preview.js';
 
 const roomText=$('#roomText'),roomList=$('#roomList');
-let roomState=null,roomPending=false,roomClosing=false;
+let roomState=null,roomPending=false,roomClosing=false,resumePreviews;
 const roomMessage=$('#roomMessage'),roomRetry=$('#roomRetry');
 let roomSyncTimer,roomSyncing=false,roomResumeTheme=null;
 
@@ -180,9 +181,10 @@ roomRetry.onclick=async()=>{
   }
 };
 export async function openRoom(){
-  if(busy||roomPending||!room.hidden||!data.current)return;
+  if(busy||roomPending||roomClosing||!room.hidden||!data.current)return;
   const target=libraryState.trialTarget;
   roomPending=true;
+  resumePreviews=themePreview.pauseForTrial();
   try{
     let state=await send('roomOpen');
     roomMessage.hidden=true;
@@ -211,7 +213,7 @@ export async function openRoom(){
     paintRoom(state,true);
     if(!state.paused)roomText.focus();
   }catch(error){
-    if(room.hidden)toast(error.message,true);
+    if(room.hidden){resumePreviews?.();resumePreviews=null;toast(error.message,true);}
     else roomError(error.message);
   }finally{roomPending=false;}
 }
@@ -252,7 +254,10 @@ async function closeRoom(restored){
     $('#openRoom')?.focus({preventScroll:true});
   }catch(error){
     roomError('日用设置尚未确认恢复。'+error.message);
-  }finally{roomClosing=false;$('#roomExit').disabled=false;}
+  }finally{
+    if(room.hidden){resumePreviews?.();resumePreviews=null;}
+    roomClosing=false;$('#roomExit').disabled=false;
+  }
 }
 export function onRoomMessage(reply){
   if(reply.roomEnded){closeRoom(true);return;}

@@ -25,13 +25,14 @@ export function libraryField(id='phLibrary'){
     '<small id="'+id+'Hint" hidden></small></div>';
 }
 
-export function bindLibrary(select,libraries,original,onChange){
+export function bindLibrary(select,libraries,original,onChange,preferred=original){
   const hint=select.nextElementSibling;
-  fillLibraries(select,libraries,original);
+  fillLibraries(select,libraries,preferred);
   select.disabled=false;
   function describe(){
-    select.title=libraryName(select.value);
-    hint.textContent=libraryNote(libraries.find(l=>l.name===select.value),original);
+    const selected=select.selectedIndex<0?null:libraries.find(l=>l.name===select.value);
+    select.title=selected?libraryName(selected.name):'请选择词库';
+    hint.textContent=selected?libraryNote(selected,original):'';
     hint.hidden=!hint.textContent;
   }
   describe();

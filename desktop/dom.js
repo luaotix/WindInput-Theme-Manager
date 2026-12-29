@@ -55,6 +55,30 @@ export const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" stroke=
 
 const modal=$('#modal'), gallery=$('#gallery'), nav=$('#nav');
 
+// 原生选择框的匿名文字无法单独省略。用浏览器同步的 selectedcontent 分开文字与箭头。
+if('HTMLSelectedContentElement' in window){
+  function prepareSelect(select){
+    if(select.multiple||select.size>1||select.firstElementChild?.tagName==='BUTTON')return;
+    const button=document.createElement('button');
+    button.type='button';
+    button.append(document.createElement('selectedcontent'));
+    select.prepend(button);
+  }
+  for(const select of document.querySelectorAll('select'))prepareSelect(select);
+  // 设置页和编辑器按需创建控件，部分菜单在刷新时替换全部选项。
+  new MutationObserver(changes=>{
+    for(const {target,addedNodes} of changes){
+      if(!addedNodes.length||target===gallery)continue;
+      if(target instanceof HTMLSelectElement){prepareSelect(target);continue;}
+      for(const node of addedNodes){
+        if(!(node instanceof Element))continue;
+        if(node instanceof HTMLSelectElement)prepareSelect(node);
+        else if(node.childElementCount)node.querySelectorAll('select').forEach(prepareSelect);
+      }
+    }
+  }).observe(document.body,{childList:true,subtree:true});
+}
+
 let timer;
 export function toast(text,error=false){
   clearTimeout(timer);
@@ -67,7 +91,9 @@ export function toast(text,error=false){
 export function paint(el,url){
   el.classList.remove('waiting');
   el.classList.toggle('missing',!url);
-  if(url) el.querySelector('img').src=url;
+  const img=el.querySelector('img');
+  if(url)img.src=url;
+  else img.removeAttribute('src');
 }
 
 export function show(title,html,narrow=true){

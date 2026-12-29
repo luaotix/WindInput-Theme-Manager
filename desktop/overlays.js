@@ -65,6 +65,8 @@ export const overlayStack=(()=>{
     return push({element,locksBehind:[element,...also],blocking:true,saving:true});
   }
   window.addEventListener('keydown',e=>{
+    // 可定制的下拉菜单在页面内接收按键。让浏览器处理选项导航和取消，保留后面的页面。
+    if(e.target.closest?.(':is(select:open)')){e.stopImmediatePropagation();return;}
     if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
     const layer=top();
     if(!layer||!layer.blocking&&$(':popover-open'))return;

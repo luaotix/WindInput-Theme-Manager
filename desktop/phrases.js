@@ -27,8 +27,9 @@ export function phraseHeading({plan=false,lead,example}){
     </div>
   </div>`;
 }
-export function bindPhraseWidth(){
+export function bindPhraseWidth(search){
   const layout=$('.pmLayout'),index=$('.pmIndex'),handle=$('#pmSplit');
+  const hint=search?.placeholder;
   const min=144,max=()=>Math.max(min,Math.min(760,layout.clientWidth-370));
   function paint(){
     const auto=Math.min(500,Math.round(layout.clientWidth*.34));
@@ -41,7 +42,18 @@ export function bindPhraseWidth(){
   }
   bindColumn(handle,index,1,change,()=>savePreference('phraseWidth',{width:data.settings.phraseWidth}).catch(e=>toast(e.message,true)),
     ()=>{data.settings.phraseWidth=0;paint();});
-  phraseObserver=new ResizeObserver(paint);phraseObserver.observe(layout);paint();
+  phraseObserver=new ResizeObserver(entries=>{
+    for(const {target,contentRect} of entries){
+      if(target===layout)paint();
+      else{
+        const needed=hint.length*parseFloat(getComputedStyle(search).fontSize);
+        search.placeholder=contentRect.width>=needed+3?hint:'搜索短语';
+      }
+    }
+  });
+  phraseObserver.observe(layout);
+  if(search)phraseObserver.observe(search);
+  paint();
 }
 export function markPhraseNav(){
   const current=phrasePage.dataset.nav;
@@ -82,7 +94,7 @@ export function openThemePhrases(restore,go){
     })}
     <div class="pmLayout">
       <section class="pmIndex" aria-label="短语列表">
-        <div class="phTools"><label>${icon('search')}<input type="search" id="pmSearch" placeholder="名称、编码、主题或词库" aria-label="搜索主题短语" autocomplete="off"></label>
+        <div class="phTools"><label>${icon('search')}<input type="search" id="pmSearch" placeholder="名称、编码、主题或词库" title="按名称、编码、主题或词库搜索" aria-label="搜索主题短语" autocomplete="off"></label>
         <select id="pmFilter" aria-label="筛选切换方式"><option value="">全部方式</option>
           ${[...Object.values(types),'指定主题'].map(t=>'<option>'+t+'</option>').join('')}</select></div>
         <div id="pmRows" aria-live="polite"></div>
@@ -91,7 +103,7 @@ export function openThemePhrases(restore,go){
       <section id="pmDetail" aria-label="短语详情"></section>
     </div>`;
   const rows=$('#pmRows'),search=$('#pmSearch'),filter=$('#pmFilter'),detail=$('#pmDetail');
-  bindPhraseWidth();
+  bindPhraseWidth(search);
   let items=[],libraries=[],active=null,loading=false,previous=null;
   function findEntry(row){
     if(!row)return;

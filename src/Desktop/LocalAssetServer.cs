@@ -155,7 +155,9 @@ internal sealed class LocalAssetServer(WebView2 web)
         if (_backgrounds.ContainsKey(uri))
         {
             if (!_landscape.TryGetValue(uri, out var load))
-                _landscape[uri] = load = Task.Run(() => PathUtil.ReadDirectBytes(path));
+                // PageAssets supplies these two fixed paths. Like the scripts and brand
+                // image, they can live under a junction to a portable installation.
+                _landscape[uri] = load = Task.Run(() => File.ReadAllBytes(path));
             try
             {
                 var bytes = await load;

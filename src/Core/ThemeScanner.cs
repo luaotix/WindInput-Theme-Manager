@@ -155,6 +155,63 @@ internal static class ThemeScanner
         return stamp.Year > 1601 ? new DateTimeOffset(stamp).ToUnixTimeMilliseconds() : 0;
     }
 
+    private static byte[]? AppendSource(IncrementalHash sha, string place, bool package, out long modifiedMs)
+    {
+        if (package)
+        {
+            modifiedMs = PathUtil.MtimeMs(place);
+            // Copying a package can preserve its timestamp and byte count.
+            sha.AppendData(PathUtil.Sha256File(place));
+            return null;
+        }
+
+        var toml = Path.Combine(place, "theme.toml");
+        var raw = File.ReadAllBytes(toml);
+        modifiedMs = PathUtil.MtimeMs(toml);
+        sha.AppendData(raw);
+        return raw;
+    }
+
+    private static void AppendAssets(IncrementalHash sha, string place, ref long modifiedMs)
+    {
+        var assetsDir = Path.Combine(place, "assets");
+        if (!Directory.Exists(assetsDir)) return;
+        var folders = new Stack<DirectoryInfo>();
+        folders.Push(new DirectoryInfo(assetsDir));
+        while (folders.Count > 0)
+        {
+            var folder = folders.Pop();
+            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            foreach (var info in folder.EnumerateFileSystemInfos().OrderBy(f => f.Name, StringComparer.Ordinal))
+            {
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (info is DirectoryInfo sub) folders.Push(sub);
+                var relative = info.FullName.Substring(assetsDir.Length);
+                var size = info is FileInfo file ? file.Length : 0;
+                var stamp = info.LastWriteTimeUtc;
+                sha.AppendData(Encoding.UTF8.GetBytes($"{relative}:{size}:{stamp.Ticks}"));
+                modifiedMs = Math.Max(modifiedMs, new DateTimeOffset(stamp).ToUnixTimeMilliseconds());
+            }
+        }
+    }
+
+    // The renderer can run long after the library was scanned. Only commit
+    // frames if the indexed source still has the revision used for the key.
+    internal sealed record ProjectPreview(string Path, string Key, string Version, string Engine, string Revision)
+    {
+        internal void Verify()
+        {
+            bool package = File.Exists(Path);
+            if (!PathUtil.IsDirectPath(package ? Path : System.IO.Path.Combine(Path, "theme.toml")))
+                throw new InvalidDataException("主题路径已变化，请刷新主题库。");
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            sha.AppendData(Encoding.UTF8.GetBytes(Engine + Key + Version));
+            if (AppendSource(sha, Path, package, out var modifiedMs) != null) AppendAssets(sha, Path, ref modifiedMs);
+            if (PathUtil.ToHex(sha.GetHashAndReset()).Substring(0, 24) != Revision)
+                throw new InvalidOperationException("主题文件已变化，请刷新主题库后重试。");
+        }
+    }
+
     internal static ThemeItem DescribeItem(
         Row row,
         string root,
@@ -175,33 +232,12 @@ internal static class ThemeScanner
         try
         {
             var place = folder ?? InstalledPath(root, key);
-            if (folder != null && File.Exists(place))
+            var raw = AppendSource(sha, place, folder != null && File.Exists(place), out modifiedMs);
+            if (raw != null)
             {
-                modifiedMs = PathUtil.MtimeMs(place);
-                sha.AppendData(Encoding.UTF8.GetBytes(PathUtil.MtimeTicks(place).ToString()));
-            }
-            else
-            {
-                var toml = Path.Combine(place, "theme.toml");
-                var raw = File.ReadAllBytes(toml);
-                modifiedMs = PathUtil.MtimeMs(toml);
-                if (!planOnly) created = CreatedMs(toml);
-                sha.AppendData(raw);
+                if (!planOnly) created = CreatedMs(Path.Combine(place, "theme.toml"));
                 config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
-                var assetsDir = Path.Combine(place, "assets");
-                if (!planOnly && Directory.Exists(assetsDir))
-                {
-                    foreach (var asset in Directory.EnumerateFileSystemEntries(assetsDir, "*", SearchOption.AllDirectories)
-                                 .OrderBy(p => p, StringComparer.Ordinal))
-                    {
-                        var info = new FileInfo(asset);
-                        long size = info.Exists ? info.Length : 0;
-                        var ticks = info.LastWriteTimeUtc.Ticks;
-                        sha.AppendData(Encoding.UTF8.GetBytes($"{info.Name}:{size}:{ticks}"));
-                        var ms = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
-                        if (ms > modifiedMs) modifiedMs = ms;
-                    }
-                }
+                if (!planOnly) AppendAssets(sha, place, ref modifiedMs);
             }
         }
         catch { }

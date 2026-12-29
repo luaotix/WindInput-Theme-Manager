@@ -23,6 +23,9 @@ public sealed class PreviewCache : IDisposable
     readonly object gate = new();
     readonly string path;
     readonly Dictionary<string,long> touches = new(StringComparer.Ordinal);
+    // If eviction failed on a locked/read-only file, bypass that theme until
+    // we can retire all of its old views together with a successful write.
+    readonly HashSet<string> invalidated = new(StringComparer.Ordinal);
     int flushedAt = Environment.TickCount;
     SqliteDb? database;
     bool disposed;
@@ -73,7 +76,15 @@ public sealed class PreviewCache : IDisposable
     {
         if(disposed) return null;
         if(database!=null) return database;
-        bool exists=File.Exists(path);
+        // File.Exists also returns false for access failures. Only a missing
+        // database is known to be empty when deciding if a trim needs consent.
+        bool exists=true;
+        try
+        {
+            if((File.GetAttributes(path)&FileAttributes.Directory)!=0)
+                throw new IOException("预览缓存路径不可用。");
+        }
+        catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException) { exists=false; }
         if(!exists && !create) return null;
         if(!PathUtil.IsDirectPath(path)) throw new IOException("预览缓存路径不可用。");
         bool fresh=!exists || new FileInfo(path).Length==0;
@@ -146,7 +157,8 @@ public sealed class PreviewCache : IDisposable
     {
         lock(gate) try
         {
-            if(entry.Generation!=generation || count is <1 or >5 || Open() is not { } db)return null;
+            if(entry.Generation!=generation || invalidated.Contains(entry.Theme) ||
+               count is <1 or >5 || Open() is not { } db)return null;
             var rows=db.Query("""
                 SELECT p.bytes,f.position,f.png,f.sha256 FROM previews p
                 JOIN frames f ON f.preview_id=p.id
@@ -212,7 +224,8 @@ public sealed class PreviewCache : IDisposable
                 db.RunInTransaction(()=>
                 {
                     ApplyTouches(db);
-                    db.Execute("DELETE FROM previews WHERE cache_key=?",entry.Key);
+                    if(invalidated.Contains(entry.Theme)) db.Execute("DELETE FROM previews WHERE theme_id=?",entry.Theme);
+                    else db.Execute("DELETE FROM previews WHERE cache_key=?",entry.Key);
                     db.Execute("""
                         INSERT INTO previews(cache_key,theme_id,version,origin,scene,layout,style,
                             candidate_count,font_family,font_size,font_weight,frame_count,bytes,last_used)
@@ -225,6 +238,7 @@ public sealed class PreviewCache : IDisposable
                             id,i,v.Parts?[i]??v.Scene,frames[i],digests[i]);
                     if(Size(db)>capacity) Trim(db,Math.Max(bytes,capacity*95/100));
                 },immediate:true);
+                invalidated.Remove(entry.Theme);
                 touches.Clear();
                 flushedAt=Environment.TickCount;
             }
@@ -242,18 +256,31 @@ public sealed class PreviewCache : IDisposable
         )
         """,target);
 
-    internal bool ChangeLimit(long limitMB, bool confirmed, Action save)
+    internal enum LimitResult { Applied, KeptPrevious, TrimPending }
+
+    internal LimitResult ChangeLimit(long limitMB, bool confirmed, Action<long?> save)
     {
         if(limitMB is < 1 or > int.MaxValue)
-            throw new ArgumentException("预览缓存上限必须是正整数（MB）。");
+            throw new ArgumentException("预览缓存上限必须是正整数（MiB）。");
         lock(gate)
         {
             long next=limitMB*MB;
-            var db=next<capacity ? Open() : null;
-            bool trim=db!=null && Size(db)>next;
+            SqliteDb? db=null;
+            bool trim=false;
+            if(next<capacity)
+            {
+                try { db=Open(); trim=db!=null && Size(db)>next; }
+                catch(Exception ex) when(Unavailable(ex))
+                {
+                    // Do not persist a smaller limit that a later write could
+                    // enforce without ever showing the size and getting consent.
+                    save(null);
+                    return LimitResult.KeptPrevious;
+                }
+            }
             if(trim && !confirmed)
                 throw new InvalidOperationException("当前预览缓存已超出新上限，请在存储管理中刷新并确认清理。");
-            save();
+            save(limitMB);
             capacity=next;
             if(trim)
             {
@@ -263,9 +290,9 @@ public sealed class PreviewCache : IDisposable
                     touches.Clear();
                     flushedAt=Environment.TickCount;
                 }
-                catch(Exception ex) when(Unavailable(ex)) { return false; }
+                catch(Exception ex) when(Unavailable(ex)) { return LimitResult.TrimPending; }
             }
-            return true;
+            return LimitResult.Applied;
         }
     }
 
@@ -283,6 +310,7 @@ public sealed class PreviewCache : IDisposable
         lock(gate)
         {
             generation++;
+            if(id!=null) invalidated.Add(id);
             if(Open() is { } db)
             {
                 if(id==null)
@@ -292,6 +320,8 @@ public sealed class PreviewCache : IDisposable
                 }
                 else db.Execute("DELETE FROM previews WHERE theme_id=?",id);
             }
+            if(id==null) invalidated.Clear();
+            else invalidated.Remove(id);
             return 0;
         }
     }

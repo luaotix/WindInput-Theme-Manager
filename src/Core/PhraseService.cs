@@ -30,7 +30,7 @@ public sealed class PhraseService
     private sealed record Edit(string Token, PhraseEntry? Entry, Row Target, List<string> Keys, string Destination);
     internal List<Row> PageLibraries { get; private set; } = new();
     internal List<Row> Libraries() => _store.Libraries();
-    private readonly Dictionary<string, PhraseEntry> _entries = new(StringComparer.Ordinal);
+    private Dictionary<string, PhraseEntry> _entries = new(StringComparer.Ordinal);
     private Edit? _edit;
 
     public PhraseService(Manager lib)
@@ -106,9 +106,11 @@ public sealed class PhraseService
     {
         if (view != PhraseView.CountsOnly)
         {
+            PageLibraries = new();
             _entries.Clear();
             _edit = null;
         }
+        var entries = new Dictionary<string, PhraseEntry>(StringComparer.Ordinal);
         var result = new List<Row>();
         var local = _lib.Plans.LocalIds();
         int nativeCount=0, pathCount=0;
@@ -154,11 +156,15 @@ public sealed class PhraseService
                     item["program"] = path;
                 }
             }
-            if (!Protected(row)) _entries.Add(id, new(row, parsed, library, Json.GetString(item,"pathState")));
+            if (!Protected(row)) entries.Add(id, new(row, parsed, library, Json.GetString(item,"pathState")));
             result.Add(item);
         }
         var counts = new Row { ["phrases"]=nativeCount, ["plans"]=local.Count, ["paths"]=pathCount };
-        if (view != PhraseView.CountsOnly) PageLibraries = libraries;
+        if (view != PhraseView.CountsOnly)
+        {
+            _entries = entries;
+            PageLibraries = libraries;
+        }
         if (launch != null) counts["launch"] = launch;
         return (result, counts);
     }
@@ -180,7 +186,7 @@ public sealed class PhraseService
         var entry = id == null ? null : GetEntry(id);
         var source = entry?.Library ?? "";
         var destination = library ?? source;
-        if (destination != "") RequireLibrary(PageLibraries, destination);
+        if (destination != "") RequireLibrary(PageLibraries.Count == 0 ? Libraries() : PageLibraries, destination);
         var parsed = entry?.Parsed;
         code = code.Trim();
         if (entry == null || code != Value(entry.Original, "code")) ValidateCode(code);

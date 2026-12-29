@@ -23,13 +23,15 @@ export function licenseInfo(terms){
 }
 export function licenseMark(t,view){
   const info=t.licenseInfo;
-  const title=info.label+(info.installed?' · 与安装版不同':'')+(info.note?'\n'+info.note:'');
+  const minimal=view==='names';
+  const label=minimal&&info.summary&&info.summary!==info.label?info.label+' · '+info.summary:info.label;
+  const title=label+(info.installed?' · 与安装版不同':'')+(info.note?'\n'+info.note:'');
   if(view==='grid'||view==='compact'){
     return '<button class="icon licenseMark'+(info.key==='none'?' unset':'')+'" data-do="license" title="'+
       esc(title)+'" aria-label="查看协议 · '+esc(info.label)+'">'+icon(info.icon)+'</button>';
   }
-  return '<span class="licenseMark'+(info.key==='none'?' unset':'')+'" title="'+esc(title)+'" aria-label="'+esc(info.label)+'">'+
-    icon(info.icon)+'<span class="truncate">'+esc(info.label)+'</span></span>';
+  return '<span class="licenseMark'+(info.key==='none'?' unset':'')+'" title="'+esc(title)+'" aria-label="'+esc(label)+'"'+(minimal?' role="img"':'')+'>'+
+    icon(info.icon)+(minimal?'':'<span class="truncate">'+esc(label)+'</span>')+'</span>';
 }
 
 export const stageRules=new Map();

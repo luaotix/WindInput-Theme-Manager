@@ -40,7 +40,7 @@ export function createHostBridge(webview,{shutdownError,expirePreviews}){
       if(message.expiredPreviews?.length)expirePreviews(message.expiredPreviews);
       if(request){
         if(message.error!=null)finish(id,Object.assign(new Error(message.error),{code:message.code}));
-        else if(request.onFrame&&'frame' in message)return request.onFrame(message.index,message.frame);
+        else if(request.onFrame&&'frame' in message)return request.onFrame(message);
         else finish(id,null,message.data);
       }
     }catch(error){

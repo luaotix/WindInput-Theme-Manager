@@ -1,5 +1,5 @@
 import { esc, icon, nav } from './dom.js';
-import { activeGroup, byId, data, sort, themeComparators, themeOrder } from './library-state.js';
+import { activeGroup, byId, data, regularSort, sort, themeComparators, themeOrder } from './library-state.js';
 
 // 所有分组入口共用后台返回的先序列表。成员仍只属于直接勾选的分组。
 export const groupById=id=>data.groups.find(g=>g.id===id);
@@ -50,7 +50,7 @@ export function phraseThemes(group,recursive,sequence){
   const ids=new Set(),rows=[];
   let duplicates=0,fromChildren=0;
   for(const folder of branch){
-    const mode=sequence==='current'?(folder===activeGroup()?sort.value:folder.sort||generalSort):sequence;
+    const mode=sequence==='current'?(folder===activeGroup()?regularSort():folder.sort||generalSort):sequence;
     for(const t of orderedMembers(folder,mode)){
       if(t.installed===false)continue;
       if(ids.has(t.id)){duplicates++;continue;}
@@ -66,7 +66,7 @@ export function phraseThemes(group,recursive,sequence){
 let generalSort=sort.value,currentGroupId=null;
 export function updateGroupSort(group){
   if(group){
-    if(!currentGroupId&&sort.value!=='custom')generalSort=sort.value;
+    if(!currentGroupId&&regularSort()!=='custom')generalSort=regularSort();
     if(group.id!==currentGroupId)sort.value=group.sort||generalSort;
   }else if(currentGroupId||sort.value==='custom'){
     sort.value=generalSort;

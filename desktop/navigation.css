@@ -15,8 +15,38 @@
 .navSortMenu button:is(:hover,[aria-checked=true]) svg{color:var(--accent)}
 .navSortMenu [data-nav-order=manual]{position:relative;margin-top:11px}
 .navSortMenu [data-nav-order=manual]::before{content:"";position:absolute;top:-6px;left:9px;right:9px;height:1px;background:var(--line)}
-:is(#mainNav,.categoryRows,.groupNode) .navItem{cursor:grab;user-select:none}
-:is(#mainNav,.categoryRows,.groupNode) .navItem.moving{cursor:grabbing;background:var(--pale);box-shadow:inset 0 0 0 1px var(--edge-accent);color:var(--accent)}
+/* 主菜单可以提供键面和强调色。作者、系列和分组沿用普通导航外观。 */
+.navItem{
+  min-height:40px;margin-bottom:3px;width:100%;justify-content:flex-start;text-align:left;
+  color:var(--nav-ink,var(--text));background:var(--nav-fill,none);
+  box-shadow:var(--nav-shadow,none)
+}
+.navItem span{min-width:0}
+.navItem small{color:var(--muted);font-size:var(--type-meta);font-variant-numeric:tabular-nums}
+.navItem.series{min-height:max(35px,2.1em)}
+.navItem:hover{
+  color:var(--nav-ink,var(--accent));background:var(--hover);
+  box-shadow:var(--nav-hover-shadow,none)
+}
+.navItem.selected:where(:hover){
+  color:var(--ink);background:var(--nav-highlight,var(--pale));font-weight:var(--weight-selected)
+}
+nav :where(#mainNav,.categoryRows,.groupNode) .navItem{cursor:grab;user-select:none}
+.navItem.moving{
+  cursor:grabbing;background:var(--nav-highlight,var(--pale));color:var(--nav-ink,var(--accent));
+  --nav-drag-shadow:inset 0 0 0 1px var(--edge-accent);
+  box-shadow:var(--nav-drag-shadow)
+}
+/* .selected 保留浏览位置。设置打开时不点亮任何项，词库打开时只点亮词库。 */
+:where(aside:not(:has(#settings[aria-expanded=true]))) .navItem.selected:where(body:not(.dictionaryOpen) *,#openDictionary){
+  font-weight:var(--weight-selected);color:var(--nav-selected-ink,var(--ink));
+  background:var(--nav-selected-fill,var(--pale));
+  --nav-active-shadow:var(--nav-selected-shadow,var(--nav-drag-shadow,none));
+  box-shadow:var(--nav-active-shadow);
+  & small{color:var(--nav-selected-ink,var(--muted))}
+  & >svg{background:none;outline:none;color:inherit}
+  &.moving{color:var(--nav-selected-ink,var(--accent))}
+}
 .groupNode:is(.dropAbove,.dropBelow)::after{content:"";position:absolute;left:0;right:0;height:2px;background:var(--accent);border-radius:2px;pointer-events:none}
 .groupNode.dropAbove::after{top:-2px}
 .groupNode.dropBelow::after{bottom:-2px}

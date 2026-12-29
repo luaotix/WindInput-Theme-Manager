@@ -153,6 +153,7 @@ internal sealed partial class BackendDispatcher(IBackendEvents events)
         }
         catch (Exception ex)
         {
+            if (ex is PhraseWriteException) events.PhrasesChanged();
             reply["error"] = Manager.FriendlyError(ex);
             if (ex is ProjectConflictException conflict)
                 reply["code"] = conflict.AfterWrite ? "projectChangedAfterSave" : "projectConflict";
@@ -189,7 +190,9 @@ internal sealed partial class BackendDispatcher(IBackendEvents events)
             events.PostThumbnail(id, png);
             return true;
         }
-        if (op is "settings" or "clearPreviews") events.ClearThumbnails();
+        // Clearing the disk cache does not unmount the gallery. Its opaque URLs
+        // remain valid until normal eviction or a page/settings replacement.
+        if (op == "settings") events.ClearThumbnails();
 
         if (op == "dragPhoto" && data is string dragPath)
         {

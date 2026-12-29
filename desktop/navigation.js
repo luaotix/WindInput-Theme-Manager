@@ -295,6 +295,25 @@ const foldedGroups=new Set();
 export function restoreFoldedGroups(ids){
   for(const id of ids||[])foldedGroups.add(id);
 }
+const groupHint=(g,count)=>groupPath(g)+' · 本文件夹 '+count+' 款 · 右键管理';
+// 点击别处保存时只更新名称，避免重绘侧栏打断这次点击或关掉刚打开的菜单。
+function showGroupName(group,name){
+  group.name=name;
+  const row=groupButton(group.id);
+  if(row)row.querySelector('span').textContent=name;
+  const toggle=nav.querySelector('[data-branch="'+group.id+'"]');
+  if(toggle)toggle.setAttribute('aria-label',(toggle.ariaExpanded==='true'?'收起':'展开')+name);
+  for(const g of data.groups){
+    if(g!==group&&!g.ancestors.includes(group.id))continue;
+    const item=groupButton(g.id);
+    if(item)item.title=groupHint(g,item.querySelector('small').textContent);
+  }
+  const current=activeGroup();
+  if(current===group)$('#heading').textContent=name;
+  if(current)$('#heading').title=groupPath(current)+' · 右键管理分组';
+  const child=$('#empty [data-child="'+group.id+'"]');
+  if(child)child.lastChild.textContent=name;
+}
 export function groupNavigation(draft){
   // 编辑时只临时显示输入框所在的路径，不改动手动收起的分组。
   const hidden=new Set(foldedGroups);
@@ -314,7 +333,7 @@ export function groupNavigation(draft){
     const toggle=hasChildren?`<button class="branchToggle" data-branch="${g.id}" aria-expanded="${!folded}" aria-label="${folded?'展开':'收起'}${esc(g.name)}">${icon('right')}</button>`:'';
     return `<div class="groupNode${activeBelow?' activeBelow':''}" style="--indent:${g.ancestors.length}">
       ${toggle}<button class="navItem${current?' selected':''}" data-scope="g:${g.id}" aria-haspopup="menu"
-        title="${esc(groupPath(g))} · 本文件夹 ${count} 款 · 右键管理">
+        title="${esc(groupHint(g,count))}">
         ${groupIcon(g.icon)}<span>${esc(g.name)}</span><small>${count}</small>
       </button></div>`;
   }).join('');
@@ -428,6 +447,32 @@ export function mountGroupDraft(draft){
   const row=groupButton(draft.dataset.gid)?.closest('.groupNode');
   if(row){row.hidden=true;row.after(draft);}
 }
+
+// 新建回执可能晚于下一次点击。只插入新分组，保留正在操作的页面、菜单和其他分组的修改。
+function insertCreatedGroup(groups,name){
+  const index=groups.findIndex(g=>g.name===name);
+  if(index<0)throw new Error('未找到刚创建的分组，请刷新主题库。');
+  const created=groups[index];
+  if(groupById(created.id))return;
+  data.groups.splice(index,0,created);
+  nav.querySelector('[data-new]')?.remove();
+  const rows=document.createElement('template');
+  rows.innerHTML=groupNavigation($('#groupDraft'));
+  const node=rows.content.querySelector('[data-scope="g:'+created.id+'"]')?.parentElement;
+  if(node){
+    const next=groupButton(data.groups[index+1]?.id)?.parentElement;
+    if(next)next.before(node);
+    else ([...nav.querySelectorAll('.groupNode,#groupDraft')].at(-1)||$('#newGroup').parentElement).after(node);
+  }
+  if(created.parent){
+    const parent=groupButton(created.parent),selector='[data-branch="'+created.parent+'"]';
+    const toggle=rows.content.querySelector(selector);
+    if(parent&&toggle&&!nav.querySelector(selector))parent.before(toggle);
+    if(created.parent===activeGroup()?.id&&!$('#empty').hidden)navActions.render();
+  }
+  if(modal.open)$('#addGroup')?.insertGroup(created,index);
+}
+
 export function startGroup(theme=null,group=null,parent=null){
   const host=theme?modal:nav;
   if(!theme&&sidebar.collapsed)$('#collapseNav').click();
@@ -454,26 +499,64 @@ export function startGroup(theme=null,group=null,parent=null){
   const input=draft.querySelector('input'), [save,cancel]=draft.querySelectorAll('button');
   if(parent)input.placeholder='子文件夹名称';
   if(group){input.value=group.name;input.setAttribute('aria-label','重命名分组');}
-  function close(){
+  function stopListening(){
+    document.removeEventListener('click',finishOutside,true);
+    document.removeEventListener('contextmenu',finishOutside,true);
+    if(theme)modal.removeEventListener('close',discardPicker);
+  }
+  function discardPicker(){if(!modal.open)close(false);}
+  function close(restoreFocus=true){
+    stopListening();
     draft.remove();add.hidden=false;
     if(reveal)navActions.renderNav();
     if(group){
       const row=groupButton(group.id);
-      if(row){row.closest('.groupNode').hidden=false;row.focus({preventScroll:true});}
+      if(row){
+        row.closest('.groupNode').hidden=false;
+        if(restoreFocus)row.focus({preventScroll:true});
+      }
     }
   }
-  cancel.onclick=close;
+  const duplicate=name=>data.groups.some(g=>g.id!==group?.id&&g.name.toLowerCase()===name.toLowerCase());
+  const creation=name=>({key:theme?.id,name,parent:parent?.id||Number(draft.querySelector('#pickerParent')?.value)||null});
+  function finishOutside(e){
+    if(!draft.isConnected)return stopListening();
+    if(theme&&!modal.open)return discardPicker();
+    if(draft.contains(e.target)||input.disabled)return;
+    const name=input.value.trim(),args=!group&&creation(name);
+    if(!theme&&!group&&!parent&&e.target.closest('#newGroup'))e.stopPropagation();
+    close(false);
+    if(!name)return;
+    if(duplicate(name))return toast(group?'已有同名分组，已保留原名。':'已有同名分组，未重复创建。',true);
+    if(!group){
+      savePreference('create',args).then(state=>insertCreatedGroup(state.groups,name))
+        .catch(err=>toast('未能新建分组。'+err.message,true));
+      return;
+    }
+    const current=groupById(group.id);
+    if(!current||name===group.name||name===current.name)return;
+    const previous=current.name;
+    showGroupName(current,name);
+    savePreference('rename',{gid:group.id,name}).catch(err=>{
+      if(groupById(group.id)===current&&current.name===name)showGroupName(current,previous);
+      toast('未能重命名分组。'+err.message,true);
+    });
+  }
+  // 等点击目标确定后再收起，避免窄栏恢复行高时点到相邻分组。
+  document.addEventListener('click',finishOutside,true);
+  document.addEventListener('contextmenu',finishOutside,true);
+  if(theme)modal.addEventListener('close',discardPicker);
+  cancel.onclick=()=>close();
   save.onclick=()=>run(async()=>{
     const name=input.value.trim();
-    if(!name){input.focus();return;}
+    if(!name){if(group)input.focus();else close();return;}
     if(group&&name===group.name){close();return;}
-    if(data.groups.some(g=>g.id!==group?.id&&g.name.toLowerCase()===name.toLowerCase())){
+    if(duplicate(name)){
       toast('已有同名分组，请换个名称。',true);input.select();return;
     }
     input.disabled=save.disabled=cancel.disabled=true;
     try{
-      const parentId=parent?.id||Number($('#pickerParent')?.value)||null;
-      const state=group?await send('rename',{gid:group.id,name}):await send('create',{key:theme?.id,name,parent:parentId});
+      const state=group?await send('rename',{gid:group.id,name}):await send('create',creation(name));
       const showPicker=theme&&modal.open&&draft.isConnected;
       close();
       setState(state);

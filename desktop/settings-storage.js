@@ -1,6 +1,7 @@
 import { $, esc, icon, settingsPane } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
+import { formatBytes as storageSize } from './byte-size.js';
 import { run } from './tasks.js';
 import { themePreview } from './theme-preview.js';
 
@@ -31,8 +32,8 @@ export function storageSettingsMarkup(s){
         <div class="activitySetting"><h3>预览缓存 <span id="cacheUsage"></span></h3>
           <div class="activityControls">
             <label for="cacheLimit">容量上限</label>
-            <input id="cacheLimit" type="number" required min="1" max="2147483647" step="1" aria-label="预览缓存容量上限（MB）" aria-describedby="cacheHelp">
-            <span>MB</span>
+            <input id="cacheLimit" type="number" required min="1" max="2147483647" step="1" aria-label="预览缓存容量上限（MiB）" aria-describedby="cacheHelp">
+            <span>MiB</span>
             <button id="clearPreviews" class="secondary" disabled>清理缓存</button>
           </div>
         </div>
@@ -54,10 +55,6 @@ export function storageSettingsMarkup(s){
     </div>`;
 }
 
-function storageSize(bytes){
-  const unit=Math.min(4,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
-  return +(bytes/1024**unit).toFixed(2)+' '+['B','KB','MB','GB','TB'][unit];
-}
 const describeBackups=g=>g.count+' 个文件 · '+storageSize(g.bytes);
 
 function bindDataDirectory(){
@@ -89,8 +86,8 @@ function setupActivityRetention(initial){
   function explain(){
     const count=mode.value==='count',permanent=mode.value==='forever';
     limit.hidden=unit.hidden=permanent;
-    unit.textContent=count?'条':'MB';
-    limit.setAttribute('aria-label',count?'保留条数':'容量上限（MB）');
+    unit.textContent=count?'条':'MiB';
+    limit.setAttribute('aria-label',count?'保留条数':'容量上限（MiB）');
     help.textContent=permanent?'保留全部执行记录，空间占用会随使用增加。':
       count?'所有方案合计保留最近的记录，超出后从最早的开始清理。':
       '按记录正文的大小计算，不含数据库索引。超出上限时优先清理最早的记录。';
@@ -126,27 +123,36 @@ function setupPreviewStorage(initialLimit,defaultLimit,list){
   let cacheBytes=null;
   cacheLimit.value=initialLimit;
   function explainCache(){
-    const valid=cacheLimit.validity.valid,mb=cacheLimit.valueAsNumber;
-    const excess=valid&&mb<initialLimit&&cacheBytes!==null&&cacheBytes>mb*1024**2;
+    const valid=cacheLimit.validity.valid,mib=cacheLimit.valueAsNumber;
+    const excess=valid&&mib<initialLimit&&cacheBytes!==null&&cacheBytes>mib*1024**2;
     cacheHelp.classList.toggle('error',!valid);
-    cacheHelp.textContent=valid?`默认 ${defaultLimit} MB。超出上限时，优先清理最久未查看的预览。`:
+    cacheHelp.textContent=valid?`默认 ${defaultLimit} MiB。超出上限时，优先清理最久未查看的预览。`:
       cacheLimit.validity.rangeOverflow?'上限过大，请调低数值。':'请填写大于零的整数。';
+    if(valid&&mib<initialLimit&&cacheBytes===null)
+      cacheHelp.textContent='保存时会核对缓存占用。若仍无法读取，将保留原上限，其他设置照常保存。';
     consent.hidden=!excess;
     accept.checked=false;
-    if(excess)consent.querySelector('span').textContent='确认保存时清理最久未查看的预览，将缓存从 '+storageSize(cacheBytes)+' 降至 '+mb+' MB 以内。清理后可重新生成。';
+    if(excess)consent.querySelector('span').textContent='确认保存时清理最久未查看的预览，将缓存从 '+storageSize(cacheBytes)+' 降至 '+mib+' MiB 以内。清理后可重新生成。';
   }
   cacheLimit.oninput=explainCache;
   explainCache();
   function readCache(){
-    const mb=cacheLimit.valueAsNumber;
-    if(mb===initialLimit)return null;
+    const mib=cacheLimit.valueAsNumber;
+    if(mib===initialLimit)return null;
     if(!cacheLimit.validity.valid||(!consent.hidden&&!accept.checked))return false;
-    return {previewLimitMB:mb,confirmPreviewTrim:!consent.hidden&&accept.checked};
+    return {previewLimitMB:mib,confirmPreviewTrim:!consent.hidden&&accept.checked};
   }
   function cacheUsage(info){
     if(cacheBytes!==info.bytes){cacheBytes=info.bytes;explainCache();}
     $('#cacheUsage').textContent=info.count+' 组 · '+storageSize(info.bytes);
     cacheButton.disabled=!info.count;
+  }
+  function usageUnavailable(message){
+    cacheBytes=null;
+    explainCache();
+    $('#cacheUsage').textContent='占用量未知';
+    cacheButton.disabled=true;
+    cacheStatus.textContent=message;
   }
   cacheButton.onclick=()=>{
     list.querySelector('.backupConfirm')?.remove();
@@ -159,25 +165,31 @@ function setupPreviewStorage(initialLimit,defaultLimit,list){
   cacheConfirm.querySelector('#cancelPreviewClear').onclick=()=>overlayStack.hide(cacheConfirm,true);
   async function clear(){
     startLoading();
+    let skipped;
     try{
-      themePreview.clearCache();
-      const skipped=await send('clearPreviews',{confirmed:true});
+      skipped=await send('clearPreviews',{confirmed:true});
+    }catch(err){
+      if(cacheConfirm.isConnected){cacheStatus.textContent=err.message;cacheButton.disabled=false;}
+      return;
+    }
+    themePreview.clearCache();
+    const result=skipped?skipped+' 组预览无法删除，已保留。':'已清理预览缓存。';
+    try{
       const info=await send('previewStorage');
       if(!cacheConfirm.isConnected)return;
       cacheUsage(info);
-      cacheStatus.textContent=skipped?skipped+' 组预览无法删除，已保留。':'已清理预览缓存。';
-    }catch(err){
-      if(cacheConfirm.isConnected){cacheStatus.textContent=err.message;cacheButton.disabled=false;}
+      cacheStatus.textContent=result;
+    }catch{
+      if(cacheConfirm.isConnected)usageUnavailable(result+'暂时无法更新占用统计，请刷新。');
     }
   }
   function startLoading(){
     overlayStack.hide(cacheConfirm);
-    cacheButton.disabled=true;
+    cacheButton.disabled=true;cacheStatus.textContent='';
   }
   return {
-    readCache,cacheUsage,clear,startLoading,
-    hideConfirmation(){overlayStack.hide(cacheConfirm);},
-    report(message){cacheStatus.textContent=message;}
+    readCache,cacheUsage,clear,startLoading,usageUnavailable,
+    hideConfirmation(){overlayStack.hide(cacheConfirm);}
   };
 }
 
@@ -267,14 +279,13 @@ export function setupStorage(s){
     list.replaceChildren();total.textContent='正在统计……';report('');
     try{
       previews.startLoading();
-      previews.report('');
       try{
         const info=await send('previewStorage');
         if(!box.isConnected||request!==current)return;
         previews.cacheUsage(info);
       }catch(err){
         if(!box.isConnected||request!==current)return;
-        previews.report(err.message);
+        previews.usageUnavailable(err.message);
       }
       const usage=await send('activityStorage');
       if(!box.isConnected||request!==current)return;

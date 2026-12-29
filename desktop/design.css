@@ -34,6 +34,41 @@
   font-variation-settings:var(--axes);font-optical-sizing:var(--optical);color:var(--ink)
 }
 :where(body,button,select,.uiType){font-family:UiEllipsis,var(--face)}
+/* 收起时只占一行，展开后长选项可以折行。 */
+select:not([multiple],[size]){white-space:nowrap;text-overflow:ellipsis}
+/* 保留原生选择、分组与键盘交互。旧运行时和强制配色使用系统菜单。 */
+@supports (appearance:base-select) and selector(select::picker(select)){
+  @media (forced-colors:none){
+    select:not([multiple],[size]),select::picker(select){appearance:base-select}
+    select:not([multiple],[size]){display:inline-flex;align-items:center;justify-content:space-between;gap:.55em}
+    select>button{display:contents;font:inherit;color:inherit}
+    select selectedcontent{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+    select::picker(select){
+      margin-block:5px;padding:5px;width:max-content;min-width:anchor-size(width);
+      max-width:min(48vw,38em);max-height:min(calc(50vh - 2.5em),26em);
+      position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
+      overflow:auto;overscroll-behavior:contain;white-space:normal;border:1px solid var(--control-line);
+      scrollbar-width:thin;scrollbar-color:var(--thumb) transparent;
+      border-radius:var(--radius-overlay);background:var(--popup);color:var(--ink);
+      box-shadow:0 6px 20px color-mix(in srgb,var(--shadow) 22%,transparent);font:inherit
+    }
+    select::picker-icon{
+      content:"";align-self:center;flex:none;width:.48em;height:.48em;margin:0 .22em .25em .3em;
+      border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg
+    }
+    select option{
+      align-items:center;gap:.55em;min-height:2.25em;padding:.35em .7em;
+      border-radius:var(--radius-control);white-space:normal;overflow-wrap:anywhere;cursor:pointer
+    }
+    select option::checkmark{color:var(--accent)}
+    select optgroup{padding-block-start:.35em;color:var(--muted)}
+    select optgroup option{color:var(--ink)}
+    select option:checked{background:var(--selected)}
+    select option:enabled:hover{background:var(--hover)}
+    select option:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+    select option:disabled{color:var(--muted);cursor:default}
+  }
+}
 :where(b,strong){font-weight:var(--weight-strong)}
 :where(h1,h2,h3,h4,h5,h6){font-weight:var(--weight-heading)}
 .pendingLabel{position:relative;padding-inline-start:.6em}

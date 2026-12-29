@@ -207,7 +207,7 @@ try {
         [IO.File]::Delete("$staged.sha256")
     }
 
-    Write-Host ("Packed {0} files: {1:N2} MB zipped ({2} bytes), {3:N2} MB unpacked" -f $entries.Count, ($zipBytes / 1MB), $zipBytes, ($unpackedBytes / 1MB))
+    Write-Host ("Packed {0} files: {1:N2} MiB zipped ({2} bytes), {3:N2} MiB unpacked" -f $entries.Count, ($zipBytes / 1MB), $zipBytes, ($unpackedBytes / 1MB))
     Write-Host "SHA256: $hash"
     Write-Host "Output: $zipPath"
 } finally {

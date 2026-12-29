@@ -1,6 +1,7 @@
 import { $, $$, albumView, esc, icon, modal, nav, show, toast } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
+import { formatBytes } from './byte-size.js';
 import { busy, run, runRead } from './tasks.js';
 import { byId, data, layout, normalize, scope, selected, themeComparators } from './library-state.js';
 import { titleOf, when } from './theme-info.js';
@@ -284,10 +285,6 @@ function renderWall(prefer=null){
   activePhoto=null;
   displayPhoto(Math.max(0,filteredPhotos.findIndex(x=>x.id===prefer)));
 }
-function formatBytes(n){
-  if(n<1024)return n+' B';
-  return n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB';
-}
 function displayPhoto(index){
   wall.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
   activePhoto=filteredPhotos[index]||null;
@@ -313,7 +310,7 @@ function displayPhoto(index){
   $('#goWork').hidden=!x.owner;$('#goWork').title=x.owner||'';
   $('#keepPhoto').hidden=!albumOwner||!collection?.canSave||x.saved||x.category!=='过程';
   $('#imagePath').textContent=x.path;$('#imagePath').title=x.path;
-  $('#imageBytes').textContent=formatBytes(x.bytes);$('#imageBytes').title=x.bytes.toLocaleString()+' 字节';
+  $('#imageBytes').textContent=formatBytes(x.bytes,'photo');$('#imageBytes').title=x.bytes.toLocaleString()+' 字节';
   $('#imageTime').textContent=when(x.modified);$('#timeLabel').textContent=x.id.startsWith('cover-')?'包修改时间':'修改时间';
   $('#imageSize').textContent='—';
   img.onload=()=>{

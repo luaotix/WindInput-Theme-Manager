@@ -198,7 +198,7 @@ internal sealed class LibrarySettings
                 'opener','uiTheme','workspace','stageRules','unpublishedFrom','nav.authors','nav.series','searchLimit','searchHistory',
                 'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper','observatoryMotion',
                 'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
-                'phraseExpanded','program','quantity','dictionaryEnabled')
+                'phraseExpanded','program','quantity','previewLayout','dictionaryEnabled')
             """))
             if (row[0] is string key && row[1] is string raw) values[key] = Json.Deserialize(raw);
         return values;
@@ -289,6 +289,7 @@ internal sealed class LibrarySettings
             ["program"] = Pref("program") as string ?? "",
             ["detected"] = Wind.ProgramPath,
             ["quantity"] = Json.AsLong(Pref("quantity")) ?? 5,
+            ["previewLayout"] = Pref("previewLayout") is "vertical" ? "vertical" : "horizontal",
             ["fileManager"] = !string.IsNullOrEmpty(opener) && File.Exists(opener) ? Path.GetFileNameWithoutExtension(opener) : "系统文件管理器"
         };
     }
@@ -366,13 +367,15 @@ internal sealed class LibrarySettings
         return opener;
     }
 
-    // The preview limit and settings must commit together. The caller refreshes only after success.
-    internal bool Save(Row args, ThemePlans plans, PreviewCache previews)
+    // Only a verified limit joins the settings transaction.
+    internal PreviewCache.LimitResult Save(Row args, ThemePlans plans, PreviewCache previews)
     {
         var creator = Json.GetBool(args, "creator");
         var count = Json.GetLong(args, "quantity");
         if (!creator.HasValue || !count.HasValue || count.Value is < 2 or > 10)
             throw new ArgumentException("请检查设置。");
+        if (args.TryGetValue("previewLayout", out var previewLayout) && previewLayout is not ("horizontal" or "vertical"))
+            throw new ArgumentException("请选择横排或竖排预览。");
 
         var author = (Json.GetString(args, "author") ?? Author).Trim();
         if (author.Length > 128) throw new ArgumentException("制作者名字过长。");
@@ -395,9 +398,9 @@ internal sealed class LibrarySettings
         if (args.ContainsKey("previewLimitMB"))
             previewLimit = Json.GetLong(args, "previewLimitMB") ?? throw new ArgumentException("请检查预览缓存上限。");
 
-        void SaveSettings() => _db.RunInTransaction(() =>
+        void SaveSettings(long? acceptedLimit) => _db.RunInTransaction(() =>
         {
-            if (previewLimit.HasValue) PutPref("previewLimitMB", previewLimit.Value);
+            if (acceptedLimit.HasValue) PutPref("previewLimitMB", acceptedLimit.Value);
             PutPref("creator", creator.Value);
             if (stages != null) PutPref("stageRules", stages.Rows);
             if (unpublishedFrom != null) PutPref("unpublishedFrom", unpublishedFrom);
@@ -406,6 +409,7 @@ internal sealed class LibrarySettings
             else if (args.ContainsKey("workspace")) _db.Execute("DELETE FROM prefs WHERE key='workspaceDirs'");
             PutPref("program", program);
             PutPref("quantity", count.Value);
+            if (previewLayout != null) PutPref("previewLayout", previewLayout);
             if (planNotices.HasValue) PutPref("planNotices", planNotices.Value);
             if (args.ContainsKey("dictionaryEnabled"))
                 PutPref("dictionaryEnabled", Json.GetBool(args, "dictionaryEnabled") ?? throw new ArgumentException("请选择是否启用词库管理。"));
@@ -427,11 +431,11 @@ internal sealed class LibrarySettings
             }
         });
 
-        bool trimmed = true;
+        var result = PreviewCache.LimitResult.Applied;
         if (previewLimit.HasValue)
-            trimmed = previews.ChangeLimit(previewLimit.Value, Json.GetBool(args, "confirmPreviewTrim") == true, SaveSettings);
+            result = previews.ChangeLimit(previewLimit.Value, Json.GetBool(args, "confirmPreviewTrim") == true, SaveSettings);
         else
-            SaveSettings();
+            SaveSettings(null);
 
         _layout = layout;
         Creator = creator.Value;
@@ -440,7 +444,7 @@ internal sealed class LibrarySettings
         Author = author;
         Font = font;
         Wind.FontPrefs = font;
-        return trimmed;
+        return result;
     }
 
     internal bool SaveNavigation(Row args)

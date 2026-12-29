@@ -3,12 +3,14 @@ import {
 } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
+import { formatBytes, sizeParts } from './byte-size.js';
 import { busy, run, runRead, savePreference } from './tasks.js';
 import {
-  activeGroup, byId, creator, data, fav, hasUpgrade, installFilter, isUnpublished, libraryState,
+  activeGroup, byId, creator, data, defaultPreviewLayout, fav, hasUpgrade, installFilter, isUnpublished, libraryState,
   licenseFilter, licenseScope, marketFor, owns, pane, paneOpen, q, scope, seen, selected, sort, stage,
-  syncStageFilter, tags, unpublishedHint, used, view, views
+  series, syncSeriesSort, syncStageFilter, tags, unpublishedHint, used, view, views
 } from './library-state.js';
+import { isSeriesSort } from './series-order.js';
 import {
   hasLocal, hasPhotos, hasShelf, licenseMark, stageClasses, stageName, themeTag, titleOf, versionOf, when
 } from './theme-info.js';
@@ -124,7 +126,7 @@ function showMarketDetail(t){
   box.querySelector('summary').textContent=(entry.newer?'有更新 · ':'')+'市场版本 '+entry.version;
   box.querySelector('div').textContent=[
     entry.published>0?'发布于 '+when(entry.published,true):'',
-    entry.bytes>0?(entry.bytes>=1048576?(entry.bytes/1048576).toFixed(2)+' MiB':Math.ceil(entry.bytes/1024)+' KiB'):'',
+    entry.bytes>0?formatBytes(entry.bytes,'theme'):'',
     '检查于 '+when(data.market.checkedAt)
   ].filter(Boolean).join(' · ');
   box.querySelector('p').textContent=entry.notes||'暂无更新说明';
@@ -216,6 +218,7 @@ async function pump(){
   rendering=true;
   try{
     while(visible.size){
+      if(themePreview.paused){await themePreview.paused;continue;}
       const el=visible.values().next().value; visible.delete(el);
       if(!el.isConnected)continue;
       observer.unobserve(el);
@@ -238,18 +241,21 @@ function star(t){
 }
 function card(t){
   const active=t.id===data.current;
+  const portrait=gallery.classList.contains('portrait');
+  const badge=t.installed===false?'<span class="onlyLocal">未安装</span>':active?'<span class="using">'+icon('check')+'使用中</span>':'';
   const listTags=view==='list'?t.tags.filter(s=>s!==t.series).slice(0,3).map(name=>themeTag(name,tags)).join(''):'';
   const origin=t.series||(t.builtin?'内置':t.author||'用户');
   const recent=sort.value==='recent',date=recent?seen(t):t.updated;
-  const extra=sort.value==='used'?used(t)+' 次':when(date,true);
+  const number=series?.numbers.get(t);
+  const extra=series?(number?'第 '+number+' 款':'—'):sort.value==='used'?used(t)+' 次':when(date,true);
   const dateHint=(recent?'最近使用 ':'更新于 ')+when(date);
   const pending=isUnpublished(t), hint=pending?unpublishedHint():'';
   const newer=hasUpgrade(t);
   const mark=`<span class="version themeText ${newer?'hasUpgrade':stageClasses(t)}" title="${newer?'可更新至 '+esc(marketFor(t).version):esc(stageName(t))}">${esc(versionOf(t))}${newer?' ↑':''}</span>`;
 
   return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}${pending?' unpublished':''}" aria-label="${esc(t.label)}${pending?' · 待发布':''}"${pending?' title="'+esc(hint)+'"':''}>
-    <div class="preview waiting" style="--tint:${/^#[\da-f]{6}$/i.test(t.bg)?t.bg:'#ccd9e6'}"><img draggable="false" alt="">${t.installed===false?'<small class="onlyLocal">未安装</small>':''}${active?'<span class="using">'+icon('check')+'使用中</span>':''}</div>
-    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}${pending?'&#10;'+esc(hint):''}"><strong class="truncate${pending?' pendingLabel':''}"><span class="themeText">${esc(t.title)}</span></strong>
+    <div class="preview waiting" style="--tint:${/^#[\da-f]{6}$/i.test(t.bg)?t.bg:'#ccd9e6'}"><img draggable="false" alt="">${portrait?'':badge}</div>
+    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}${pending?'&#10;'+esc(hint):''}"><strong class="truncate${pending?' pendingLabel':''}"><span class="themeText">${esc(t.title)}</span>${portrait?badge:''}</strong>
     <small><span class="truncate"><span class="themeText">${esc(origin)}</span></span>${mark}<time class="themeText">${esc(extra)}</time></small></div>
     <div class="detailTags">${listTags}</div>${licenseMark(t,view)}${star(t)}
     <button class="icon" data-do="group" title="加入或移出分组">${icon('group')}</button>
@@ -274,8 +280,8 @@ function buildTagFilters(items){
   filters.hidden=!names.length;
   if(filters.hidden){filters.replaceChildren();return;}
   const button=name=>`<button data-tag="${esc(name)}" class="filter" title="${esc(name)} · 当前范围 ${tagCounts.get(name)} 款，同时满足已选标签">${icon('tick')}<span class="truncate">${esc(name)}</span><small>${tagCounts.get(name)}</small></button>`;
-  filters.innerHTML=`<button id="clearTags" class="filter" data-tag="">全部<small>${items.length}</small></button>`+
-    topTags.map(button).join('')+
+  filters.innerHTML=`<div class="primaryTags"><button id="clearTags" class="filter" data-tag="">全部<small>${items.length}</small></button>`+
+    topTags.map(button).join('')+'</div>'+
     (extra.length?'<button id="toggleTags" aria-controls="extraTags"></button><div id="extraTags">'+extra.map(button).join('')+'</div>':'');
   shortcutHint($('#clearTags'),'clearTags');
   if(focused?.classList.contains('filter'))
@@ -298,14 +304,20 @@ function updateTagFilters(){
     button.setAttribute('aria-pressed',String(pressed));
   }
 }
-function render(reset=false,refreshTags=false){
+function render(reset=false,refreshTags=false,restoreSeriesSort){
   syncPendingShortcut();
   const items=libraryState.scopeItems();
   if(refreshTags||tagScope!==scope)buildTagFilters(items);
-  if(refreshTags||licenseFilter.dataset.scope!==scope||licenseFilter.dataset.choice!==licenseScope)libraryState.buildLicenseFilter(items);
+  if(refreshTags||licenseFilter.dataset.scope!==scope||licenseFilter.dataset.choice!==licenseScope)libraryState.buildScopeFilters(items);
+  stage.classList.toggle('active',stage.value!=='all');
+  stage.title=stage.selectedOptions[0]?.text||'全部状态';
   updateTagFilters();
+  syncSeriesSort(restoreSeriesSort);
   if(groupDrag)cancelGroupDrag();
   const rows=libraryState.matching(items);
+  const notes=$('#seriesNotes'),text=series?.notes(rows).join('\n')||'';
+  if(notes.textContent!==text){notes.textContent=text;notes.scrollTop=0;}
+  notes.hidden=!text;
   if(libraryState.selectFirstMatch(rows)){
     showPane();$('#paneBody').scrollTop=0;
   }
@@ -318,6 +330,7 @@ function render(reset=false,refreshTags=false){
   const scroll=$('#scroll'), position=scroll.scrollTop;
   visible.clear();observer.disconnect();
   gallery.className=view;
+  gallery.classList.toggle('portrait',(view==='compact'||view==='grid')&&defaultPreviewLayout(data.settings)==='vertical');
   gallery.classList.toggle('sortable',!!activeGroup()&&rows.length>1);
   gallery.innerHTML=rows.map(view==='names'?nameRow:card).join('');
   if(view==='names')updateBatch(rows);
@@ -411,9 +424,9 @@ function showPane(){
   usage.title='最近使用 · '+when(seen(t));
   size.hidden=!data.current||t.installed===false||!(t.bytes>0);
   if(!size.hidden){
-    const mib=t.bytes>=1048576;
-    size.querySelector('b').textContent=mib?(t.bytes/1048576).toFixed(2):Math.ceil(t.bytes/1024);
-    size.querySelector('span').textContent=mib?'MiB':'KiB';
+    const [value,unit]=sizeParts(t.bytes,'theme');
+    size.querySelector('b').textContent=value;
+    size.querySelector('span').textContent=unit;
     size.title='安装体积 · '+t.bytes.toLocaleString('zh-CN')+' 字节';
   }
   themeConfig.details(t);
@@ -456,22 +469,29 @@ $('#random').onclick=()=>{
 $('#paneActions').addEventListener('click',e=>action(e,byId.get(selected)));
 function groups(t){
   dialogItem=t;
-  show('将「'+t.title+'」加入分组',data.groups.map(g=>
-    `<label class="groupRow" style="padding-left:${4+g.ancestors.length*18}px" title="${esc(groupPath(g))}"><input type="checkbox" value="${g.id}" ${owns(g,t.id)?'checked':''}>${groupIcon(g.icon)}${esc(g.name)}</label>`).join('')+
+  const choice=g=>`<label class="groupRow" style="padding-left:${4+g.ancestors.length*18}px" title="${esc(groupPath(g))}"><input type="checkbox" value="${g.id}" ${owns(g,t.id)?'checked':''}>${groupIcon(g.icon)}${esc(g.name)}</label>`;
+  show('将「'+t.title+'」加入分组','<div id="groupChoices">'+data.groups.map(choice).join('')+'</div>'+
     `<div class="actions"><button class="secondary" id="addGroup">${icon('add')}新建分组</button><div class="space"></div><button class="primary" id="done">完成</button></div>`);
   $('#done').onclick=()=>modal.close();
   $('#addGroup').onclick=()=>startGroup(t);
-  const fields=$$('.groupRow input'),add=$('#addGroup');
-  fields.forEach(input=>input.onchange=()=>{
+  const choices=$('#groupChoices'),add=$('#addGroup');
+  add.insertGroup=(group,index)=>{
+    const next=choices.children[index];
+    if(next)next.insertAdjacentHTML('beforebegin',choice(group));
+    else choices.insertAdjacentHTML('beforeend',choice(group));
+  };
+  choices.onchange=e=>{
+    const input=e.target;
     if(busy){input.checked=!input.checked;return;}
     const on=input.checked;
     run(async()=>{
-      for(const el of [...fields,add])el.disabled=true;
+      const fields=[...choices.querySelectorAll('input'),add];
+      for(const el of fields)el.disabled=true;
       try{setState(await send('member',{key:t.id,gid:Number(input.value),on}));}
       catch(err){input.checked=!on;throw err;}
-      finally{for(const el of [...fields,add])el.disabled=false;}
+      finally{for(const el of fields)el.disabled=false;}
     });
-  });
+  };
 }
 function removeGroup(g){
   if(!g||busy)return;
@@ -581,7 +601,7 @@ $('#refresh').onclick=()=>refresh(true);
 $('#clear').onclick=()=>{q.value='';render(true);q.focus();};
 q.oninput=()=>render(true);
 
-sort.onchange=()=>activeGroup()?changeGroupOrder(sort.value):render(true);
+sort.onchange=()=>activeGroup()&&!isSeriesSort(sort.value)?changeGroupOrder(sort.value):render(true);
 stage.onchange=()=>render(true);
 for(const name of views)$('#'+name).onclick=()=>changeView(name);
 $('#filters').onclick=e=>{
@@ -619,18 +639,12 @@ function changeView(name){
 }
 
 licenseFilter.onchange=()=>{libraryState.setLicense(licenseFilter.value);render(true);};
-$$('.tabs button[data-layout],.tabs button[data-style]').forEach(btn=>btn.onclick=()=>{
-  libraryState.setPreview(btn.dataset);
-  if(btn.dataset.layout)drawStrip();
-  btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('selected',b===btn));
-  themePreview.render();
-});
 
 export function restoreLibrary(position,{keepSelectionIfMissing=false,needsDetails=false}={}){
   libraryState.restoreFilters(position);
   if(needsDetails&&view==='names')changeView('compact');
   libraryState.restoreSelection(position,keepSelectionIfMissing);
-  renderNav();render();showPane();
+  renderNav();render(false,false,position.seriesSort);showPane();
   $('#scroll').scrollTop=position.scroll;
   if(position.side!==undefined)nav.scrollTop=position.side;
   $('#paneBody').scrollTop=position.right;
@@ -652,6 +666,11 @@ export function stepTheme(direction){
 }
 
 export function bindGallery(){
+  $$('.tabs button[data-layout],.tabs button[data-style]').forEach(btn=>btn.onclick=()=>{
+    libraryState.setPreview(btn.dataset);
+    if(btn.dataset.layout)drawStrip();
+    themePreview.render();
+  });
   bindNavigation({renderNav,render,groups,removeGroup,choose});
   bindGroups({render,showPane});
   bindAlbum({showPane,choose,details});

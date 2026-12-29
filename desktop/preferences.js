@@ -137,7 +137,8 @@ export function showSettings({fromPhrases},{go,closeSettings}){
       leaving.discard();
       applySavedSettings(next);
       if(fromPhrases)uiTasks.afterCurrent(()=>go('themePhrases',{restore:fromPhrases}));
-      if(next.previewTrimPending)toast('设置已保存，部分预览缓存暂时无法清理。',true);
+      if(next.previewLimitUnchanged)toast('无法核实缓存占用，预览缓存上限仍为 '+s.previewLimitMB+' MiB。其他设置已保存。',true);
+      else if(next.previewTrimPending)toast('设置已保存，部分预览缓存暂时无法清理。',true);
       else toast('设置已保存');
     }finally{unlock();button.disabled=back.disabled=discard.disabled=false;}
   }

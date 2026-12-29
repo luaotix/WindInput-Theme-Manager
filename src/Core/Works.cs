@@ -150,7 +150,7 @@ public static partial class Works
         foreach (var pair in projects)
         {
             var project = pair.Value;
-            var folder = layout.Resolve(project.Path);
+            var folder = project.PreviewPath(layout);
             var row = new Row(StringComparer.Ordinal) { ["name"] = pair.Key, ["version"] = project.Version, ["builtin"] = false };
             var work = ThemeScanner.DescribeItem(row, Path.GetDirectoryName(folder) ?? folder,
                 wind.Pinyin, wind.EngineStamp, folder, project.PackageMeta);

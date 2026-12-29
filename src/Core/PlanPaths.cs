@@ -88,7 +88,7 @@ internal sealed class PlanPaths(string? program)
             }
             catch (Exception ex)
             {
-                var location = entry.Library == "" ? "主词库" : entry.Library;
+                var location = entry.Library switch { "" => "主词库", "主词库" => "主词库（分库）", _ => entry.Library };
                 errors.Add($"{location} · {Value(old,"code")} · {entry.Parsed.Name}　{ex.Message}");
             }
         }

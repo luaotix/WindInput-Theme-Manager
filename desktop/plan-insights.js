@@ -98,7 +98,7 @@ export function activityView(host,id){
     const paged=pages.length>1||next!=null;
     summary.title='';
     summary.textContent=({local:'当前方案',all:'全部方案',failed:'执行失败'})[filter]+(paged?'':' · '+items.length+' 条');
-    get('.logTools small').textContent=policy.mode==='forever'?'所有方案永久保留':policy.mode==='size'?'所有方案合计上限 '+policy.limit+' MB':'所有方案共保留最近 '+policy.limit+' 条';
+    get('.logTools small').textContent=policy.mode==='forever'?'所有方案永久保留':policy.mode==='size'?'所有方案合计上限 '+policy.limit+' MiB':'所有方案共保留最近 '+policy.limit+' 条';
     get('.logPager').hidden=!paged;
     get('.logPager span').textContent='第 '+pages.length+' 页';
     get('[data-prev]').disabled=pages.length===1;

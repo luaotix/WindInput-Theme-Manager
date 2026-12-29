@@ -1,4 +1,5 @@
 import { $, $$ } from './dom.js';
+import { isSeriesSort, selectedSeries, seriesOrder } from './series-order.js';
 import {
   hasLocal, hasShelf, isFinal, licenseFields, licenseInfo, licenseTitle, stageClasses, stageRules, unknownStageName, when
 } from './theme-info.js';
@@ -6,6 +7,7 @@ import {
 // 主题库、详情和试打共用这一份主题数据和选择。控件的当前值直接从页面读取，不再保留副本。
 const q=$('#query'), sort=$('#sort'), installFilter=$('#installFilter'), quantity=$('#quantity');
 export const countOptions=Array.from({length:9},(_,i)=>'<option value="'+(i+2)+'">'+(i+2)+' 个候选</option>').join('');
+export const defaultPreviewLayout=settings=>settings?.previewLayout==='vertical'?'vertical':'horizontal';
 let data={items:[],recent:{},groups:[],favorites:[]}, byId=new Map();
 export const views=['grid','compact','list','names'];
 let scope='all', tags=new Set(), view='compact';
@@ -34,6 +36,21 @@ export const themeComparators={
 export const authorKey=t=>'a:'+(t.author||'').trim().toLowerCase();
 export const seriesKey=t=>'s:'+(t.series||'');
 
+// 款号排序只适用于当前浏览范围，不写入分组或带到其他页面。
+let beforeSeries='updated';
+export const regularSort=()=>isSeriesSort(sort.value)?beforeSeries:sort.value;
+export let series=null;
+export function syncSeriesSort(restoreMode){
+  const name=selectedSeries(data.items,scope,tags),hide=!name;
+  for(const option of sort.options){
+    if(isSeriesSort(option.value)&&option.hidden!==hide)option.hidden=option.disabled=hide;
+  }
+  if(!name&&isSeriesSort(sort.value))sort.value=beforeSeries;
+  if(!isSeriesSort(sort.value))beforeSeries=sort.value;
+  if(name&&isSeriesSort(restoreMode))sort.value=restoreMode;
+  series=isSeriesSort(sort.value)?seriesOrder(data.items,name,sort.value,sortName):null;
+}
+
 export function themeOrder(group,mode){
   if(!group||mode!=='custom')return themeComparators[mode]||themeComparators.updated;
   const rank=new Map(group.members.map((key,i)=>[key,i]));
@@ -57,6 +74,12 @@ function describeLicense(t){
   return info;
 }
 
+function setCount(option,count){
+  const amount=option.querySelector('.filterCount')||document.createElement('span');
+  amount.className='filterCount';
+  amount.textContent=`（${count}）`;
+  if(!amount.parentNode)option.append(amount);
+}
 export function syncStageFilter(settings){
   const current=stage.value, rules=settings.creator?settings.stageRules||[]:[];
   stageRules.clear();
@@ -96,6 +119,9 @@ export const libraryState=(()=>{
   }
 
   function load(snapshot){
+    // 刷新和换款保留临时排列，首次加载或默认值变更时才应用偏好。
+    const preferred=defaultPreviewLayout(snapshot.settings);
+    if(!data.settings||preferred!==defaultPreviewLayout(data.settings))setPreview({layout:preferred});
     data=snapshot;
     creator=data.settings.creator;
     for(const group of data.groups)group.ancestors??=[];
@@ -174,7 +200,13 @@ export const libraryState=(()=>{
     if(scope.startsWith('s:')&&!data.items.some(t=>seriesKey(t)===scope))scope='all';
     if(scope.startsWith('a:')&&!data.items.some(t=>authorKey(t)===scope))scope='all';
   }
-  function buildLicenseFilter(items){
+  function buildScopeFilters(items){
+    // 各状态可能重叠，按实际筛选条件独立计数。
+    if(!stage.hidden)for(const option of stage.options){
+      let total=0;
+      for(const t of items)if(matchesStage(t,option.value))total++;
+      setCount(option,total);
+    }
     const counts=new Map(),labels=new Map();
     let declared=0,different=0;
     for(const {licenseInfo:info} of items){
@@ -182,8 +214,13 @@ export const libraryState=(()=>{
       if(info.key.startsWith('id:')){declared++;labels.set(info.key,info.label);}
       if(info.installed)different++;
     }
-    const options=[new Option('全部协议','all')];
-    const add=(id,name,count)=>options.push(new Option(name+'  '+count,id));
+    const options=[];
+    function add(id,name,count){
+      const option=new Option(name,id);
+      setCount(option,count);
+      options.push(option);
+    }
+    add('all','全部协议',items.length);
     add('declared','已声明',declared);
     add('none','未声明',counts.get('none')||0);
     if(counts.has('unknown'))add('unknown','无法读取',counts.get('unknown'));
@@ -207,14 +244,14 @@ export const libraryState=(()=>{
       default:return info.key===licenseScope;
     }
   }
-  function matchesStage(t){
-    switch(stage.value){
+  function matchesStage(t,key=stage.value){
+    switch(key){
       case 'all':case '':return true;
       case 'unpublished':return isUnpublished(t);
       case 'release':return isFinal(t);
       case 'draft':return stageRules.get(t.stage)?.final===false;
       case 'other':return !t.mine;
-      default:return t.stage===stage.value;
+      default:return t.stage===key;
     }
   }
   // 标签数量取自左栏所选范围，搜索、状态和多选只进一步过滤结果。
@@ -238,18 +275,22 @@ export const libraryState=(()=>{
       if(!matchesStage(t))return false;
       if(![...tags].every(tag=>t.tags.includes(tag))) return false;
       return matchesWords(t.id,words);
-    }).sort(themeOrder(activeGroup(),sort.value));
+    }).sort(series?.compare||themeOrder(activeGroup(),sort.value));
   }
 
   function setPreview({style:nextStyle,layout:nextLayout}){
     if(nextStyle)style=nextStyle;
     if(nextLayout)layout=nextLayout;
+    for(const button of $$('.tabs button[data-layout],.tabs button[data-style]')){
+      button.classList.toggle('selected',button.dataset.layout===layout||button.dataset.style===style);
+    }
   }
   function setView(name){view=name;}
 
   // 同一个浏览位置可以换排列、候选数或滚动距离。这些显示细节随位置恢复，但不单独产生历史记录。
   function captureLocation(){
-    return {selected,scope,paneOpen,q:q.value,tags:[...tags],stage:stage.value,licenseScope,sort:sort.value};
+    return {selected,scope,paneOpen,q:q.value,tags:[...tags],stage:stage.value,licenseScope,sort:regularSort(),
+      seriesSort:isSeriesSort(sort.value)?sort.value:undefined};
   }
   function captureDisplay(){
     return {layout,style,quantity:quantity.value,scroll:$('#scroll').scrollTop,right:$('#paneBody').scrollTop};
@@ -269,16 +310,13 @@ export const libraryState=(()=>{
     if(byId.has(position.selected))selected=position.selected;
     else if(!keepSelectionIfMissing)selected=defaultSelection();
     paneOpen=position.paneOpen;
-    layout=$$('.previewLayout [data-layout]').some(b=>b.dataset.layout===position.layout)?position.layout:'horizontal';
-    style=position.style;
+    const supported=$$('.previewLayout [data-layout]').some(b=>b.dataset.layout===position.layout);
+    setPreview({layout:supported?position.layout:defaultPreviewLayout(data.settings),style:position.style});
     quantity.value=position.quantity;
-    for(const button of $$('.tabs button[data-layout],.tabs button[data-style]')){
-      button.classList.toggle('selected',button.dataset.layout===layout||button.dataset.style===style);
-    }
   }
 
   return {
-    initialize,load,scopeItems,matching,matchesWords,resetFilters,pruneTags,toggleTag,buildLicenseFilter,
+    initialize,load,scopeItems,matching,matchesWords,resetFilters,pruneTags,toggleTag,buildScopeFilters,
     select,openDetails,togglePane,resetForMode,selectFirstMatch,syncTrialTarget,clearTrialTarget,
     get trialTarget(){return viewedTheme===selected?byId.get(selected):null;},
     captureLocation,captureDisplay,restoreFilters,restoreSelection,setLicense,setPreview,setView
