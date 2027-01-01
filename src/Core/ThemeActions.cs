@@ -20,7 +20,10 @@ public sealed class ThemeActions
     internal static void VerifyZipIntegrity(FileStream fs, int maxEntries, long remainingBytes)
         => ThemeArchive.VerifyZipIntegrity(fs, maxEntries, remainingBytes);
 
-    private sealed record Job(string Key, string? Source, byte[]? Stamp, InstalledTheme? Previous, MarketCatalog.Entry? Market);
+    private sealed record Job(string Key, string? Source, byte[]? Stamp, InstalledTheme? Previous, MarketCatalog.Entry? Market)
+    {
+        public InstalledTheme? RemovalSnapshot { get; init; }
+    }
 
     // Tokens, the client they were checked against and their backup folder expire together.
     private sealed class Batch(string action, WindClient wind, string? folder)
@@ -110,6 +113,7 @@ public sealed class ThemeActions
                 throw new ArgumentException("请选择备份目录。");
             return PathUtil.TrimEndSep(folder!);
         }
+        if (action == "remove" && _lib.GetPref("backupBeforeRemoval") is false) return null;
         return action is "remove" or "reinstall" ? ThemeBackupPolicy.Uninstalled.NewFolder(_lib.Profile) : null;
     }
 
@@ -179,7 +183,10 @@ public sealed class ThemeActions
         }
         else if (source != null)
             stamp = PathUtil.Sha256File(File.Exists(source) ? source : Path.Combine(source, "theme.toml"));
-        var job = new Job(key, source, stamp, previous, market);
+        var job = new Job(key, source, stamp, previous, market)
+        {
+            RemovalSnapshot = action == "remove" && batch.Folder == null ? InstalledTheme.CaptureFiles(wind, key) : null
+        };
         batch.Jobs[token] = job;
 
         if (previous != null) batch.Folder ??= ThemeBackupPolicy.Overwritten.NewFolder(_lib.Profile);
@@ -275,7 +282,7 @@ public sealed class ThemeActions
         {
             "install" => Install(batch, job, rows),
             "backup" => ThemeBackup.Export(wind, job.Key, batch.Folder!, ThemeBackupPolicy.Manual),
-            "remove" => Remove(wind, job.Key, batch.Folder!),
+            "remove" => Remove(wind, job, batch.Folder),
             _ => throw new InvalidOperationException("请重新确认主题清单。")
         };
     }
@@ -356,13 +363,22 @@ public sealed class ThemeActions
         return "";
     }
 
-    private string Remove(WindClient wind, string key, string folder)
+    private string Remove(WindClient wind, Job job, string? folder)
     {
-        var backup = ThemeBackup.Export(wind, key, folder, ThemeBackupPolicy.Uninstalled);
-        var info = wind.InstalledInfo(key);
-        if (info == null || Json.GetBool(info, "builtin") != false)
-            throw new InvalidOperationException("未能确认用户主题。");
-        InstalledTheme.VerifyBackup(info, backup);
+        var key = job.Key;
+        if ((_lib.GetPref("backupBeforeRemoval") is not false) != (folder != null))
+            throw new InvalidOperationException("卸载备份设置已变化，请重新确认。");
+        var backup = "";
+        if (folder != null)
+        {
+            backup = ThemeBackup.Export(wind, key, folder, ThemeBackupPolicy.Uninstalled);
+            var info = wind.InstalledInfo(key);
+            if (info == null || Json.GetBool(info, "builtin") != false)
+                throw new InvalidOperationException("未能确认用户主题。");
+            InstalledTheme.VerifyBackup(info, backup);
+        }
+        else if (job.RemovalSnapshot == null || !job.RemovalSnapshot.Matches(InstalledTheme.CaptureFiles(wind, key)))
+            throw new InvalidOperationException("已安装的主题有变化，请重新确认。");
         _lib.Mutations.Check();
         var (r2, cur2) = wind.Listing();
         CheckTarget("remove", key, r2, cur2);

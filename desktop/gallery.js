@@ -255,13 +255,44 @@ function card(t){
 
   return `<article tabindex="0" data-key="${esc(t.id)}" class="${active?'current':''} ${paneOpen&&t.id===selected?'focused':''}${pending?' unpublished':''}" aria-label="${esc(t.label)}${pending?' · 待发布':''}"${pending?' title="'+esc(hint)+'"':''}>
     <div class="preview waiting" style="--tint:${/^#[\da-f]{6}$/i.test(t.bg)?t.bg:'#ccd9e6'}"><img draggable="false" alt="">${portrait?'':badge}</div>
-    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}${pending?'&#10;'+esc(hint):''}"><strong class="truncate${pending?' pendingLabel':''}"><span class="themeText">${esc(t.title)}</span>${portrait?badge:''}</strong>
+    <div class="cardFoot"><div class="labels" title="${esc(t.id)}&#10;${creator?esc(stageName(t))+" · ":""}${esc(dateHint)}${pending?'&#10;'+esc(hint):''}"><strong${pending?' class="pendingLabel"':''}><span class="themeText cardTitle">${esc(t.title)}</span>${portrait?badge:''}</strong>
     <small><span class="truncate"><span class="themeText">${esc(origin)}</span></span>${mark}<time class="themeText">${esc(extra)}</time></small></div>
     <div class="detailTags">${listTags}</div>${licenseMark(t,view)}${star(t)}
     <button class="icon" data-do="group" title="加入或移出分组">${icon('group')}</button>
     </div>
     <div class="gridInfo"><p>${t.description?'<span class="themeText">'+esc(t.description)+'</span>':''}</p><div class="tags">${view==='grid'?t.tags.map(name=>themeTag(name,tags)).join(''):''}</div></div></article>`;
 }
+// 以原字号测量单行文字，分批读写，避免每张卡片单独触发布局。
+function fitGalleryTitles(){
+  const titles=$$('#gallery .cardTitle');
+  if(!titles.length)return;
+  gallery.classList.add('measuringTitles');
+  const range=document.createRange();
+  const sizes=titles.map(title=>{
+    range.selectNodeContents(title);
+    const text=range.getBoundingClientRect(),space=title.getBoundingClientRect().right-text.left;
+    return {title,ratio:text.width>space?(space-1)/text.width:1};
+  });
+  gallery.classList.remove('measuringTitles');
+  for(const {title,ratio} of sizes){
+    title.style.fontSize=ratio<1?'max(11px,'+Math.max(.85,ratio)+'em)':'';
+    title.style.lineBreak='';
+  }
+  // 优先按词折行。只有挤到第三行才放宽断词限制，按两行重算并复测奇数字数和字体取整。
+  let wrapped=sizes.filter(item=>item.ratio<1);
+  for(let pass=0;wrapped.length&&pass<4;pass++){
+    wrapped=wrapped.filter(({title})=>title.offsetHeight>2*parseFloat(getComputedStyle(title).lineHeight)+1);
+    for(const item of wrapped){
+      item.scale=pass?item.scale*.95:Math.min(.85,item.ratio*2);
+      item.title.style.lineBreak='anywhere';
+      item.title.style.fontSize=item.scale+'em';
+    }
+  }
+}
+// 滚动区宽度随窗口与分栏变化，独立于名称折行后的卡片高度。
+new ResizeObserver(fitGalleryTitles).observe($('#scroll'));
+document.fonts.addEventListener('loadingdone',fitGalleryTitles);
+
 const primaryTags=['浅色','深色','动态','随机','图片'];
 let tagScope=null,tagCounts=new Map(),topTags=[];
 function buildTagFilters(items){
@@ -333,6 +364,7 @@ function render(reset=false,refreshTags=false,restoreSeriesSort){
   gallery.classList.toggle('portrait',(view==='compact'||view==='grid')&&defaultPreviewLayout(data.settings)==='vertical');
   gallery.classList.toggle('sortable',!!activeGroup()&&rows.length>1);
   gallery.innerHTML=rows.map(view==='names'?nameRow:card).join('');
+  fitGalleryTitles();
   if(view==='names')updateBatch(rows);
   $$('#gallery .preview').forEach((el,i)=>{
     const url=themePreview.cachedThumbnail(rows[i]);

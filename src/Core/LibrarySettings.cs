@@ -198,7 +198,7 @@ internal sealed class LibrarySettings
                 'opener','uiTheme','workspace','stageRules','unpublishedFrom','nav.authors','nav.series','searchLimit','searchHistory',
                 'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper','observatoryMotion',
                 'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
-                'phraseExpanded','program','quantity','previewLayout','dictionaryEnabled')
+                'phraseExpanded','program','quantity','previewLayout','dictionaryEnabled','backupBeforeRemoval')
             """))
             if (row[0] is string key && row[1] is string raw) values[key] = Json.Deserialize(raw);
         return values;
@@ -249,6 +249,7 @@ internal sealed class LibrarySettings
             ["activityPolicy"] = plans.Activity.Policy(),
             ["previewLimitMB"] = previews.LimitMB,
             ["previewDefaultLimitMB"] = PreviewCache.DefaultLimitMB,
+            ["backupBeforeRemoval"] = Pref("backupBeforeRemoval") is not false,
             ["searchHistory"] = Json.AsDict(Pref("searchHistory")) ?? new(StringComparer.Ordinal),
             ["directories"] = directories,
             ["folderLabels"] = layout.DisplayLabels,
@@ -411,6 +412,8 @@ internal sealed class LibrarySettings
             PutPref("quantity", count.Value);
             if (previewLayout != null) PutPref("previewLayout", previewLayout);
             if (planNotices.HasValue) PutPref("planNotices", planNotices.Value);
+            if (args.ContainsKey("backupBeforeRemoval"))
+                PutPref("backupBeforeRemoval", Json.GetBool(args, "backupBeforeRemoval") ?? throw new ArgumentException("请选择卸载前是否自动备份。"));
             if (args.ContainsKey("dictionaryEnabled"))
                 PutPref("dictionaryEnabled", Json.GetBool(args, "dictionaryEnabled") ?? throw new ArgumentException("请选择是否启用词库管理。"));
             if (args.ContainsKey("activityPolicy"))

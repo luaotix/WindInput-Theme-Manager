@@ -278,6 +278,9 @@ aside.rail .workspaceMark{width:30px}
   .activityControls{gap:6px}
 }
 #storageRoot{user-select:text;color:var(--muted);margin:.3rem 0 1rem}
+#removalPreference{margin-bottom:.85rem}
+#removalPreference label{flex:1 1 14rem;font-weight:var(--weight-emphasis)}
+#removalPreference small{display:block;font-weight:normal;color:var(--muted);margin-top:.25rem}
 #storageRefresh,.backupRow>button{color:var(--accent);padding:6px 8px;font-size:var(--type-control)}
 #storageRefresh{flex:none}
 #storageRefresh svg,.backupRow>button svg{width:var(--icon-small);height:var(--icon-small)}

@@ -169,7 +169,9 @@ article .preview{height:clamp(116px,16cqw,176px);flex:none;border-radius:var(--r
 .using svg{width:13px;height:13px}
 .cardFoot{display:flex;align-items:center;padding:10px 6px;gap:var(--space-1);min-width:0;flex:1}
 .labels{flex:1;min-width:0}
-.labels strong{display:block;font-size:1.02rem;font-weight:var(--weight-name)}
+.labels strong{display:flex;align-items:center;min-width:0;min-height:1.5em;font-size:1.02rem;font-weight:var(--weight-name)}
+.cardTitle{min-width:0;overflow-wrap:anywhere;text-wrap:balance}
+.measuringTitles .cardTitle{flex:1;font-size:inherit!important;white-space:nowrap}
 .labels small{display:block;color:var(--muted);font-size:var(--type-meta);margin-top:3px}
 .cardFoot .icon{width:28px}
 article .icon[data-do]:hover,article .icon[data-do]:focus-visible{color:var(--accent);background:var(--pale)}
@@ -258,7 +260,10 @@ nav{padding-inline:10px}
 .licenseMark:not(.icon) svg{flex:none;width:1.15em;height:1.15em}
 .cardFoot button.licenseMark{justify-content:center;color:var(--muted);font-size:inherit}
 .cardFoot button.licenseMark:hover{color:var(--accent)}
-.grid .cardFoot{gap:2px}
+.grid .cardFoot{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:0 2px;padding-block:6px 8px}
+.grid .labels{display:contents}
+.grid .labels>small{min-width:0}
+.grid:not(.portrait) .labels strong{grid-column:1/-1}
 .grid .cardFoot .icon{width:26px}
 .compact .cardFoot button.licenseMark{position:absolute;right:29px;top:4px;width:24px;height:24px}
 .compact .licenseMark{font-size:inherit}
@@ -281,6 +286,7 @@ article.focused{border-color:var(--focus)}
 .compact article .preview{height:clamp(66px,min(8cqw,8vh),80px);border-radius:var(--radius-small)}
 .compact .preview img{width:95%;height:88%}
 .compact .cardFoot{padding:5px;position:relative}
+.compact .labels{display:flex;flex-direction:column;justify-content:space-between;align-self:stretch}
 .compact .labels strong{font-size:var(--type-control);padding-right:48px}
 .compact .labels small{font-size:0.786rem;gap:8px;margin-top:2px}
 .compact .labels time{margin-left:auto}
@@ -295,8 +301,7 @@ article.focused{border-color:var(--focus)}
 .portrait.compact article>.preview{min-height:clamp(130px,118cqw,180px)}
 .portrait.grid article>.preview{min-height:clamp(208px,126cqw,300px)}
 .portrait article>.preview img{width:94%;height:92%}
-.portrait .labels strong{display:flex;align-items:center;gap:4px;padding-right:0}
-.portrait .labels strong .themeText{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.portrait .labels strong{gap:4px;padding-right:0}
 .portrait .labels :is(.using,.onlyLocal){position:static;flex:none;padding:1px 3px;font-weight:var(--weight-control)}
 .portrait .labels .using{font-size:0;gap:0;color:var(--accent);background:none;box-shadow:none;padding:0}
 .portrait .labels .using svg{width:15px;height:15px}
@@ -307,9 +312,7 @@ article.focused{border-color:var(--focus)}
 .portrait.compact .cardFoot .icon[data-do]{top:auto;bottom:1px}
 .portrait.compact .cardFoot .icon[data-do=license]{right:26px}
 .portrait.compact .cardFoot .icon[data-do=fav]{right:2px}
-.portrait.grid .cardFoot{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);row-gap:0;padding-block:6px 8px}
-.portrait.grid .labels{display:contents}
-.portrait.grid .labels>small{grid-column:1/-1;grid-row:2;min-width:0}
+.portrait.grid .labels>small{grid-column:1/-1;grid-row:2}
 .portrait.grid .labels .version{max-width:42%}
 .portrait.grid .labels time{margin-left:auto;white-space:nowrap}
 #gallery.list{gap:6px}

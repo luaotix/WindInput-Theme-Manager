@@ -27,7 +27,7 @@ static class WtmInfo
     public const string Name = "清风输入法主题管理器";
     public const string EnglishName = "WindInput Theme Manager";
     public const string ShortName = "WTM";
-    public const string Release = "0.13.0";
+    public const string Release = "0.14.0";
 #if WTM_PREVIEW
     public const string Version = Release + "-preview";
     public const string Channel = "Preview";

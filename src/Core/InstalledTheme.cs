@@ -33,21 +33,28 @@ internal sealed record InstalledTheme(string Folder, Dictionary<string, byte[]> 
         return PathUtil.TrimEndSep(dir);
     }
 
-    internal static InstalledTheme Capture(WindClient wind, string key, string? expectedName = null)
+    // Uninstall targets the installed ID. A market theme's display name can differ from it.
+    internal static InstalledTheme CaptureFiles(WindClient wind, string key)
     {
         var row = wind.InstalledInfo(key);
         if (row == null || Json.GetBool(row, "builtin") != false || Json.GetString(row, "name") != key)
-            throw new InvalidOperationException("无法确认用户主题，不能覆盖。");
+            throw new InvalidOperationException("无法确认用户主题，已保留原版。");
         var folder = InstalledFolder(row);
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in InstalledFiles(folder))
             files.Add(PathUtil.RelativePath(folder, file), PathUtil.Sha256File(file));
-        var config = TomlMini.Parse(PathUtil.ReadUtf8Lenient(Path.Combine(folder, "theme.toml")));
+        return new InstalledTheme(folder, files, "");
+    }
+
+    internal static InstalledTheme Capture(WindClient wind, string key, string? expectedName = null)
+    {
+        var installed = CaptureFiles(wind, key);
+        var config = TomlMini.Parse(PathUtil.ReadUtf8Lenient(Path.Combine(installed.Folder, "theme.toml")));
         var meta = TomlMini.GetTable(config, "meta") ?? throw new InvalidDataException("缺少 [meta]");
         if (TomlMini.GetString(meta, "name") != (expectedName ?? key))
             throw new InvalidOperationException("主题名与安装 ID 不符，保留原版。");
         var ver = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
-        return new InstalledTheme(folder, files, ver);
+        return installed with { Version = ver };
     }
 
     private static IEnumerable<string> InstalledFiles(string folder)

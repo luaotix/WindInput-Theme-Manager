@@ -8,12 +8,6 @@
   为<a href="https://github.com/huanfeng/WindInput">清风输入法</a>挑选、试打和制作主题。
 </p>
 
-<p align="center">
-  <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases/latest"><strong>下载便携版</strong></a> · <a href="docs/guide.md#快速上手">使用手册</a> · <a href="https://github.com/luaotix/WindInput-Theme-Manager/releases">版本记录</a> · <a href="docs/路线规划.md">路线规划</a>
-</p>
-
-<p align="center"><sub>启动清风，完整解压 <code>*-windows-x64.zip</code> 后运行主题管理器。</sub></p>
-
 ![WTM 0.12.0 主题库，左侧按分组和系列浏览，中间并排展示六款主题，右侧预览「丹青·飞天琵琶」](docs/gallery.png)
 
 <p align="center"><sub>主题库　·　Nord 明暗对照</sub></p>

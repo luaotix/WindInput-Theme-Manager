@@ -25,6 +25,7 @@ import { themePreview } from './theme-preview.js';
 
 const picks=new Set(),selectAll=$('#allNames');
 const verbs={backup:'备份',remove:'卸载',install:'安装',update:'更新'};
+const removalHint=()=>data.settings.backupBeforeRemoval===false?'卸载时不备份':'卸载前自动备份';
 function prepareUpdates(e,items){
   if(!e.isTrusted||busy||$('#marketCheck').disabled||!data.current)return;
   const keys=items.filter(t=>t&&hasUpgrade(t)).map(t=>t.id);
@@ -37,6 +38,8 @@ export function resetBatchSelection(){
   installFilter.value='all';
 }
 export function syncPicks(){
+  const pending=$('#removal[data-backup]');
+  if(pending&&pending.dataset.backup!==String(data.settings.backupBeforeRemoval!==false))closeRemoval();
   for(const key of picks)if(!byId.has(key))picks.delete(key);
   const project=creator&&hasLocal(data.settings);
   installFilter.querySelector('[value=local]').hidden=!project;
@@ -45,7 +48,7 @@ export function syncPicks(){
 export function nameRow(t){
   const pending=isUnpublished(t);
   return '<label class="nameRow'+(pending?' unpublished':'')+'" title="'+esc(t.id)+(pending?'&#10;'+esc(unpublishedHint()):'')+'"><input type="checkbox" data-key="'+esc(t.id)+'" '+
-    (picks.has(t.id)?'checked':'')+'><span class="truncate themeText'+(pending?' pendingLabel':'')+'">'+esc(titleOf(t))+'</span>'+
+    (picks.has(t.id)?'checked':'')+'><span class="themeText cardTitle'+(pending?' pendingLabel':'')+'">'+esc(titleOf(t))+'</span>'+
     (creator?licenseMark(t,view):'')+(hasUpgrade(t)?'<span class="hasUpgrade" title="可更新至 '+esc(marketFor(t).version)+'">↑ 可更新</span>':'')+'</label>';
 }
 export function updateBatch(rows=libraryState.matching()){
@@ -63,7 +66,7 @@ export function updateBatch(rows=libraryState.matching()){
     const action=button.dataset.batch;
     button.disabled=!data.current||!can[action];
     button.hidden=action==='install'&&!(creator&&hasLocal(data.settings));
-    button.title=!data.current?'请先连接清风':({install:'安装所选未安装作品',backup:'选择文件夹，每款导出一个主题包',remove:'仅卸载未使用的用户主题，卸载前自动备份'})[action];
+    button.title=!data.current?'请先连接清风':({install:'安装所选未安装作品',backup:'选择文件夹，每款导出一个主题包',remove:'仅卸载未使用的用户主题，'+removalHint()})[action];
   }
 }
 gallery.addEventListener('change',e=>{
@@ -168,6 +171,7 @@ function prepareReinstall(t){
       if(!args.files?.length||!current())return;
       if(args.files.length!==1){reinstallPanel('请选择一个同名主题包。',true);return;}
     }
+    closeRemoval();
     const batch=await send('prepareThemeBatch',args);
     const entry=batch.entries[0];
     if(!current()){
@@ -222,7 +226,7 @@ export function showThemeActions(t){
     if(!t.builtin){
       add('reinstall','重装',!removable(t),t.id===data.current?'请先换用其他主题':
         creator&&t.project?.editable?'从已保存的工程重新安装':'选择同名主题包重新安装');
-      add('remove','卸载',!removable(t),t.id===data.current?'请先换用其他主题':'卸载前自动备份');
+      add('remove','卸载',!removable(t),t.id===data.current?'请先换用其他主题':removalHint());
     }
   }
 }
@@ -294,6 +298,72 @@ function summaryList(items,issues,confirm=false){
   return '<div class="jobList"><ul>'+summaryRows(items,confirm)+'</ul>'+
     (issues.length?'<p>跳过或未完成 '+issues.length+' 款</p><ul class="issues">'+summaryRows(issues)+'</ul>':'')+'</div>';
 }
+// 宿主只保留一批待确认的操作，更换任务时一并撤下旧确认。
+function closeRemoval(restoreFocus=false){
+  const box=$('#removal');
+  if(!box)return;
+  box.remove();
+  overlayStack.close(box,restoreFocus);
+  box.discard?.();
+}
+function confirmRemoval(batch,discard){
+  const box=document.createElement('section');
+  box.id='removal';
+  box.setAttribute('aria-label','卸载主题');
+  $('#scroll').after(box);
+  const {entries,skipped,folder}=batch,n=entries.length;
+  box.dataset.backup=String(!!folder);
+  const title=n===1?'卸载「'+esc(entries[0].key)+'」？':n?'卸载 '+n+' 款主题？':'没有可卸载的主题';
+  const note=folder?'保留工程、收藏和分组。自动备份失败时跳过该款。':
+    '本次不备份，恢复需另备主题包。保留工程、收藏和分组。';
+  box.innerHTML=`<div class="removalInfo"><strong>${title}</strong>
+    ${n?'<div>'+note+'</div>':''}
+    ${n>1||skipped.length?summaryList(n>1?entries:[],skipped):''}
+    ${n&&folder?'<details><summary>备份位置</summary><div class="jobPath">'+esc(folder)+'</div></details>':''}</div>
+    <div class="removalBar"><button class="secondary" id="cancelRemoval">${n?'取消':'关闭'}</button>
+    ${n?'<button class="danger" id="acceptRemoval">'+(folder?'确认卸载':'不备份并卸载')+(n>1?' '+n+' 款':'')+'</button>':''}</div>`;
+  const cancel=$('#cancelRemoval');
+  box.discard=discard;
+  overlayStack.confirm(box,cancel);
+  cancel.onclick=()=>closeRemoval(true);
+  cancel.focus({preventScroll:true});
+  if(!n)return;
+  $('#acceptRemoval').onclick=()=>runBatch(async()=>{
+    if(!box.isConnected)return;
+    overlayStack.close(box);
+    delete box.dataset.backup;
+    delete box.discard;
+    try{await processThemes('remove',batch,box);}
+    finally{await discard();}
+  });
+}
+function showRemovalResult(box,done,issues,left){
+  const success=!issues.length&&!left;
+  const files=done.filter(x=>x.output);
+  const summary=success&&done.length===1?'已卸载「'+esc(done[0].key)+'」':
+    '已卸载 '+done.length+' 款'+(left?'，已停止，剩余 '+left+' 款未处理':'');
+  box.innerHTML=`<div class="removalBar"><strong role="status">${summary}</strong>
+    ${files.length?'<button id="removalBackups" aria-expanded="false">查看备份</button>':''}
+    <button class="secondary" id="dismissRemoval">关闭</button></div>
+    ${issues.length?summaryList([],issues):''}
+    ${files.length?'<div id="removalFiles" hidden>'+summaryList(files,[])+'</div>':''}`;
+  $('#dismissRemoval').onclick=()=>closeRemoval();
+  const backups=$('#removalBackups');
+  if(backups)backups.onclick=()=>{
+    const files=$('#removalFiles');
+    files.hidden=!files.hidden;
+    backups.setAttribute('aria-expanded',String(!files.hidden));
+  };
+  if(success)setTimeout(()=>{
+    if(!box.isConnected||backups?.getAttribute('aria-expanded')==='true')return;
+    const dismiss=()=>{
+      if(box.isConnected&&!box.matches(':hover,:focus-within')&&!box.querySelector('#removalFiles:not([hidden])'))closeRemoval();
+    };
+    box.addEventListener('pointerleave',dismiss);
+    box.addEventListener('focusout',()=>queueMicrotask(dismiss));
+    dismiss();
+  },4000);
+}
 function prepareThemes(action,keys,files=null){
   return runRead(async()=>{
     const args={action,keys};
@@ -306,24 +376,26 @@ function prepareThemes(action,keys,files=null){
       args.folder=await send('pickBackup');
       if(!args.folder)return;
     }
+    closeRemoval();
+    closeReinstall();
     const batch=await send('prepareThemeBatch',args);
+    const discard=()=>send('discardBatchItems',{tokens:batch.entries.map(x=>x.token)}).catch(()=>{});
+    if(action==='remove')return confirmRemoval(batch,discard);
     const n=batch.entries.length,verb=args.files?'导入':verbs[action];
     const conflicts=batch.entries.filter(x=>x.replace).length;
     const updating=action==='update';
     const info={
       update:'确认后从清风主题市场逐款下载，自动备份并覆盖安装。未勾选的主题保留原版，更新不会切换主题。',
       install:conflicts?'已有 '+conflicts+' 款主题。是否覆盖？请勾选要替换的版本，未勾选的保留原版。覆盖前会自动备份。':'安装到清风，保留当前使用的主题。',
-      backup:'每款主题保存为一个 .wtheme 文件，同名文件自动另存。',
-      remove:'只移除清风中的安装副本，保留工程、收藏和分组。每款卸载前自动备份，备份不完整会跳过。'
+      backup:'每款主题保存为一个 .wtheme 文件，同名文件自动另存。'
     }[action];
     show(verb+'主题 · '+n+' 款','<p>'+info+'</p>'+
-      (batch.folder?'<p class="jobPath">'+(action==='remove'||conflicts?'自动备份到 ':'')+esc(batch.folder)+'</p>':'')+
+      (batch.folder?'<p class="jobPath">'+(conflicts?'自动备份到 ':'')+esc(batch.folder)+'</p>':'')+
       summaryList(batch.entries,batch.skipped,true)+
       (updating&&n?'<p id="downloadTotal"></p>':'')+
       '<div class="actions"><div class="space"></div><button id="cancelJob" class="secondary">'+(n?'取消':'关闭')+'</button>'+
-      (n?'<button id="acceptJob" class="'+(action==='remove'?'danger':'primary')+'">确认'+verb+' '+n+' 款</button>':'')+'</div>',false);
+      (n?'<button id="acceptJob" class="primary">确认'+verb+' '+n+' 款</button>':'')+'</div>',false);
     $('#cancelJob').onclick=()=>modal.close();
-    const discard=()=>send('discardBatchItems',{tokens:batch.entries.map(x=>x.token)}).catch(()=>{});
     // The shared dialog can reopen before the previous close event is dispatched.
     const cancelButton=$('#cancelJob');
     const onClosed=()=>{
@@ -364,27 +436,45 @@ function prepareThemes(action,keys,files=null){
     };
   });
 }
-async function processThemes(action,batch){
+async function processThemes(action,batch,removal=null){
   const verb=verbs[action],done=[],issues=[...batch.skipped];
   let stop=false;
-  show('正在'+verb,'<p id="jobName"></p><progress id="jobProgress" value="0" max="'+batch.entries.length+'"></progress>'+
-    '<div class="actions"><div class="space"></div><button id="stopJobs" class="secondary">完成当前项后停止</button></div>',false);
-  $('#close').hidden=true;
-  modal.oncancel=e=>e.preventDefault();
-  $('#stopJobs').onclick=()=>{stop=true;$('#stopJobs').disabled=true;};
+  const total=batch.entries.length;
+  const progress='<progress aria-label="'+verb+'进度" max="'+total+'"'+(removal?'':' id="jobProgress" value="0"')+'></progress>';
+  const button='<button id="'+(removal?'stopRemoval':'stopJobs')+'" class="secondary">完成当前项后停止</button>';
+  if(removal){
+    removal.innerHTML='<div class="removalBar"><span role="status"></span>'+button+'</div>'+progress;
+  }else{
+    show('正在'+verb,'<p id="jobName" role="status"></p>'+progress+
+      '<div class="actions"><div class="space"></div>'+button+'</div>',false);
+    $('#close').hidden=true;
+    modal.oncancel=e=>e.preventDefault();
+  }
+  const root=removal||$('#content'),status=root.querySelector('[role=status]');
+  const bar=root.querySelector('progress'),stopButton=root.querySelector(removal?'#stopRemoval':'#stopJobs');
+  stopButton.onclick=()=>{
+    stop=true;
+    stopButton.disabled=true;
+    if(removal)stopButton.textContent='正在停止…';
+  };
   for(const [i,x] of batch.entries.entries()){
     if(stop)break;
-    $('#jobName').textContent=(i+1)+' / '+batch.entries.length+'　'+x.key;
+    if(removal)stopButton.hidden=i===total-1;
+    status.textContent=(removal?'正在卸载 ':'')+(removal&&total===1?'':(i+1)+' / '+total+'　')+x.key;
+    status.title=x.key;
     try{
       const output=await send('executeBatchItem',{token:x.token,overwrite:!!x.replace});
       done.push({...x,output});
       picks.delete(x.key);
     }catch(err){issues.push({key:x.key,error:err.message});}
-    $('#jobProgress').value=i+1;
+    bar.value=i+1;
   }
-  const left=batch.entries.length-$('#jobProgress').value;
-  if(action!=='backup')themePreview.afterBatch();
+  const left=total-bar.value;
+  if(removal){
+    for(const entry of done)themePreview.invalidateTheme(entry.key);
+  }else if(action!=='backup')themePreview.afterBatch();
   try{await scan();}catch(err){issues.push({key:'刷新失败',error:err.message});}
+  if(removal)return showRemovalResult(removal,done,issues,left);
   show(verb+'结果','<p>成功 '+done.length+' 款'+(left?'，已停止，剩余 '+left+' 款未处理':'')+'</p>'+
     (batch.folder&&(action!=='update'||done.length)?'<p class="jobPath">'+esc(batch.folder)+'</p>':'')+summaryList(done,issues)+
     '<div class="actions"><div class="space"></div><button class="primary" id="jobDone">完成</button></div>',false);

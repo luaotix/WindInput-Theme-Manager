@@ -34,7 +34,7 @@ export function patchConfigFields(base,changes){
 export function createConfigFonts(form,{onChange,openLine}){
   let fontNames=null,renderNames={};
   const roles={text:'候选正文',preedit_bar:'编码',index:'序号',comment:'注释',footer_bar:'页码',mode_label:'模式标签'};
-  const roleWords={...roles,vertical:'竖排',horizontal:'横排',selected:'选中',hover:'悬停',comment_above:'上方注释',item:'候选项'};
+  const roleWords={...roles,vertical:'竖排',horizontal:'横排',selected:'选中',hover:'悬停',disabled:'禁用',comment_above:'上方注释',item:'候选项'};
   const roleName=name=>name.split('.').map(k=>Object.hasOwn(roleWords,k)?roleWords[k]:k).join(' · ');
   const fieldLabel={font_family:'字体',font_weight:'字重',font_size:'字号'};
   const numeric=k=>k==='font_size'||k==='font_weight';
@@ -44,24 +44,33 @@ export function createConfigFonts(form,{onChange,openLine}){
     const groups=[simple('behavior'),...Object.keys(roles).map(simple),
       ...tables.filter(t=>!(Object.hasOwn(roles,t.name)||t.name==='behavior')&&
         Object.keys(t.fields).some(k=>k.startsWith('font_')))];
+    // 独立部件不沿用候选正文。只识别有明确父项的排列、状态变体和上方注释。
+    const parts=new Set(groups.slice(1).filter(g=>!g.array).map(g=>g.name));
+    function fontParent(name){
+      if(name==='comment_above')return 'comment';
+      const parent=name.match(/^(.+)\.(?:vertical|horizontal|selected|hover|disabled)$/)?.[1];
+      if(parent==='item'||parts.has(parent))return parent;
+    }
     const controls=[];
-    function field(group,k,caption,placeholder='继承'){
+    function field(group,k,caption){
       const info=group.fields[k],num=numeric(k),title=caption+fieldLabel[k];
+      const parent=fontParent(group.name),placeholder=parent?'继承':'默认';
       const value=String(info?.value??'');
       const disabled=info&&(num?info.kind!=='Integer':info.kind!=='String');
+      const hint=parent?'未指定时继承「'+roleName(parent)+'」的'+fieldLabel[k]:'';
       const id='cfgField'+controls.length;
       controls.push({group,k,id,value});
       const attr=' id="'+id+'" aria-label="'+esc(title)+'" data-field="'+k+'" placeholder="'+esc(placeholder)+'"'+
-        (disabled?' disabled title="特殊写法，请在原文中编辑"':'');
+        (disabled?' disabled title="特殊写法，请在原文中编辑"':hint?' title="'+esc(hint)+'"':'');
       return '<input type="text" autocomplete="off" '+(num?'inputmode="numeric" ':'list="cfgFamilies" ')+attr+' value="'+esc(value)+'">';
     }
-    let html='<div class="cfgCommon"><label>基础字号'+field(groups[0],'font_size','基础','默认')+'</label>'+
+    let html='<div class="cfgCommon"><label>基础字号'+field(groups[0],'font_size','基础')+'</label>'+
       '<div><label for="cfgFamily">统一字体</label><div><input id="cfgFamily" list="cfgFamilies" autocomplete="off" placeholder="选择或输入字族"><button id="cfgAll" class="secondary" disabled>应用到各部件</button></div></div></div>'+
       '<p>统一字体只改变字族，保留各部件的字重和字号。字号填相对基础字号的偏移量，例如 −4 表示小 4 号。</p>'+
       '<datalist id="cfgFamilies"></datalist><div class="cfgRoles"><div class="cfgHead"><span>部件</span><span>字体</span><span>字重</span><span>字号</span></div>';
     for(const g of groups.slice(1)){
       const label=roleName(g.name);
-      html+='<div class="cfgRole"><button id="cfgRole'+controls.length+'" '+(g.row?'data-line="'+g.row+'" title="'+esc(g.name)+' · 查看第 '+g.row+' 行"':'disabled')+'>'+esc(label)+'</button>'+
+      html+='<div class="cfgRole" data-role="'+esc(g.name)+'"><button id="cfgRole'+controls.length+'" '+(g.row?'data-line="'+g.row+'" title="'+esc(g.name)+' · 查看第 '+g.row+' 行"':'disabled')+'>'+esc(label)+'</button>'+
         field(g,'font_family',label)+field(g,'font_weight',label)+field(g,'font_size',label)+'</div>';
     }
     html+='</div><div id="cfgSample">春风又绿江南岸　Aa 123</div><small id="cfgSampleName"></small>';
@@ -88,18 +97,29 @@ export function createConfigFonts(form,{onChange,openLine}){
       d.text=patchConfigFields(base,changes);d.problem=problem;
       onChange(d);sample();
     }
+    const rows=new Map([...form.querySelectorAll('.cfgRole')].map(row=>[row.dataset.role,row]));
+    // 逐项读取当前草稿中的父值，只用于字样，不填入表单或写回 TOML。
+    function sampleValue(row,key){
+      for(let part=row;part;part=rows.get(fontParent(part.dataset.role))){
+        const value=part.querySelector('[data-field='+key+']').value.trim();
+        if(value)return value;
+      }
+      return '';
+    }
     function sample(el=document.activeElement){
       const row=el?.closest('.cfgRole')||form.querySelector('.cfgRole');
-      const family=el?.id==='cfgFamily'?el:row.querySelector('[data-field=font_family]');
-      const name=family.value.trim(),sample=$('#cfgSample');
-      const weight=+row.querySelector('[data-field=font_weight]').value||400;
-      const size=(+$('#cfgField0').value||27)+Number(row.querySelector('[data-field=font_size]').value||0);
+      const unified=el?.id==='cfgFamily',family=row.querySelector('[data-field=font_family]');
+      const name=unified?el.value.trim():sampleValue(row,'font_family'),sample=$('#cfgSample');
+      const weight=+sampleValue(row,'font_weight')||400;
+      const size=(+$('#cfgField0').value||27)+Number(sampleValue(row,'font_size'));
       const renderName=Object.hasOwn(renderNames,name)?renderNames[name]:name;
       sample.style.fontFamily=renderName?CSS.escape(renderName):'';
       sample.style.fontWeight=String(Math.min(Math.max(1,weight),1000));
       sample.style.fontSize=Math.min(72,Math.max(8,Number.isFinite(size)?size:27))+'px';
-      const label=family===el&&el.id==='cfgFamily'?'统一字体':row.querySelector('button').textContent;
-      $('#cfgSampleName').textContent=label+'示例 · '+(name||'未指定字族')+
+      const label=unified?'统一字体':row.querySelector('button').textContent;
+      const parent=!unified&&!family.value.trim()&&fontParent(row.dataset.role);
+      const source=parent?'继承自「'+roleName(parent)+'」 · ':'';
+      $('#cfgSampleName').textContent=label+'示例 · '+source+(name||(unified?'未指定字族':'默认字体'))+
         (name&&fontNames&&!Object.hasOwn(renderNames,name)&&!fontNames.includes(name)?'（本机未识别，可能显示替代字体）':'');
     }
     for(const c of controls){

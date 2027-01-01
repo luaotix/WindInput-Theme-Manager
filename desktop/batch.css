@@ -49,6 +49,20 @@
 .jobPath,#jobName{overflow-wrap:anywhere;user-select:text}
 #content .jobPath{color:var(--accent);font-size:.9rem}
 #jobProgress{width:100%;accent-color:var(--accent)}
+/* 卸载区独立于可滚动的主题列表和会随选中项重绘的详情栏。 */
+#removal{align-self:flex-end;flex:none;display:flex;flex-direction:column;gap:6px;width:fit-content;max-width:min(28rem,100% - 2 * var(--gap));max-height:40vh;margin:4px var(--gap) 8px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--panel);font-size:var(--type-control);line-height:1.55;overflow:auto;overflow-wrap:anywhere}
+#removal .removalInfo{overflow:auto;user-select:text}
+#removal .removalInfo>div,#removal .jobPath{color:var(--muted)}
+#removal .removalBar{display:flex;align-items:center;justify-content:flex-end;gap:6px 12px;flex-wrap:wrap}
+#removal button{min-height:2em;padding:0 10px;font-size:inherit}
+#removal summary,#removal #removalBackups{color:var(--accent);cursor:pointer;padding-inline:0}
+#removal .jobList{margin:0;max-height:21vh;color:var(--text)}
+#removal .jobList li{display:flex;flex-wrap:wrap;gap:0 10px;padding:4px 0}
+#removal .jobList small{max-width:100%}
+#removal .jobList p{margin:4px 0;color:var(--error)}
+#removal:has(progress){padding-block:6px;gap:2px}
+#removal progress{display:block;width:100%;height:7px}
+#removal span[role=status]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
 #dropHint{position:fixed;inset:12px;z-index:1000;display:flex;gap:12px;align-items:center;justify-content:center;pointer-events:none;border-radius:var(--radius-overlay);border:2px dashed var(--accent);color:var(--accent);background:color-mix(in srgb,var(--panel) 92%,transparent);font-weight:var(--weight-selected);font-size:1.25rem;backdrop-filter:blur(3px)}
 #dropHint svg{width:1.45em;height:1.45em}
 .jobList .replaceRow{display:flex;align-items:center;gap:12px;justify-content:space-between}

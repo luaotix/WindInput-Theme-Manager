@@ -49,6 +49,12 @@ export function storageSettingsMarkup(s){
       <div class="prefLabel"><h3>本地备份 <span id="storageTotal"></span></h3>
         <button id="storageRefresh">${icon('refresh')}刷新</button></div>
       <div id="storageRoot"></div>
+      <div class="activitySetting" id="removalPreference">
+        <label for="backupBeforeRemoval">卸载前自动备份<small>关闭后，单款和批量卸载都不会生成备份。重装、覆盖和更新仍会备份原版。</small></label>
+        <div class="activityControls"><select id="backupBeforeRemoval">
+          <option value="on">开启</option><option value="off" ${s.backupBeforeRemoval===false?'selected':''}>关闭</option>
+        </select></div>
+      </div>
       <div id="storageList"></div>
       <p id="storageNote">打开主窗口时自动整理过期备份。手动清理会立即生效，无需保存设置。</p>
       <p id="storageStatus" role="status"></p>
@@ -299,7 +305,9 @@ export function setupStorage(s){
     }finally{if(request===current)refresh.disabled=false;}
   }
   refresh.onclick=()=>load();
-  const dirty=()=>activity.readPolicy()!==null||previews.readCache()!==null;
+  const backup=$('#backupBeforeRemoval');
+  const backupChanged=()=> (backup.value==='on')!==(s.backupBeforeRemoval!==false);
+  const dirty=()=>backupChanged()||activity.readPolicy()!==null||previews.readCache()!==null;
   async function readForSave(tab){
     const activityPolicy=activity.readPolicy();
     if(activityPolicy===false){
@@ -315,7 +323,8 @@ export function setupStorage(s){
       $($('#cacheConsent').hidden?'#cacheLimit':'#confirmCacheTrim').focus();
       return;
     }
-    return {...(activityPolicy?{activityPolicy}:{}),...(cachePolicy||{})};
+    return {...(activityPolicy?{activityPolicy}:{}),...(cachePolicy||{}),
+      ...(backupChanged()?{backupBeforeRemoval:backup.value==='on'}:{})};
   }
   return {load,dirty,readForSave};
 }
