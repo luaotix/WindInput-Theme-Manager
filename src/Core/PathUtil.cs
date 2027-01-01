@@ -33,6 +33,25 @@ public static class PathUtil
     private const uint OPEN_EXISTING = 3;
     private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileBasicInfo
+    {
+        public long Created, Accessed, Written, Changed;
+        public uint Attributes;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileBasicInfo info, int size);
+
+    // ChangeTime also catches overwrites that preserve LastWriteTime and file size.
+    internal static (long Created, long Written, long Changed)? ScanStamp(string path)
+    {
+        using var file = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+        if (file.IsInvalid || !GetFileInformationByHandleEx(file, 0 /* FileBasicInfo */, out var info, Marshal.SizeOf<FileBasicInfo>())
+            || info.Changed <= 0) return null;
+        return (info.Created, info.Written, info.Changed);
+    }
+
     public static string FullPath(string path) => Path.GetFullPath(path);
 
     // Explorer's Copy as path encloses the full path in a single pair of quotes.

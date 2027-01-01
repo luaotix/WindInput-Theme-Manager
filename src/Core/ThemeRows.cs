@@ -21,11 +21,11 @@ internal sealed record ThemeScan(List<ThemeItem> Items, string Current, List<Row
         new(rows.Select(ThemeRows.Read).ToList(), current, rows,
             (rows as ScannedRows)?.UserThemesDir ?? fallbackDirectory);
 
-    internal ThemeIndex Index(WindClient wind, string author, StageRules? stages, Workspace? layout)
+    internal ThemeIndex Index(WindClient wind, string author, StageRules? stages, Workspace? layout, LibraryScanCache? cache = null)
     {
         if (layout != null)
         {
-            var merged = Works.MergeProjects(Items, wind, author, layout, stages);
+            var merged = Works.MergeProjects(Items, wind, author, layout, stages, cache);
             return ClientRows == null ? new ThemeIndex(merged) : ThemeIndex.FromRows(ThemeRows.Merge(ClientRows, merged));
         }
         if (ClientRows != null)

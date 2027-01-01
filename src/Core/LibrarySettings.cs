@@ -18,6 +18,7 @@ internal sealed class LibrarySettings
 
     private static readonly Regex ShortcutRegex = new(@"^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9,.]|F(?:[1-9]|1[0-2]))$", RegexOptions.Compiled);
     internal const string DefaultUnpublishedFrom = "1.0.0";
+    private static readonly long[] AutoRefreshChoices = [0, 3, 10, 30, 60, 120, 300, 600];
 
     private readonly string _profile;
     private readonly SqliteDb _db;
@@ -197,8 +198,8 @@ internal sealed class LibrarySettings
             SELECT key,value FROM prefs WHERE key IN (
                 'opener','uiTheme','workspace','stageRules','unpublishedFrom','nav.authors','nav.series','searchLimit','searchHistory',
                 'shortcuts','libraryShortcuts','phraseDefaults','nav.main','sidebar','lightUiDarkPaper','observatoryMotion',
-                'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','phraseWidth',
-                'phraseExpanded','program','quantity','previewLayout','dictionaryEnabled','backupBeforeRemoval')
+                'tagFiltersExpanded','paneWidth','paneFactsExpanded','paneFilesExpanded','configTab','phraseWidth',
+                'phraseExpanded','program','quantity','previewLayout','autoRefreshSeconds','dictionaryEnabled','backupBeforeRemoval')
             """))
             if (row[0] is string key && row[1] is string raw) values[key] = Json.Deserialize(raw);
         return values;
@@ -245,6 +246,8 @@ internal sealed class LibrarySettings
             ["uiTheme"] = theme != null && Manager.UiThemes.Contains(theme, StringComparer.Ordinal) ? theme : Manager.UiThemes[0],
             ["observatoryMotion"] = Pref("observatoryMotion") is not false,
             ["searchLimit"] = Json.AsLong(Pref("searchLimit")) ?? Manager.SearchLimitDefault,
+            ["autoRefreshChoices"] = AutoRefreshChoices,
+            ["autoRefreshSeconds"] = Json.AsLong(Pref("autoRefreshSeconds")) is long seconds && AutoRefreshChoices.Contains(seconds) ? seconds : 60L,
             ["maxSearchLimit"] = Manager.MaxSearchLimit,
             ["activityPolicy"] = plans.Activity.Policy(),
             ["previewLimitMB"] = previews.LimitMB,
@@ -282,6 +285,7 @@ internal sealed class LibrarySettings
             ["paneWidth"] = Json.AsLong(Pref("paneWidth")) ?? 0,
             ["paneFactsExpanded"] = Pref("paneFactsExpanded") is true,
             ["paneFilesExpanded"] = Pref("paneFilesExpanded") is true,
+            ["configTab"] = Pref("configTab") is "fonts" ? "fonts" : "source",
             ["phraseWidth"] = Json.AsLong(Pref("phraseWidth")) ?? 0,
             ["phraseExpanded"] = Pref("phraseExpanded") is true,
             ["planNotices"] = plans.Activity.NoticesEnabled,
@@ -388,6 +392,9 @@ internal sealed class LibrarySettings
         if (args.ContainsKey("planNotices"))
             planNotices = Json.GetBool(args, "planNotices") ?? throw new ArgumentException("请选择是否显示方案失败提示。");
         var searchLimit = ReadSearchLimit(args);
+        var interval = Json.GetLong(args, "autoRefreshSeconds");
+        if (args.ContainsKey("autoRefreshSeconds") && (!interval.HasValue || !AutoRefreshChoices.Contains(interval.Value)))
+            throw new ArgumentException("请选择主题库自动刷新间隔。");
         var font = Typography.Validate(args.TryGetValue("font", out var rawFont) ? Json.AsDict(rawFont) : Font, Font);
         var shortcuts = args.TryGetValue("shortcuts", out var rawKeys) ? ValidateShortcuts(Json.AsDict(rawKeys)) : null;
         var opener = ReadOpener(args);
@@ -410,6 +417,7 @@ internal sealed class LibrarySettings
             else if (args.ContainsKey("workspace")) _db.Execute("DELETE FROM prefs WHERE key='workspaceDirs'");
             PutPref("program", program);
             PutPref("quantity", count.Value);
+            if (interval.HasValue) PutPref("autoRefreshSeconds", interval.Value);
             if (previewLayout != null) PutPref("previewLayout", previewLayout);
             if (planNotices.HasValue) PutPref("planNotices", planNotices.Value);
             if (args.ContainsKey("backupBeforeRemoval"))
@@ -509,6 +517,14 @@ internal sealed class LibrarySettings
             prefs["narrowWidth"] = w.Value;
         }
         _db.RunInTransaction(() => PutPref("sidebar", prefs));
+        return true;
+    }
+
+    internal bool SaveConfigTab(Row args)
+    {
+        var tab = Json.GetString(args, "value");
+        if (tab is not ("source" or "fonts")) throw new ArgumentException("无效的 TOML 页签。");
+        _db.RunInTransaction(() => PutPref("configTab", tab));
         return true;
     }
 

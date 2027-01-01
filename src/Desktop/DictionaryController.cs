@@ -5,6 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
 using Wdm.Desktop;
 using Wtm.Core;
 
@@ -24,7 +25,8 @@ internal interface IDictionaryHost : IWindowReplies
 internal sealed class DictionaryController : IDisposable
 {
     private readonly IDictionaryHost _host;
-    private readonly Control _web;
+    internal const string Origin = "wdm-local://app";
+    private readonly WebView2 _web;
     private readonly PageAssets _files;
     private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
@@ -90,7 +92,7 @@ internal sealed class DictionaryController : IDisposable
         }
     }
 
-    internal DictionaryController(IDictionaryHost host, Control web, PageAssets files)
+    internal DictionaryController(IDictionaryHost host, WebView2 web, PageAssets files)
     {
         _host = host;
         _web = web;
@@ -316,10 +318,10 @@ internal sealed class DictionaryController : IDisposable
         private static string BaseTheme(UiPalette palette) => palette.IsDark ? "nord-dark" : "nord";
         public async Task Open()
         {
-            await workspace.InitializeAsync(BaseTheme(owner.DictionaryPalette));
+            await workspace.InitializeAsync(BaseTheme(owner.DictionaryPalette), hostEnvironment:owner._web.CoreWebView2.Environment);
             if(workspace.View.IsDisposed)return;
             workspace.View.CoreWebView2.WebMessageReceived+=(_,e)=>{
-                if(e.Source!="wdm-local://app/index.html" || owner._dictionary!=this || !owner._dictionaryVisible)return;
+                if(e.Source!=Origin+"/index.html" || owner._dictionary!=this || !owner._dictionaryVisible)return;
                 try
                 {
                     var raw = e.WebMessageAsJson;
@@ -343,6 +345,7 @@ internal sealed class DictionaryController : IDisposable
         public async Task<string> Configure(UiPalette palette, bool options, object? font, Func<bool> current)
         {
             if(!workspace.Ready)return "false";
+            workspace.Activate();
             var theme=BaseTheme(palette);
             if(workspace.UiTheme!=theme && !await workspace.TrySetUiThemeAsync(theme))return "false";
             if(!current() || palette!=owner.DictionaryPalette)return "false";

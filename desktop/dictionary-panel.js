@@ -26,7 +26,8 @@
     $('storageTab').textContent='备份与缓存';
     $('orderRow').nextElementSibling.textContent='勾选与排序立即保存，仅影响本模块。全拼与双拼共用拼音词库。';
     $('keyPrefs').querySelector('p:last-of-type').textContent='快捷键仅在词库管理中生效。删除和恢复仍需点击确认。';
-    $('profileSize').parentNode.firstChild.nodeValue='词库数据目录 ';
+    $('profileSize').parentNode.firstChild.nodeValue='词库数据及界面运行数据 ';
+    $('cacheLimit').closest('.storageRow').nextElementSibling.textContent='词库界面与 WTM 共用浏览器进程。刷新或保存词库后会检查并清理超限缓存，调低上限时可确认立即清理。清理仅影响词库界面。';
     for(const p of document.querySelectorAll('#storagePrefs p,dialog p')){
       for(const node of p.childNodes)if(node.nodeType===Node.TEXT_NODE)
         node.nodeValue=node.nodeValue.replaceAll('WDM 窗口','WTM 窗口').replaceAll('WDM 设置','词库设置');

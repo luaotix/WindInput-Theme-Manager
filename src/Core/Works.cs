@@ -53,14 +53,14 @@ public static partial class Works
     public static Dictionary<string, Row> Discover(Workspace layout) =>
         DiscoverProjects(layout).ToDictionary(p => p.Key, p => ThemeRows.Project(p.Value), StringComparer.Ordinal);
 
-    internal static Dictionary<string, ProjectInfo> DiscoverProjects(Workspace layout)
+    internal static Dictionary<string, ProjectInfo> DiscoverProjects(Workspace layout, LibraryScanCache? cache = null)
     {
-        var projects = ThemeScanner.ReadProjects(layout);
+        var projects = ThemeScanner.ReadProjects(layout, cache);
         var packages = new Dictionary<string, List<ProjectPackage>>(StringComparer.Ordinal);
         foreach (var (path, shelf) in PackagePaths(layout))
         {
             // A damaged or unavailable package must not hide the rest of the workspace.
-            try { AttachPackage(projects, packages, layout, path, shelf); }
+            try { AttachPackage(projects, packages, layout, path, shelf, cache); }
             catch { }
         }
         foreach (var pair in packages)
@@ -91,10 +91,12 @@ public static partial class Works
     }
 
     private static void AttachPackage(Dictionary<string, ProjectInfo> projects,
-        Dictionary<string, List<ProjectPackage>> packages, Workspace layout, string path, bool shelf)
+        Dictionary<string, List<ProjectPackage>> packages, Workspace layout, string path, bool shelf, LibraryScanCache? cache)
     {
         if (!PathUtil.IsDirectPath(path) || !File.Exists(path)) return;
-        var meta = ReadPackageMeta(path);
+        var stamp = cache?.Identify(path, "package");
+        var meta = cache?.Previous<Row>(stamp) ?? ReadPackageMeta(path);
+        cache?.Keep(stamp, meta);
         var key = TomlMini.GetString(meta, "name");
         if (string.IsNullOrWhiteSpace(key)) return;
         var version = meta.TryGetValue("version", out var v) ? v?.ToString() ?? "" : "";
@@ -130,9 +132,9 @@ public static partial class Works
     }
 
     internal static List<ThemeItem> MergeProjects(IEnumerable<ThemeItem> installed, WindClient wind,
-        string author, Workspace layout, StageRules? stages)
+        string author, Workspace layout, StageRules? stages, LibraryScanCache? cache = null)
     {
-        var projects = DiscoverProjects(layout);
+        var projects = DiscoverProjects(layout, cache);
         var result = new List<ThemeItem>();
         foreach (var item in installed)
         {
@@ -153,7 +155,7 @@ public static partial class Works
             var folder = project.PreviewPath(layout);
             var row = new Row(StringComparer.Ordinal) { ["name"] = pair.Key, ["version"] = project.Version, ["builtin"] = false };
             var work = ThemeScanner.DescribeItem(row, Path.GetDirectoryName(folder) ?? folder,
-                wind.Pinyin, wind.EngineStamp, folder, project.PackageMeta);
+                wind.Pinyin, wind.EngineStamp, folder, project.PackageMeta, cache: cache);
             if (project.Shelved && project.Packages.Count > 0)
             {
                 var package = layout.Resolve(project.Packages[0].Path, "archive");

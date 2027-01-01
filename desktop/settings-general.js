@@ -46,11 +46,17 @@ export function generalSettingsMarkup(s){
             <small id="launchStatus" role="status" hidden></small>
           </div>
         </div>
-        <div class="settingRow">
+        <div class="settingRow previewSetting">
           <label for="searchLimit">${icon('history')}<span>搜索历史<small id="historyHelp"></small></span></label>
           <select id="searchLimit" aria-describedby="historyHelp">
             <option value="0">关闭并清空</option>
             ${Array.from({length:s.maxSearchLimit},(_,i)=>`<option value="${i+1}">${i+1} 条</option>`).join('')}
+          </select>
+        </div>
+        <div class="settingRow previewSetting">
+          <label for="autoRefreshSeconds">${icon('refresh')}<span>主题库自动刷新<small id="autoRefreshHelp">切回窗口时检查，间隔内跳过。</small></span></label>
+          <select id="autoRefreshSeconds" aria-describedby="autoRefreshHelp">
+            ${s.autoRefreshChoices.map(n=>`<option value="${n}">${n?n+' 秒':'关闭'}</option>`).join('')}
           </select>
         </div>
         <div class="settingRow previewSetting">
@@ -106,6 +112,7 @@ export function setupGeneralPreferences(s){
   $('#defaultLayout').value=defaultPreviewLayout(s);
   $('#defaultCount').value=s.quantity;
   $('#searchLimit').value=s.searchLimit??0;
+  $('#autoRefreshSeconds').value=s.autoRefreshSeconds;
   const history=$('#searchLimit');
   history.onchange=()=>$('#historyHelp').textContent=+history.value===0?'保存后将清空三个搜索框的记录。':
     +history.value<s.searchLimit?'保存后只保留最近 '+history.value+' 条记录。':'主题库、图片库和试打室分别记录。';
@@ -121,7 +128,7 @@ export function setupGeneralPreferences(s){
   function draft(){
     return {
       creator:enabled,previewLayout:$('#defaultLayout').value,quantity:$('#defaultCount').value,searchLimit:$('#searchLimit').value,
-      planNotices:$('#planNotices').value,dictionaryEnabled:$('#dictionaryEnabled').value,
+      autoRefreshSeconds:$('#autoRefreshSeconds').value,planNotices:$('#planNotices').value,dictionaryEnabled:$('#dictionaryEnabled').value,
       program:exe.value,opener:opener.value
     };
   }
@@ -129,7 +136,7 @@ export function setupGeneralPreferences(s){
     const v=draft();
     return {
       creator:v.creator,previewLayout:v.previewLayout,quantity:+v.quantity,...(s.maxSearchLimit?{searchLimit:+v.searchLimit}:{}),
-      planNotices:v.planNotices==='on',dictionaryEnabled:v.dictionaryEnabled==='on',
+      autoRefreshSeconds:+v.autoRefreshSeconds,planNotices:v.planNotices==='on',dictionaryEnabled:v.dictionaryEnabled==='on',
       program:v.program,opener:v.opener
     };
   }

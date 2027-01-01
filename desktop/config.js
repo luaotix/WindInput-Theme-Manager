@@ -1,8 +1,8 @@
 import { $, $$, toast } from './dom.js';
 import { overlayStack } from './overlays.js';
 import { send } from './host.js';
-import { run } from './tasks.js';
-import { byId, creator, selected } from './library-state.js';
+import { run, savePreference } from './tasks.js';
+import { byId, creator, data, selected } from './library-state.js';
 import { licenseFields, titleOf, when } from './theme-info.js';
 import { createConfigFonts, patchConfigFields, quoteConfigValue } from './config-fields.js';
 import { createConfigSource } from './config-source.js';
@@ -115,7 +115,7 @@ export function createThemeConfig(reading,{scan,showMetadata}){
       const d=current=cached||{...source,key:t.id,id,parsed:source.text};
       const pos={...d.position,...next};
       // Invalid form values and newly merged metadata need the source view first.
-      const resumeFonts=d.editable&&pos.tab==='fonts'&&!d.problem&&!meta;
+      const resumeFonts=d.editable&&(next.tab??data.settings.configTab)==='fonts'&&!d.problem&&!meta;
       d.tab='source';d.problem='';
       $('#cfgMode').textContent=d.editable?'':'只读';
       $('#cfgTabs').hidden=!d.editable;
@@ -218,7 +218,13 @@ export function createThemeConfig(reading,{scan,showMetadata}){
     }
     updateTabs();return current===d;
   }
-  for(const button of $$('#cfgTabs button'))button.onclick=()=>switchTab(button.dataset.cfgTab);
+  // Only explicit tab choices change the preference, not search or line navigation.
+  for(const button of $$('#cfgTabs button'))button.onclick=async()=>{
+    const tab=button.dataset.cfgTab;
+    if(!await switchTab(tab)||data.settings.configTab===tab)return;
+    data.settings.configTab=tab;
+    savePreference('configTab',{value:tab}).catch(e=>toast('未能保存 TOML 页签。'+e.message,true));
+  };
 
   function reload(resetOnly=false){
     const d=current;

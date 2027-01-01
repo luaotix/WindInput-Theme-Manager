@@ -14,6 +14,7 @@ internal sealed class ThemeLibrary
     private readonly Manager _session;
     private MarketCatalog? _market;
     private string? _libraryErrorCode;
+    private LibraryScanCache.Entries? _lastScan;
 
     internal ThemeLibrary(Manager session) => _session = session;
 
@@ -37,7 +38,7 @@ internal sealed class ThemeLibrary
     }
 
     // Only the foreground library may recover a trial. Its notice belongs to this response.
-    internal Row RecoverTrialAndRefreshLibrary()
+    internal Row RecoverTrialAndRefreshLibrary(bool incremental = false)
     {
         string notice = "";
         if (_session.HasTrialOrRecovery)
@@ -56,19 +57,20 @@ internal sealed class ThemeLibrary
             }
         }
 
-        ReloadThemeLibrary();
+        ReloadThemeLibrary(incremental);
         var snapshot = BuildLibrarySnapshot();
         snapshot["notice"] = notice;
         return snapshot;
     }
 
-    private void ReloadThemeLibrary()
+    private void ReloadThemeLibrary(bool incremental)
     {
+        var cache = new LibraryScanCache(incremental ? _lastScan : null);
         _libraryErrorCode = null;
         ThemeScan scan;
         try
         {
-            scan = _session.Wind.ReadThemes();
+            scan = _session.Wind.ReadThemes(cache: cache);
             var current = scan.Current;
             Error = "";
             _session.Db.RunInTransaction(() =>
@@ -97,7 +99,8 @@ internal sealed class ThemeLibrary
         var stages = _session.Creator ? new StageRules(_session.GetPref("stageRules", Array.Empty<object>())) : null;
         var layout = _session.Creator && !string.IsNullOrEmpty(_session.WorkspacePath()) && _session.Wind.Pipe == WindClient.PipePath
             ? _session.Layout : null;
-        Themes = scan.Index(_session.Wind, _session.Author, stages, layout);
+        Themes = scan.Index(_session.Wind, _session.Author, stages, layout, cache);
+        _lastScan = cache.Next;
         if (scan.UserThemesDir != null) _session.Wind.UserThemesDir = scan.UserThemesDir;
     }
 

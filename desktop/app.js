@@ -72,7 +72,10 @@ window.addEventListener('focus',()=>{
   if(dictionaryWorkspace.active)return;
   if(!busy&&!phrasePage.hidden&&phrasePage.dataset.nav==='themePlans')$('#pmDetail')?.syncPlan?.();
   if(!room.hidden||roomPending||!$('#phrasePage').hidden||!$('#groupPhrasePane').hidden)return;
-  if(lastScan&&!busy&&dropHint.hidden&&!modal.open&&!big.open&&settingsPane.hidden&&!navDrag&&!groupDrag&&!$('#groupDraft')&&$('#album').hidden&&!reading.active&&Date.now()-lastScan>3000)refresh();
+  const seconds=data.settings?.autoRefreshSeconds??60;
+  if(!seconds||!lastScan||Date.now()-lastScan<seconds*1000)return;
+  if(!busy&&dropHint.hidden&&!modal.open&&!big.open&&settingsPane.hidden&&!navDrag&&!groupDrag&&!$('#groupDraft')&&$('#album').hidden&&!reading.active)
+    refresh(false,{incremental:true});
 });
 
 // 预览版热刷新只接续主题库，正在编辑、试打或阅读时暂缓刷新。

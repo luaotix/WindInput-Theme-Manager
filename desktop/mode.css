@@ -147,7 +147,7 @@ aside.rail .workspaceMark{width:30px}
 .settingName svg,.settingRow label svg{color:var(--muted);width:17px;height:17px}
 .settingRow label{flex:none}
 .settingRow select{width:9rem;flex:none;border-color:var(--control-line)}
-#searchLimit,#defaultLayout,#defaultCount{padding-inline:.8em}
+#searchLimit,#autoRefreshSeconds,#defaultLayout,#defaultCount{padding-inline:.8em}
 @container (min-width:42em){
   .commonPrefs{display:grid;grid-template-columns:1fr 1fr;column-gap:2rem}
   .commonPrefs>:not(.previewSetting){grid-column:1/-1}

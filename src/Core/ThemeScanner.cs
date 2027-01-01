@@ -19,7 +19,7 @@ internal static class ThemeScanner
     private static readonly Regex TagSplitRegex = new(@"[,，、]", RegexOptions.Compiled);
 
     internal static ThemeScan Scan(IEnumerable<Row> rows, string current, string dataDir, string userThemesDir,
-        PinyinIndex pinyin, string engine, bool planOnly)
+        PinyinIndex pinyin, string engine, bool planOnly, LibraryScanCache? cache = null)
     {
         var items = new List<ThemeItem>();
         foreach (var row in rows)
@@ -33,7 +33,7 @@ internal static class ThemeScanner
                 root = Path.GetDirectoryName(PathUtil.TrimEndSep(dirStr)) ?? root;
                 if (!builtin) userThemesDir = root;
             }
-            var item = DescribeItem(row, root, pinyin, engine, planOnly: planOnly);
+            var item = DescribeItem(row, root, pinyin, engine, planOnly: planOnly, cache: cache);
             items.Add(item with { Installed = true });
         }
         return new(items, current, UserThemesDir: userThemesDir);
@@ -96,20 +96,29 @@ internal static class ThemeScanner
         return ("", label);
     }
 
-    internal static Dictionary<string, ProjectInfo> ReadProjects(Workspace layout)
+    private sealed record ProjectSource(string Name, ProjectInfo Info);
+
+    internal static Dictionary<string, ProjectInfo> ReadProjects(Workspace layout, LibraryScanCache? cache = null)
     {
         var projects = new Dictionary<string, ProjectInfo>(StringComparer.Ordinal);
         foreach (var role in new[] { "archive", "projects" })
         {
-            var skipPrefixes = new List<string>();
-            foreach (var (folder, files, _) in layout.Walk(role))
+            foreach (var (folder, files, children) in layout.Walk(role))
             {
-                if (skipPrefixes.Any(p => PathUtil.IsRelativeTo(folder, p))) continue;
                 if (!files.Any(f => string.Equals(f, "theme.toml", StringComparison.OrdinalIgnoreCase))) continue;
                 var tomlPath = Path.Combine(folder, "theme.toml");
                 try
                 {
                     if (!PathUtil.IsDirectPath(tomlPath)) continue;
+                    var relative = layout.Relative(folder);
+                    var source = cache?.Identify(tomlPath, (role, relative));
+                    if (cache?.Previous<ProjectSource>(source) is { } known)
+                    {
+                        projects[known.Name] = known.Info;
+                        cache.Keep(source, known);
+                        children.Clear();
+                        continue;
+                    }
                     var raw = File.ReadAllBytes(tomlPath);
                     string text;
                     bool readable = true;
@@ -131,7 +140,7 @@ internal static class ThemeScanner
                     }
                     var version = readable && meta != null && meta.TryGetValue("version", out var v)
                         ? v?.ToString() ?? "" : Field("version");
-                    projects[key!] = new ProjectInfo(layout.Relative(folder), version)
+                    projects[key!] = new ProjectInfo(relative, version)
                     {
                         Editable = role == "projects",
                         TomlCreated = CreatedMs(tomlPath),
@@ -141,7 +150,8 @@ internal static class ThemeScanner
                         Terms = readable ? ProjectMeta.Terms(meta!) : null,
                         Tags = Field("tags")
                     };
-                    skipPrefixes.Add(folder);
+                    cache?.Keep(source, new ProjectSource(key!, projects[key!]));
+                    children.Clear();
                 }
                 catch { }
             }
@@ -172,10 +182,13 @@ internal static class ThemeScanner
         return raw;
     }
 
-    private static void AppendAssets(IncrementalHash sha, string place, ref long modifiedMs)
+    private readonly record struct Asset(string Relative, long Size, DateTime Written);
+    private sealed record CachedTheme(ThemeItem Item, Asset[] Assets);
+
+    private static IEnumerable<Asset> Assets(string place)
     {
         var assetsDir = Path.Combine(place, "assets");
-        if (!Directory.Exists(assetsDir)) return;
+        if (!Directory.Exists(assetsDir)) yield break;
         var folders = new Stack<DirectoryInfo>();
         folders.Push(new DirectoryInfo(assetsDir));
         while (folders.Count > 0)
@@ -185,13 +198,25 @@ internal static class ThemeScanner
             foreach (var info in folder.EnumerateFileSystemInfos().OrderBy(f => f.Name, StringComparer.Ordinal))
             {
                 if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                if (info is DirectoryInfo sub) folders.Push(sub);
+                if (info is DirectoryInfo sub)
+                {
+                    // The parent listing can still carry the old timestamp after a child was added.
+                    sub.Refresh();
+                    folders.Push(sub);
+                }
                 var relative = info.FullName.Substring(assetsDir.Length);
                 var size = info is FileInfo file ? file.Length : 0;
-                var stamp = info.LastWriteTimeUtc;
-                sha.AppendData(Encoding.UTF8.GetBytes($"{relative}:{size}:{stamp.Ticks}"));
-                modifiedMs = Math.Max(modifiedMs, new DateTimeOffset(stamp).ToUnixTimeMilliseconds());
+                yield return new Asset(relative, size, info.LastWriteTimeUtc);
             }
+        }
+    }
+
+    private static void AppendAssets(IncrementalHash sha, IEnumerable<Asset> assets, ref long modifiedMs)
+    {
+        foreach (var asset in assets)
+        {
+            sha.AppendData(Encoding.UTF8.GetBytes($"{asset.Relative}:{asset.Size}:{asset.Written.Ticks}"));
+            modifiedMs = Math.Max(modifiedMs, new DateTimeOffset(asset.Written).ToUnixTimeMilliseconds());
         }
     }
 
@@ -206,7 +231,7 @@ internal static class ThemeScanner
                 throw new InvalidDataException("主题路径已变化，请刷新主题库。");
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             sha.AppendData(Encoding.UTF8.GetBytes(Engine + Key + Version));
-            if (AppendSource(sha, Path, package, out var modifiedMs) != null) AppendAssets(sha, Path, ref modifiedMs);
+            if (AppendSource(sha, Path, package, out var modifiedMs) != null) AppendAssets(sha, Assets(Path), ref modifiedMs);
             if (PathUtil.ToHex(sha.GetHashAndReset()).Substring(0, 24) != Revision)
                 throw new InvalidOperationException("主题文件已变化，请刷新主题库后重试。");
         }
@@ -218,12 +243,16 @@ internal static class ThemeScanner
         PinyinIndex pinyin,
         string engine,
         string? folder = null,
-        Row? metadata = null, bool planOnly = false)
+        Row? metadata = null, bool planOnly = false, LibraryScanCache? cache = null)
     {
         var key = row["name"]?.ToString() ?? "";
         var label = row.TryGetValue("display_name", out var dn) && dn is string dns && dns.Length > 0 ? dns : key;
         var builtin = row.TryGetValue("builtin", out var bi) && bi is true;
         var rowVersion = row.TryGetValue("version", out var rv) ? rv?.ToString() ?? "" : "";
+        var rowAuthor = row.TryGetValue("author", out var ra) ? ra?.ToString() : null;
+        long sizeBytes = !planOnly && row.TryGetValue("size_bytes", out var sb) && sb != null ? Convert.ToInt64(sb) : 0L;
+        LibraryScanCache.Source? source = null;
+        Asset[]? assets = null;
 
         Row config = new(StringComparer.Ordinal);
         long modifiedMs = 0, created = 0;
@@ -232,19 +261,36 @@ internal static class ThemeScanner
         try
         {
             var place = folder ?? InstalledPath(root, key);
-            var raw = AppendSource(sha, place, folder != null && File.Exists(place), out modifiedMs);
+            bool package = folder != null && File.Exists(place);
+            if (cache != null && !planOnly)
+            {
+                source = cache.Identify(package ? place : Path.Combine(place, "theme.toml"),
+                    (engine, key, rowVersion, label, builtin, rowAuthor, sizeBytes, folder == null));
+                if (cache.Previous<CachedTheme>(source) is { } known)
+                {
+                    try { assets = package ? [] : Assets(place).ToArray(); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { source = null; }
+                    if (assets != null && known.Assets.SequenceEqual(assets))
+                    {
+                        cache.Keep(source, known);
+                        return known.Item;
+                    }
+                }
+            }
+            var raw = AppendSource(sha, place, package, out modifiedMs);
             if (raw != null)
             {
                 if (!planOnly) created = CreatedMs(Path.Combine(place, "theme.toml"));
                 config = TomlMini.Parse(PathUtil.DecodeUtf8Strict(raw));
-                if (!planOnly) AppendAssets(sha, place, ref modifiedMs);
+                if (source != null) assets ??= Assets(place).ToArray();
+                if (!planOnly) AppendAssets(sha, assets ?? Assets(place), ref modifiedMs);
             }
         }
-        catch { }
+        catch { source = null; }
 
         var sourceMeta = TomlMini.GetTable(config, "meta") ?? metadata;
         var meta = sourceMeta ?? new Row(StringComparer.Ordinal);
-        var author = (row.TryGetValue("author", out var ra) ? ra?.ToString() : null)
+        var author = rowAuthor
                      ?? (meta.TryGetValue("author", out var ma) ? ma?.ToString() : null)
                      ?? "";
         var (series, title) = ThemeName(label, author);
@@ -276,11 +322,10 @@ internal static class ThemeScanner
             ? rowVersion
             : (meta.TryGetValue("version", out var mv) ? mv?.ToString() ?? "" : "");
 
-        long sizeBytes = row.TryGetValue("size_bytes", out var sb) && sb != null ? Convert.ToInt64(sb) : 0L;
         var description = meta.TryGetValue("description", out var md) && md != null ? md.ToString() ?? "" : "";
         var revision = PathUtil.ToHex(sha.GetHashAndReset()).Substring(0, 24);
 
-        return item with
+        var result = item with
         {
             Label = label,
             MarketName = TomlMini.GetString(meta, "name") ?? label,
@@ -295,5 +340,7 @@ internal static class ThemeScanner
             Spelling = pinyin.Spell(label).AsReadOnly(),
             Revision = revision
         };
+        if (source != null) cache!.Keep(source, new CachedTheme(result, assets ?? []));
+        return result;
     }
 }

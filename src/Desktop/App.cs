@@ -349,13 +349,15 @@ sealed partial class MainWindow : Form, IBackendEvents, IDictionaryHost
                 WtmInfo.ShortName, WtmInfo.Channel, "WebView2");
             _backend.Start();
             // 仅注册到此 WebView2 环境。使用专用地址避免浏览器对虚拟 HTTPS 站点预连接。
-            var local = new CoreWebView2CustomSchemeRegistration(new Uri(LocalAssetServer.PageUrl).Scheme)
+            static CoreWebView2CustomSchemeRegistration Register(string origin) => new(new Uri(origin).Scheme)
             {
                 HasAuthorityComponent = true,
                 TreatAsSecure = true,
-                AllowedOrigins = new List<string> { Works.LocalOrigin }
+                AllowedOrigins = new List<string> { origin }
             };
-            var options = new CoreWebView2EnvironmentOptions(customSchemeRegistrations: new() { local })
+            // 环境创建后不能再追加协议。这里只登记来源，词库组件仍在启用时加载。
+            var options = new CoreWebView2EnvironmentOptions(customSchemeRegistrations: new()
+                { Register(Works.LocalOrigin), Register(DictionaryController.Origin) })
             {
                 AdditionalBrowserArguments = OfflineArguments,
                 IsCustomCrashReportingEnabled = true

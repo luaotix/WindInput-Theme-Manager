@@ -192,17 +192,17 @@ public class WindClient
         return (scan.Rows(planOnly), scan.Current);
     }
 
-    internal ThemeScan ReadThemes(bool planOnly = false)
+    internal ThemeScan ReadThemes(bool planOnly = false, LibraryScanCache? cache = null)
     {
-        if (!_customScan) return ScanInstalled(planOnly);
+        if (!_customScan) return ScanInstalled(planOnly, cache);
         var (rows, current) = Scan(planOnly);
         return ThemeScan.FromClient(rows, current, UserThemesDir);
     }
 
-    private ThemeScan ScanInstalled(bool planOnly)
+    private ThemeScan ScanInstalled(bool planOnly, LibraryScanCache? cache = null)
     {
         var (rows, current) = ScanRows(planOnly);
-        return ThemeScanner.Scan(rows.Values, current, DataDir, UserThemesDir, Pinyin, EngineStamp, planOnly);
+        return ThemeScanner.Scan(rows.Values, current, DataDir, UserThemesDir, Pinyin, EngineStamp, planOnly, cache);
     }
 
     public virtual byte[] Render(string key, string layout, string style, int? count = null)

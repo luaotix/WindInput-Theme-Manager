@@ -185,9 +185,9 @@ public sealed class Manager : IDisposable
     public Row BuildLibrarySnapshot() => Library.BuildLibrarySnapshot();
     internal void RecordSwitch(string key, string previous, bool manual) => Library.RecordSwitch(key, previous, manual);
 
-    internal Row RefreshFromPage(string? redraw)
+    internal Row RefreshFromPage(string? redraw, bool incremental)
     {
-        var snapshot = RecoverTrialAndRefreshLibrary();
+        var snapshot = Library.RecoverTrialAndRefreshLibrary(incremental && redraw == null);
         if (HasTrialOrRecovery) return snapshot;
         if (redraw != null && Themes.ContainsKey(redraw) && !Media.InvalidatePreviews(redraw))
             snapshot["cacheWarning"] = true;

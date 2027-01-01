@@ -30,7 +30,7 @@ internal sealed class ManagerRequests
         // These requests also work during a trial, including a pending recovery.
         switch (op)
         {
-            case "refresh": return _session.RefreshFromPage(Json.GetString(args, "redraw"));
+            case "refresh": return _session.RefreshFromPage(Json.GetString(args, "redraw"), Json.GetBool(args, "incremental") == true);
             case "shutdown" or "roomExit":
                 var notice = _session.Room.Close();
                 return op == "roomExit" ? notice : true;
@@ -72,6 +72,7 @@ internal sealed class ManagerRequests
             "phraseWidth" or "paneWidth" => settings.SaveWidth(op, args),
             "tagFiltersExpanded" or "paneFactsExpanded" or "paneFilesExpanded" or "phraseExpanded" => settings.SaveExpanded(op, args),
             "view" => settings.SaveView(args),
+            "configTab" => settings.SaveConfigTab(args),
             "openDictionary" => DictionaryDirectory(),
             "detectDirectories" => Workspace.Detect(Text("root"), _session.Layout),
             "aboutLink" => OpenAboutLink(key),

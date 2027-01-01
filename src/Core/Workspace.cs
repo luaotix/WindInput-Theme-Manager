@@ -289,6 +289,7 @@ public sealed class Workspace
             }
             catch { continue; }
 
+            // A caller can clear subDirs at an identified project root to skip its descendants.
             yield return (folder, files, subDirs);
             // Push in reverse so DFS pops in sorted order.
             for (int i = subDirs.Count - 1; i >= 0; i--)
